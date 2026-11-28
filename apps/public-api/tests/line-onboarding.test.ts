@@ -114,7 +114,8 @@ describeWithDatabase('LINE onboarding and checkin', () => {
       }
     });
     try {
-      for (const text of ['打卡', '選單', '排行榜']) {
+      const checkinCommands = ['打卡', '練功打卡', '练功打卡', 'checkin', '/checkin', ' CHECKIN '];
+      for (const text of [...checkinCommands, '選單', 'menu', '/menu', '排行榜']) {
         const raw = JSON.stringify({
           events: [
             {
@@ -136,14 +137,30 @@ describeWithDatabase('LINE onboarding and checkin', () => {
           payload: raw
         });
         expect(response.statusCode).toBe(200);
+        expect(reply).toHaveBeenCalledTimes(
+          [...checkinCommands, '選單', 'menu', '/menu', '排行榜'].indexOf(text) + 1
+        );
         const message = reply.mock.calls.at(-1)?.[1];
         expect(message).toBeDefined();
         if (typeof message !== 'string') throw Error('Missing signed LINE reply');
-        for (const page of ['checkin', 'leaderboard', 'method-analysis', 'achievements', 'journal'])
-          expect(message).toContain('https://liff.line.me/123456-test/' + page);
-        expect(message.match(/https:\/\/checkin\.baiyinqigong\.org\/line\/[^\s]+/g)).toEqual([
-          'https://checkin.baiyinqigong.org/line/help'
-        ]);
+        if (checkinCommands.includes(text)) {
+          expect(message).toBe('練功打卡: https://liff.line.me/123456-test/checkin');
+          expect(message.match(/https:\/\/[^\s]+/g)).toEqual([
+            'https://liff.line.me/123456-test/checkin'
+          ]);
+        } else {
+          for (const page of [
+            'checkin',
+            'leaderboard',
+            'method-analysis',
+            'achievements',
+            'journal'
+          ])
+            expect(message).toContain('https://liff.line.me/123456-test/' + page);
+          expect(message.match(/https:\/\/checkin\.baiyinqigong\.org\/line\/[^\s]+/g)).toEqual([
+            'https://checkin.baiyinqigong.org/line/help'
+          ]);
+        }
         expect(message).not.toMatch(/access_token=|#/);
         expect(message).not.toContain('mock-access-token');
         expect(message).not.toContain('idToken');

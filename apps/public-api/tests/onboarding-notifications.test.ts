@@ -57,8 +57,9 @@ describeWithDatabase('onboarding notification delivery', () => {
     );
     principalId = principal.rows[0]!.id;
     await pool.query(
-      `INSERT INTO admin.role_grants (principal_id, role_id, scope_type, region_id, reason)
-       SELECT $1, id, 'region', $2, 'review' FROM admin.roles WHERE code = 'regional_admin'`,
+      // An already-effective reviewer fixture; future grants have their own denial case.
+      `INSERT INTO admin.role_grants (principal_id, role_id, scope_type, region_id, valid_from, reason)
+       SELECT $1, id, 'region', $2, clock_timestamp()-INTERVAL '1 day', 'review' FROM admin.roles WHERE code = 'regional_admin'`,
       [principalId, regionId]
     );
   });
@@ -178,5 +179,26 @@ describeWithDatabase('onboarding notification delivery', () => {
     ).toBe(1);
     expect(sendLine).toHaveBeenCalledWith('U' + 'b'.repeat(32), 'approved', 'zh_TW');
     expect(retry).toHaveBeenCalledTimes(1);
+  });
+  it('denies a future reviewer grant and accepts the same scoped grant once active', async () => {
+    const id = await makeApplication('notify-future-grant');
+    await pool.query(
+      "UPDATE admin.role_grants SET valid_from=clock_timestamp()+INTERVAL '1 day' WHERE principal_id=$1",
+      [principalId]
+    );
+    await expect(decide(id, 'approved')).rejects.toThrow('onboarding review permission denied');
+    expect(
+      (await pool.query('SELECT status FROM identity.onboarding_applications WHERE id=$1', [id]))
+        .rows[0]
+    ).toEqual({ status: 'pending' });
+    await pool.query(
+      "UPDATE admin.role_grants SET valid_from=clock_timestamp()-INTERVAL '1 day' WHERE principal_id=$1",
+      [principalId]
+    );
+    await decide(id, 'approved');
+    expect(
+      (await pool.query('SELECT status FROM identity.onboarding_applications WHERE id=$1', [id]))
+        .rows[0]
+    ).toEqual({ status: 'approved' });
   });
 });

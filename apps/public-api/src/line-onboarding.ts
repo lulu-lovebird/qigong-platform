@@ -389,7 +389,9 @@ export const registerLineOnboarding = (
           await replyMessage(event.replyToken, privacyMessage);
           continue;
         }
-        if (isCheckin || workspaceCommand) {
+        if (isCheckin) {
+          await replyMessage(event.replyToken, `${texts.checkin}: ${liffBase}/checkin${language}`);
+        } else if (workspaceCommand) {
           await replyMessage(
             event.replyToken,
             [

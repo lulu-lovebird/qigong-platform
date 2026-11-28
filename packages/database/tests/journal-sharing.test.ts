@@ -57,7 +57,8 @@ suite('Private journal scopes and explicit sharing', () => {
       )
     ).rows[0]!.id;
     await pool.query(
-      "INSERT INTO identity.person_interaction_channels(person_id,platform_identity_id,activation_source) VALUES($1,$2,'onboarding')",
+      // Ordinary fixtures are already active; temporal denial is tested separately below.
+      "INSERT INTO identity.person_interaction_channels(person_id,platform_identity_id,activation_source,valid_from) VALUES($1,$2,'onboarding',clock_timestamp()-INTERVAL '1 day')",
       [target, ident]
     );
     await pool.query(
@@ -264,6 +265,30 @@ suite('Private journal scopes and explicit sharing', () => {
     expect((await feed()).entries[0]!.practiceNote).toBe('Original private note');
     expect(await publish(id, 1)).toEqual({ version: 2, active: true });
     expect((await feed()).entries[0]!.practiceNote).toBe('Changed private note');
+  });
+  it('hides a publication while its author channel is future-dated, then restores visibility when active', async () => {
+    const id = await seed(0);
+    await privateNote(id);
+    await publish(id);
+    const other = await learner(otherRegion);
+    const otherFeed = async () =>
+      (
+        await query<{ data: Feed }>('SELECT platform.journal_feed($1,$2,1) data', [
+          other.token,
+          'en'
+        ])
+      ).rows[0]!.data;
+    expect((await otherFeed()).total).toBe(1);
+    await pool.query(
+      "UPDATE identity.person_interaction_channels SET valid_from=clock_timestamp()+INTERVAL '1 day' WHERE person_id=$1 AND valid_to IS NULL",
+      [person]
+    );
+    expect(await otherFeed()).toMatchObject({ total: 0, entries: [] });
+    await pool.query(
+      "UPDATE identity.person_interaction_channels SET valid_from=clock_timestamp()-INTERVAL '1 day' WHERE person_id=$1 AND valid_to IS NULL",
+      [person]
+    );
+    expect((await otherFeed()).total).toBe(1);
   });
   it('requires a separate external opt-in and removes withdrawn versions from both feeds', async () => {
     await grant('super_admin');

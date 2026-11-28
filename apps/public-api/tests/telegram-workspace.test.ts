@@ -222,7 +222,8 @@ suite('Telegram workspace HTTP, bot menu and durable delivery integration', () =
       )
     ).rows[0]!.id;
     await root.query(
-      "INSERT INTO identity.person_interaction_channels(person_id,platform_identity_id,activation_source) VALUES($1,$2,'onboarding')",
+      // This suite's ordinary learners are already active, not at the activation boundary.
+      "INSERT INTO identity.person_interaction_channels(person_id,platform_identity_id,activation_source,valid_from) VALUES($1,$2,'onboarding',clock_timestamp()-INTERVAL '1 day')",
       [person, identity]
     );
     await root.query(
@@ -442,6 +443,42 @@ suite('Telegram workspace HTTP, bot menu and durable delivery integration', () =
       expect(await deliverTelegramPracticeReceipts(runtime, sender, () => {}, 3)).toBe(0);
     }
   );
+  it('rejects a save through a future-dated channel without writing, then accepts the active fixture', async () => {
+    await confirm();
+    const date = (await profile()).today;
+    await root.query(
+      "UPDATE identity.person_interaction_channels SET valid_from=clock_timestamp()+INTERVAL '1 day' WHERE person_id=$1 AND valid_to IS NULL",
+      [person]
+    );
+    const denied = await post('/telegram/workspace/save', {
+      requestId: randomUUID(),
+      date,
+      version: 0,
+      methods: ['dayan_chu'],
+      practiceNote: 'Synthetic community reflection',
+      feelingTagIds: [],
+      communityNotice: 'student-community-notes-v1'
+    });
+    expect(denied.statusCode).toBe(403);
+    expect(denied.json()).toEqual({ error: 'workspace_access_unavailable' });
+    expect(
+      (
+        await root.query('SELECT count(*)::int count FROM core.checkins WHERE person_id=$1', [
+          person
+        ])
+      ).rows[0]
+    ).toEqual({ count: 0 });
+    await root.query(
+      "UPDATE identity.person_interaction_channels SET valid_from=clock_timestamp()-INTERVAL '1 day' WHERE person_id=$1 AND valid_to IS NULL",
+      [person]
+    );
+    const accepted = await save({
+      practiceNote: 'Synthetic community reflection',
+      communityNotice: 'student-community-notes-v1'
+    });
+    expect(accepted.statusCode, accepted.body).toBe(200);
+    expect(accepted.json()).toMatchObject({ communityShared: true, communitySharing: 'automatic' });
+  });
   it('publishes a disclosed Telegram note to the learner feed with separate external sharing off', async () => {
     await confirm();
     const result = await save({
