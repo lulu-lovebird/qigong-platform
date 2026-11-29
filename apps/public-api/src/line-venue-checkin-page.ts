@@ -454,7 +454,12 @@ const guidanceTexts = {
   }
 } as const;
 /** Shared anonymous presentation. Only bounded public fields reach the markup. */
-export const venueGuidancePresentation = (result: unknown, code: string, locale: Locale) => {
+export const venueGuidancePresentation = (
+  result: unknown,
+  code: string,
+  locale: Locale,
+  options: { hideNextSessionWhenOpen?: boolean } = {}
+) => {
   let validated = validateVenueGuidanceResult(result, code);
   const t = guidanceTexts[locale];
   const cards = (session: VenueEntrySession, timezone: string): string | null => {
@@ -498,7 +503,7 @@ export const venueGuidancePresentation = (result: unknown, code: string, locale:
     if (relevant === null || next === null)
       validated = { status: 503, body: { error: 'venue_entry_unavailable' } };
     else
-      details = `<p class="venue-identity"><span class="venue-name" title="${escapeHtml(body.venue!.name)} — ${escapeHtml(code)}">${escapeHtml(body.venue!.name)}</span><span class="venue-timezone">${escapeHtml(zone)}</span></p>${relevant}${next ? `<h2>${t.next}</h2>${next}` : body.availability === 'disabled' ? '' : `<p>${t.unknownNext}</p>`}`;
+      details = `<p class="venue-identity"><span class="venue-name" title="${escapeHtml(body.venue!.name)} — ${escapeHtml(code)}">${escapeHtml(body.venue!.name)}</span><span class="venue-timezone">${escapeHtml(zone)}</span></p>${relevant}${options.hideNextSessionWhenOpen && body.availability === 'open' ? '' : next ? `<h2>${t.next}</h2>${next}` : body.availability === 'disabled' ? '' : `<p>${t.unknownNext}</p>`}`;
   }
   const availability =
     validated.status === 503 || validated.status === 400
@@ -541,7 +546,9 @@ const renderGuidedVenuePreview = (
       lang,
       `<header class="page-header"><h1>${t.title}</h1></header><section class="venue-card"><p role="status">${texts[lang].invalid}</p></section>`
     );
-  const view = venueGuidancePresentation(guidance.result, entry.venue, lang);
+  const view = venueGuidancePresentation(guidance.result, entry.venue, lang, {
+    hideNextSessionWhenOpen: true
+  });
   if (
     view.result.status === 503 ||
     view.result.status === 400 ||
@@ -557,6 +564,7 @@ const renderGuidedVenuePreview = (
     );
   if (!view.open) return guidanceDocument(lang, view.markup);
   const canonical = venuePreviewUrl(entry);
+  const venueName = view.result.body.venue?.name ?? entry.venue;
   const ui = {
     ...texts[lang],
     ...checkinTexts[lang],
@@ -566,7 +574,7 @@ const renderGuidedVenuePreview = (
   };
   return guidanceDocument(
     lang,
-    `<header class="page-header"><h1>${t.title}</h1><div class="lang-control"><label id="guided-language-label" for="guided-language">${ui.language}</label><select id="guided-language">${languageOptions(lang)}</select></div></header><section id="guided-calendar">${view.markup.replace(`<header class="page-header"><h1>${t.title}</h1></header>`, '')}</section><section class="venue-card"><p>${t.source}</p><p class="venue-help">${t.privacy}</p><div class="checkin-stamp" aria-hidden="true"><span>✓</span><strong>${lang === 'en' ? 'CHECKED IN' : '打卡成功'}</strong></div><p id="guided-status" role="status" aria-live="polite">${t.loading}</p><button id="guided-login" type="button" hidden>${t.login}</button><button id="guided-retry" type="button" hidden>${t.retry}</button><a id="guided-chat" href="https://line.me/R/oaMessage/%40556fjenc" referrerpolicy="no-referrer" hidden>${t.chat}</a><button id="guided-checkin" class="checkin-primary" type="button" disabled aria-busy="false">${ui.button}</button></section><nav id="guided-receipt" class="venue-actions" hidden>${historyEnabled ? `<a href="/line/venue-history?lang=${lang}">${ui.history}</a>` : ''}<a href="/line/checkin?lang=${lang}">${ui.daily}</a></nav>`,
+    `<header class="page-header"><h1>${t.title}</h1><div class="lang-control"><label id="guided-language-label" for="guided-language">${ui.language}</label><select id="guided-language">${languageOptions(lang)}</select></div></header><section class="venue-card venue-checkin-controls"><p class="venue-identity"><span class="venue-name">${escapeHtml(venueName)}</span></p><div class="checkin-stamp" aria-hidden="true"><span>✓</span><strong>${lang === 'en' ? 'CHECKED IN' : '打卡成功'}</strong></div><p id="guided-status" role="status" aria-live="polite">${t.loading}</p><button id="guided-checkin" class="checkin-primary" type="button" disabled aria-busy="false" aria-describedby="guided-location-notice">${ui.button}</button><button id="guided-login" type="button" hidden>${t.login}</button><button id="guided-retry" type="button" hidden>${t.retry}</button><a id="guided-chat" href="https://line.me/R/oaMessage/%40556fjenc" referrerpolicy="no-referrer" hidden>${t.chat}</a><p id="guided-location-notice" class="venue-help">${t.privacy}</p><p class="venue-help">${t.source}</p></section><section id="guided-calendar">${view.markup.replace(`<header class="page-header"><h1>${t.title}</h1></header>`, '')}</section><nav id="guided-receipt" class="venue-actions" hidden>${historyEnabled ? `<a href="/line/venue-history?lang=${lang}">${ui.history}</a>` : ''}<a href="/line/checkin?lang=${lang}">${ui.daily}</a></nav>`,
     `${sdk}<script>
 (()=>{
 const ui=${scriptJson(ui)},code=${scriptJson(entry.venue)},canonical=${scriptJson(canonical)},locale=${scriptJson(lang)};
