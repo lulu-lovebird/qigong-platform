@@ -228,6 +228,43 @@ describe('server-owned opt-in venue guidance', () => {
       expect(html).not.toContain('midnight');
     }
   );
+  it.each(['zh_TW', 'zh_CN', 'en'] as const)(
+    'places the bound venue and check-in button before schedule/details in %s',
+    (lang) => {
+      const next = {
+        startsAt: '2026-11-02T04:15:00Z',
+        opensAt: '2026-11-02T03:45:00Z',
+        endsAt: '2026-11-02T05:30:00Z'
+      };
+      const body = { ...guidedAvailability(), nextSession: next };
+      const html = guidedHtml({ lang, guidance: { result: { status: 200, body } } });
+      const markup = html.split('<script')[0]!;
+      const button = markup.indexOf('id="guided-checkin"');
+      expect(button).toBeGreaterThan(markup.indexOf('Original 場地 &lt;b&gt; &amp; name'));
+      expect(button).toBeLessThan(markup.indexOf('id="guided-location-notice"'));
+      expect(button).toBeLessThan(markup.indexOf('id="guided-calendar"'));
+      expect(markup).toContain(
+        'disabled aria-busy="false" aria-describedby="guided-location-notice"'
+      );
+      expect(markup).not.toContain(
+        formatVenueEntrySession(next, 'America/New_York', lang)!.startsAt
+      );
+      expect(markup).not.toContain('<h2>');
+      expect(markup).toContain(
+        formatVenueEntrySession(guidedSession, 'America/New_York', lang)!.startsAt
+      );
+      // The shared anonymous presenter retains its default next-session contract.
+      expect(venueGuidancePresentation({ status: 200, body }, guidedCode, lang).markup).toContain(
+        formatVenueEntrySession(next, 'America/New_York', lang)!.startsAt
+      );
+    }
+  );
+  it('still rejects malformed future sessions even when their display is omitted', () => {
+    const body = { ...guidedAvailability(), nextSession: { ...guidedSession, opensAt: 'invalid' } };
+    const html = guidedHtml({ guidance: { result: { status: 200, body } } });
+    expect(html).not.toMatch(/<button|<script/);
+    expect(html).toContain('Venue lookup unavailable');
+  });
   it('shows next session only when supplied, with unknown rather than fabricated times', () => {
     const next = {
       startsAt: '2026-11-02T04:15:00Z',
