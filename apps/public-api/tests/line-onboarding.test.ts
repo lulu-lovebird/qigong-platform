@@ -4,7 +4,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyBaseLogger } from 'fastify';
+import { createPrivacyLogger } from '../src/log-privacy.js';
 import { runMigrations, withRequestContext, type Pool } from '@qigong/database';
 import { buildApp } from '../src/app.js';
 import { lineApplicationPage } from '../src/line-application-page.js';
@@ -946,6 +947,160 @@ describeWithDatabase('LINE onboarding and checkin', () => {
 });
 
 // Synthetic HTTP registration tests: no SDK execution, provider traffic, SQL or physical NFC.
+describe('LINE save verification timing without private data', () => {
+  const sentinel = 'synthetic-private-token-name-and-note';
+  const subject = 'U' + 'e'.repeat(32);
+  const make = (
+    options: { refreshFails?: boolean; sinkThrows?: boolean; invalidProof?: boolean } = {}
+  ) => {
+    const records: Record<string, unknown>[] = [];
+    const write = (value: unknown) => {
+      if (typeof value !== 'object' || value === null || Array.isArray(value)) return;
+      const record = value as Record<string, unknown>;
+      if (
+        options.sinkThrows &&
+        typeof record.event === 'string' &&
+        /^(line_|workspace_)/.test(record.event)
+      )
+        throw Error(sentinel);
+      records.push(record);
+    };
+    const sink: FastifyBaseLogger = {
+      level: 'trace',
+      fatal: write,
+      error: write,
+      warn: write,
+      info: write,
+      debug: write,
+      trace: write,
+      silent: write,
+      child: () => sink
+    };
+    const traceId = randomUUID();
+    const app = Fastify({
+      loggerInstance: createPrivacyLogger(sink, new Set(['/line/workspace/save'])),
+      genReqId: () => traceId
+    });
+    const query = vi.fn(async (sql: string) => {
+      if (sql.includes('refresh_verified_line_profile') && options.refreshFails)
+        throw Object.assign(Error(sentinel), { code: '57014' });
+      return {
+        rows:
+          sql.includes('platform.community_workspace_save') ||
+          sql.includes('platform.channel_workspace_report')
+            ? [{ data: { checkinId: randomUUID(), version: 1, receiptQueued: false } }]
+            : []
+      };
+    });
+    const pool = { connect: async () => ({ query, release: vi.fn() }) } as unknown as Pool;
+    const verifyIdentity = vi.fn(async () => ({
+      subject: options.invalidProof ? sentinel : subject,
+      displayName: sentinel
+    }));
+    registerLineOnboarding(app, pool, {
+      channelSecret: 'synthetic-channel-secret',
+      channelAccessToken: 'synthetic-access-token',
+      loginChannelId: '123456',
+      liffId: '123456-test',
+      verifyIdentity
+    });
+    const save = () =>
+      app.inject({
+        method: 'POST',
+        url: '/line/workspace/save',
+        headers: { origin: 'https://checkin.baiyinqigong.org', 'content-type': 'application/json' },
+        payload: {
+          idToken: sentinel,
+          locale: 'zh_TW',
+          requestId: randomUUID(),
+          date: '2026-11-30',
+          version: 0,
+          methods: ['dayan_chu'],
+          practiceNote: sentinel
+        }
+      });
+    return { app, records, query, verifyIdentity, save, traceId };
+  };
+  it.each([false, true])(
+    'keeps optional nickname failure nonfatal (failure=%s)',
+    async (refreshFails) => {
+      const f = make({ refreshFails });
+      try {
+        const response = await f.save();
+        expect(response.statusCode).toBe(200);
+        expect(f.verifyIdentity).toHaveBeenCalledTimes(1);
+        const events = f.records.filter(
+          (r) => typeof r.event === 'string' && /^(line_|workspace_)/.test(r.event)
+        );
+        expect(events.map((r) => r.event)).toEqual(
+          expect.arrayContaining([
+            'line_identity_verify_completed',
+            refreshFails ? 'line_profile_refresh_failed' : 'line_profile_refresh_completed',
+            'workspace_save_db_completed'
+          ])
+        );
+        for (const r of events) {
+          expect(r.reqId).toBe(f.traceId);
+          expect(r.responseTime).toEqual(expect.any(Number));
+          expect(Object.keys(r).sort()).toEqual(
+            (r.err
+              ? ['event', 'reqId', 'responseTime', 'route', 'err']
+              : ['event', 'reqId', 'responseTime', 'route']
+            ).sort()
+          );
+        }
+        expect(JSON.stringify(f.records)).not.toContain(sentinel);
+        expect(JSON.stringify(f.records)).not.toContain(subject);
+        if (refreshFails)
+          expect(events.find((r) => r.event === 'line_profile_refresh_failed')?.err).toEqual({
+            category: 'database',
+            code: '57014'
+          });
+      } finally {
+        await f.app.close();
+      }
+    }
+  );
+  it('still rejects invalid identity proof before nickname or save SQL', async () => {
+    const f = make({ invalidProof: true });
+    try {
+      expect((await f.save()).statusCode).toBe(401);
+      expect(f.query).not.toHaveBeenCalled();
+      expect(f.records.some((r) => r.event === 'line_identity_verify_failed')).toBe(true);
+      expect(f.records.some((r) => r.event === 'workspace_save_db_completed')).toBe(false);
+      expect(JSON.stringify(f.records)).not.toContain(sentinel);
+    } finally {
+      await f.app.close();
+    }
+  });
+  it('does not change a successful save when timing sink throws', async () => {
+    const f = make({ sinkThrows: true });
+    try {
+      expect((await f.save()).statusCode).toBe(200);
+      expect(f.query.mock.calls.some(([sql]) => sql === 'COMMIT')).toBe(true);
+    } finally {
+      await f.app.close();
+    }
+  });
+  it('does not add save-verification events to other workspace routes', async () => {
+    const f = make();
+    try {
+      const response = await f.app.inject({
+        method: 'POST',
+        url: '/line/workspace/profile',
+        headers: { origin: 'https://checkin.baiyinqigong.org', 'content-type': 'application/json' },
+        payload: { idToken: sentinel, locale: 'zh_TW' }
+      });
+      expect(response.statusCode).toBe(200);
+      expect(
+        f.records.some((r) => typeof r.event === 'string' && /^(line_|workspace_)/.test(r.event))
+      ).toBe(false);
+    } finally {
+      await f.app.close();
+    }
+  });
+});
+
 describe('LINE server-owned venue guidance adapter', () => {
   const apps: FastifyInstance[] = [];
   const forbidden = vi.fn(async () => {

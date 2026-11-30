@@ -33,6 +33,7 @@ import { isLegacyVenueGuidanceResult, type VenueGuidanceLookup } from './venue-e
 import type { VenueDebugVenueCode } from './venue-debug.js';
 import { renderLineVenueHistoryPage, venueHistoryRequest } from './line-venue-history-page.js';
 import { registerChannelWorkspace } from './channel-workspace.js';
+import { logWorkspaceTiming } from './log-privacy.js';
 import {
   beginLearnerPrivacy,
   learnerPrivacyReply,
@@ -87,9 +88,31 @@ export const registerLineOnboarding = (
     (legacyVerify
       ? async (token: string) => ({ subject: await legacyVerify(token) })
       : (token: string) => verifyLineIdentity(token, config.loginChannelId));
-  const verify = async (token: string) => {
-    const identity = verifiedLineIdentitySchema.parse(await verifyIdentity(token));
+  const verify = async (token: string, timingRequestId?: string) => {
+    const identityStarted = performance.now();
+    let identity: z.infer<typeof verifiedLineIdentitySchema>;
+    try {
+      identity = verifiedLineIdentitySchema.parse(await verifyIdentity(token));
+    } catch (error) {
+      if (timingRequestId)
+        logWorkspaceTiming(
+          app.log,
+          'line_identity_verify_failed',
+          timingRequestId,
+          identityStarted,
+          error
+        );
+      throw error;
+    }
+    if (timingRequestId)
+      logWorkspaceTiming(
+        app.log,
+        'line_identity_verify_completed',
+        timingRequestId,
+        identityStarted
+      );
     if (identity.displayName) {
+      const refreshStarted = performance.now();
       try {
         await withRequestContext(
           pool,
@@ -101,7 +124,22 @@ export const registerLineOnboarding = (
               identity.displayName
             ])
         );
-      } catch {
+        if (timingRequestId)
+          logWorkspaceTiming(
+            app.log,
+            'line_profile_refresh_completed',
+            timingRequestId,
+            refreshStarted
+          );
+      } catch (error) {
+        if (timingRequestId)
+          logWorkspaceTiming(
+            app.log,
+            'line_profile_refresh_failed',
+            timingRequestId,
+            refreshStarted,
+            error
+          );
         app.log.warn('Verified LINE nickname refresh unavailable');
       }
     }
@@ -439,11 +477,11 @@ export const registerLineOnboarding = (
     origin === 'https://checkin.baiyinqigong.org' &&
     typeof contentType === 'string' &&
     contentType.startsWith('application/json');
-  const authenticated = async (body: unknown) => {
+  const authenticated = async (body: unknown, timingRequestId?: string) => {
     const parsed = z.object({ idToken: z.string().min(1).max(4096) }).safeParse(body);
     if (!parsed.success) return null;
     try {
-      return await verify(parsed.data.idToken);
+      return await verify(parsed.data.idToken, timingRequestId);
     } catch {
       return null;
     }
@@ -497,7 +535,11 @@ export const registerLineOnboarding = (
     app,
     pool,
     { platform: 'line', liffId: config.liffId },
-    async (request) => authenticated(request.body),
+    async (request) =>
+      authenticated(
+        request.body,
+        request.routeOptions.url === '/line/workspace/save' ? request.id : undefined
+      ),
     false
   );
 

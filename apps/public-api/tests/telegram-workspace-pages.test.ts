@@ -935,6 +935,101 @@ describe('Telegram workspace generated scripts and unsaved private drafts', () =
     );
     expect(f.lineSendMessages).toHaveBeenCalledTimes(1);
   });
+  it.each(
+    (['zh_TW', 'zh_CN', 'en'] as const).flatMap((locale) =>
+      (['timeout', 'abort', 'network', 'json', 'body-timeout', 'server-html'] as const).map(
+        (failure) => ({ locale, failure })
+      )
+    )
+  )(
+    'preserves an uncertain committed save for manual sameUUID retry: $locale/$failure',
+    async ({ locale, failure }) => {
+      const f = fixture('checkin', { channel: 'line', lineNative: true, locale });
+      await tick();
+      f.get('note').value = 'Other date draft';
+      f.get('note').oninput?.();
+      await f.get('yesterdayTab').onclick?.();
+      f.all('[data-method]')[0]!.checked = true;
+      f.get('note').value = 'Retained save draft';
+      f.get('note').oninput?.();
+      const original = f.fetchMock.getMockImplementation();
+      if (!original) throw Error('Missing fetch implementation');
+      const committed = new Map<string, ReturnType<typeof lineReceiptResult>>();
+      let attempt = 0;
+      f.fetchMock.mockImplementation(async (input, init) => {
+        if (workspaceRequestPath(input) !== '/line/workspace/save') return original(input, init);
+        const body = jsonBody(init?.body),
+          id = String(body.requestId);
+        if (!committed.has(id)) committed.set(id, lineReceiptResult());
+        if (++attempt === 1) {
+          const privateError = 'private-token-and-note-must-not-be-echoed';
+          if (failure === 'timeout' || failure === 'abort' || failure === 'network')
+            throw Object.assign(new Error(privateError), {
+              name:
+                failure === 'timeout'
+                  ? 'TimeoutError'
+                  : failure === 'abort'
+                    ? 'AbortError'
+                    : 'TypeError'
+            });
+          if (failure === 'body-timeout') {
+            const response = new Response('{}');
+            response.json = async () => {
+              throw Object.assign(new Error(privateError), { name: 'TimeoutError' });
+            };
+            return response;
+          }
+          return new Response('<html>unreadable</html>', {
+            status: failure === 'server-html' ? 503 : 200
+          });
+        }
+        return new Response(JSON.stringify(committed.get(id)));
+      });
+      await f.get('submit').onclick?.();
+      const code =
+        failure === 'timeout' || failure === 'body-timeout'
+          ? 'SAVE_TIMEOUT'
+          : failure === 'json'
+            ? 'SAVE_RESPONSE'
+            : failure === 'server-html'
+              ? 'SAVE_SERVER'
+              : 'SAVE_NETWORK';
+      expect(f.get('status').textContent).toContain('[' + code + ']');
+      expect(f.get('status').textContent).not.toContain('private-token-and-note');
+      expect(f.get('note').value).toBe('Retained save draft');
+      expect(f.all('[data-method]')[0]!.checked).toBe(true);
+      expect(f.lineClose).not.toHaveBeenCalled();
+      expect(f.lineSendMessages).not.toHaveBeenCalled();
+      await tick();
+      expect(attempt).toBe(1); // No automatic retry or fallback delivery.
+      await f.get('submit').onclick?.();
+      const calls = f.fetchMock.mock.calls.filter(([p]) => p === '/line/workspace/save');
+      expect(calls).toHaveLength(2);
+      expect(jsonBody(calls[0]?.[1]?.body)).toEqual(jsonBody(calls[1]?.[1]?.body));
+      expect(committed.size).toBe(1);
+      expect(f.lineSendMessages).toHaveBeenCalledTimes(1);
+      expect(f.lineClose).not.toHaveBeenCalled();
+      await f.get('todayTab').onclick?.();
+      expect(f.get('note').value).toBe('Other date draft');
+      expect(
+        renderChannelWorkspacePage({ platform: 'line', liffId: 'mock' }, 'checkin', locale)
+      ).toContain('AbortSignal.timeout(15000)');
+    }
+  );
+  it.each([400, 401, 403, 409])(
+    'retains known HTTP rejection %s even when its response is not JSON',
+    async (status) => {
+      const f = fixture('checkin', { channel: 'line', lineNative: true });
+      await tick();
+      f.all('[data-method]')[0]!.checked = true;
+      f.fetchMock.mockResolvedValueOnce(new Response('<html>rejected</html>', { status }));
+      await f.get('submit').onclick?.();
+      expect(f.get('status').textContent).not.toContain('SAVE_');
+      expect(f.get('status').textContent).not.toContain('打卡結果尚未確認');
+      expect(f.lineClose).not.toHaveBeenCalled();
+      expect(f.lineSendMessages).not.toHaveBeenCalled();
+    }
+  );
   it('retains the requestUUID on a malformed success response and retries without a false close', async () => {
     const f = fixture('checkin', { channel: 'line', lineNative: true });
     await tick();
