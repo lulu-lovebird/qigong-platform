@@ -19,6 +19,8 @@ const sqlStates = [
   '40001',
   '40P01',
   '42501',
+  '55P03',
+  '57014',
   '53300',
   '53400',
   '57P01',
@@ -36,7 +38,20 @@ const networkCodes = [
   'EHOSTUNREACH',
   'ERR_STREAM_PREMATURE_CLOSE'
 ] as const;
+const workspaceTimingEvents = [
+  'line_identity_verify_completed',
+  'line_identity_verify_failed',
+  'line_profile_refresh_completed',
+  'line_profile_refresh_failed',
+  'workspace_save_sql_completed',
+  'workspace_save_sql_failed',
+  'workspace_save_db_completed',
+  'workspace_save_db_failed',
+  'workspace_save_response_interrupted'
+] as const;
+type WorkspaceTimingEvent = (typeof workspaceTimingEvents)[number];
 const events = [
+  ...workspaceTimingEvents,
   'application',
   'request_started',
   'request_completed',
@@ -364,6 +379,32 @@ export const sanitizeLogRecord = (
       ? { err: sanitizeLogError(error !== undefined ? error : input) }
       : {})
   };
+};
+
+// LINE save diagnostics contain only a technical HTTP request id and monotonic duration.
+// Sanitize before even an unwrapped/test logger; observability must never change business flow.
+export const logWorkspaceTiming = (
+  logger: FastifyBaseLogger,
+  event: WorkspaceTimingEvent,
+  reqId: string,
+  startedAt: number,
+  error?: unknown
+): void => {
+  try {
+    const record = sanitizeLogRecord(
+      {
+        event,
+        reqId,
+        route: '/line/workspace/save',
+        responseTime: Math.max(0, performance.now() - startedAt),
+        ...(error === undefined ? {} : { err: error })
+      },
+      new Set(['/line/workspace/save'])
+    );
+    logger.info(record, record.event);
+  } catch {
+    // A logging failure cannot fail identity verification, roll back or retry a save.
+  }
 };
 
 // This is the boundary, not a serializer/redaction blacklist. Neither arbitrary

@@ -120,6 +120,9 @@ export const renderChannelWorkspacePage = (
         const saveGuard = 'if(!draft.methods.length){status(t.choose,true);return;}';
         const saveReturn = 'return body;';
         const apiError = 'error.status=response.status; throw error;';
+        const apiStart = 'const api = async (path, values={}) => {';
+        const transportStart = 'const response=await fetch(path,';
+        const responseBody = 'const body=await response.json();';
         const oldShowError =
           'const showError = error => status(error.status===401||error.status===403?t.expired:error.status===409?t.conflict:t.failed,true);';
         const uncertain = JSON.stringify(
@@ -127,21 +130,35 @@ export const renderChannelWorkspacePage = (
             ? 'Check-in result not confirmed. Check history or retry the same action; do not create another check-in.'
             : uiText(lang, '打卡結果尚未確認，請查看紀錄或重試原操作，不要另外重複新增打卡。')
         );
-        if (![saveReturn, apiError, oldShowError].every((value) => html.includes(value)))
+        if (
+          ![saveReturn, apiError, oldShowError, apiStart, transportStart, responseBody].every(
+            (value) => html.includes(value)
+          )
+        )
           throw new Error('LINE response template changed');
         html = html
           .replace(
+            apiStart,
+            "const lineRequestFailure=(cause,phase,response)=>{const error=new Error('line_save_unconfirmed');if(response?.status>=400&&response.status<500){error.status=response.status;return error;}error.lineOutcomeUnconfirmed=true;error.lineFailure=response?.status>=500?'SAVE_SERVER':cause?.name==='TimeoutError'?'SAVE_TIMEOUT':phase==='network'||cause?.name==='AbortError'||cause?.name==='TypeError'?'SAVE_NETWORK':'SAVE_RESPONSE';return error;};\n" +
+              apiStart
+          )
+          .replace(transportStart, 'let response;try{response=await fetch(path,')
+          .replace(
+            responseBody,
+            "}catch(cause){if(path==='/line/workspace/save')throw lineRequestFailure(cause,'network');throw cause;}let body;try{body=await response.json();}catch(cause){if(path==='/line/workspace/save')throw lineRequestFailure(cause,'response',response);throw cause;}"
+          )
+          .replace(
             saveReturn,
-            "if(path==='/line/workspace/save'&&!lineSaveResponseValid(body)){const error=new Error('line_save_unconfirmed');error.lineOutcomeUnconfirmed=true;throw error;}" +
+            "if(path==='/line/workspace/save'&&!lineSaveResponseValid(body))throw lineRequestFailure(null,'response',response);" +
               saveReturn
           )
           .replace(
             apiError,
-            "error.status=response.status;if(path==='/line/workspace/save'&&response.status>=500)error.lineOutcomeUnconfirmed=true;throw error;"
+            "error.status=response.status;if(path==='/line/workspace/save'&&response.status>=500)throw lineRequestFailure(null,'response',response);throw error;"
           )
           .replace(
             oldShowError,
-            `const showError = error => status(error.lineOutcomeUnconfirmed?${uncertain}:error.status===401||error.status===403?t.expired:error.status===409?t.conflict:t.failed,true);`
+            `const showError = error => status(error.lineOutcomeUnconfirmed?${uncertain}+' ['+(['SAVE_TIMEOUT','SAVE_NETWORK','SAVE_RESPONSE','SAVE_SERVER'].includes(error.lineFailure)?error.lineFailure:'SAVE_UNCONFIRMED')+']':error.status===401||error.status===403?t.expired:error.status===409?t.conflict:t.failed,true);`
           );
         if (!html.includes(savePayload) || !html.includes(saveGuard))
           throw new Error('LINE save template changed');

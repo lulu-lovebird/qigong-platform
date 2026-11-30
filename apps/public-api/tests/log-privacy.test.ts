@@ -5,6 +5,7 @@ import {
   createPrivacyLogger,
   logRuntimeDiagnostic,
   logWorkerDiagnostic,
+  logWorkspaceTiming,
   sanitizeReceiptDispatchEvent,
   sanitizeLogError,
   sanitizeLogRecord,
@@ -36,7 +37,7 @@ const captureSink = () => {
 };
 
 describe('allowlisted log diagnostics', () => {
-  it.each(['23505', '42501', '40P01', '08006'])(
+  it.each(['23505', '42501', '40P01', '08006', '57014', '55P03'])(
     'retains explicitly allowed SQLSTATE %s without error text',
     (code) => {
       const error = Object.assign(new Error(secret, { cause: new Error(secret) }), {
@@ -484,6 +485,53 @@ describe('separate worker boundaries', () => {
     } finally {
       vi.restoreAllMocks();
     }
+  });
+});
+
+describe('workspace timing privacy', () => {
+  it.each([
+    'line_identity_verify_completed',
+    'line_identity_verify_failed',
+    'line_profile_refresh_completed',
+    'line_profile_refresh_failed',
+    'workspace_save_sql_completed',
+    'workspace_save_sql_failed',
+    'workspace_save_db_completed',
+    'workspace_save_db_failed',
+    'workspace_save_response_interrupted'
+  ] as const)('sanitizes %s before invoking an unwrapped sink', (event) => {
+    const { sink, records } = captureSink();
+    const error = Object.assign(new Error(secret), {
+      code: '57014',
+      query: secret,
+      parameters: [secret]
+    });
+    logWorkspaceTiming(sink, event, requestId, performance.now(), error);
+    expect(records).toHaveLength(1);
+    expect(records[0]?.[0]).toEqual({
+      event,
+      reqId: requestId,
+      route: '/line/workspace/save',
+      responseTime: expect.any(Number),
+      err: { category: 'database', code: '57014' }
+    });
+    expect(JSON.stringify(records)).not.toContain(secret);
+    expect(records[0]?.[1]).toBe(event);
+  });
+  it('contains sink failure and drops invalid identifiers and nonfinite timing', () => {
+    const { sink, records } = captureSink();
+    logWorkspaceTiming(sink, 'workspace_save_db_failed', secret, NaN, new Error(secret));
+    expect(records[0]?.[0]).toEqual({
+      event: 'workspace_save_db_failed',
+      route: '/line/workspace/save',
+      err: { category: 'internal' }
+    });
+    sink.info = () => {
+      throw new Error(secret);
+    };
+    expect(() =>
+      logWorkspaceTiming(sink, 'workspace_save_db_completed', requestId, performance.now())
+    ).not.toThrow();
   });
 });
 

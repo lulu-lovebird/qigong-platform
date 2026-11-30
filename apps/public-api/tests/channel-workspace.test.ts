@@ -2,7 +2,9 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
-import type { FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyBaseLogger } from 'fastify';
+import { createPrivacyLogger } from '../src/log-privacy.js';
+import { registerChannelWorkspace } from '../src/channel-workspace.js';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runMigrations, withRequestContext, type Pool } from '@qigong/database';
 import { createIsolatedTestDatabase } from '../../../packages/database/tests/test-database.js';
@@ -11,6 +13,28 @@ import {
   deliverChannelPracticeReceipts,
   createLinePracticeSender
 } from '../src/channel-practice-receipts.js';
+const timingCapture = (throws = false) => {
+  const records: Record<string, unknown>[] = [];
+  const write = (value: unknown) => {
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) return;
+    const record = value as Record<string, unknown>;
+    if (throws && typeof record.event === 'string' && /^(line_|workspace_)/.test(record.event))
+      throw Error('synthetic-log-error');
+    records.push(record);
+  };
+  const sink: FastifyBaseLogger = {
+    level: 'info',
+    fatal: write,
+    error: write,
+    warn: write,
+    info: write,
+    debug: write,
+    trace: write,
+    silent: write,
+    child: () => sink
+  };
+  return { records, sink };
+};
 const url = process.env.TEST_DATABASE_URL;
 const suite = url ? describe : describe.skip;
 const directory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../migrations');
@@ -21,6 +45,109 @@ interface Profile {
   confirmed: boolean;
   totalDays: number;
 }
+describe('LINE save transaction timing boundaries', () => {
+  it.each(['ok', 'sql-fail', 'commit-fail', 'sink-fail'] as const)(
+    'does not confuse SQL return with commit: %s',
+    async (outcome) => {
+      const capture = timingCapture(outcome === 'sink-fail');
+      const app = Fastify({
+        loggerInstance: createPrivacyLogger(capture.sink, new Set(['/line/workspace/save'])),
+        genReqId: () => randomUUID()
+      });
+      let reachedCommit!: () => void, finishCommit!: () => void;
+      const reached = new Promise<void>((resolve) => {
+        reachedCommit = resolve;
+      });
+      const finish = new Promise<void>((resolve) => {
+        finishCommit = resolve;
+      });
+      const query = vi.fn(async (sql: string) => {
+        if (sql.includes('platform.community_workspace_save')) {
+          if (outcome === 'sql-fail')
+            throw Object.assign(Error('synthetic-private-query'), { code: '55P03' });
+          return {
+            rows: [{ data: { checkinId: randomUUID(), version: 1, receiptQueued: false } }]
+          };
+        }
+        if (sql === 'COMMIT') {
+          reachedCommit();
+          await finish;
+          if (outcome === 'commit-fail')
+            throw Object.assign(Error('synthetic-private-commit'), { code: '57014' });
+        }
+        return { rows: [] };
+      });
+      const pool = { connect: async () => ({ query, release: vi.fn() }) } as unknown as Pool;
+      registerChannelWorkspace(
+        app,
+        pool,
+        { platform: 'line', liffId: 'synthetic-liff' },
+        () => 'U' + 'a'.repeat(32)
+      );
+      const pending = app
+        .inject({
+          method: 'POST',
+          url: '/line/workspace/save',
+          headers,
+          payload: {
+            idToken: 'synthetic-private-id-token',
+            locale: 'zh_TW',
+            requestId: randomUUID(),
+            date: '2026-11-30',
+            version: 0,
+            methods: ['dayan_chu'],
+            practiceNote: 'synthetic-private-note'
+          }
+        })
+        .then((response) => response);
+      try {
+        if (outcome !== 'sql-fail') {
+          await reached;
+          expect(capture.records.some((r) => r.event === 'workspace_save_db_completed')).toBe(
+            false
+          );
+          if (outcome !== 'sink-fail')
+            expect(capture.records.some((r) => r.event === 'workspace_save_sql_completed')).toBe(
+              true
+            );
+          finishCommit();
+        }
+        const response = await pending;
+        expect(response.statusCode).toBe(
+          outcome === 'sql-fail' || outcome === 'commit-fail' ? 503 : 200
+        );
+        if (outcome !== 'sink-fail') {
+          expect(
+            capture.records.filter((r) => r.event === 'workspace_save_db_completed')
+          ).toHaveLength(outcome === 'ok' ? 1 : 0);
+          expect(
+            capture.records.filter((r) => r.event === 'workspace_save_db_failed')
+          ).toHaveLength(outcome === 'ok' ? 0 : 1);
+          if (outcome === 'sql-fail')
+            expect(
+              capture.records.find((r) => r.event === 'workspace_save_sql_failed')?.err
+            ).toEqual({ category: 'database', code: '55P03' });
+          if (outcome === 'commit-fail')
+            expect(
+              capture.records.find((r) => r.event === 'workspace_save_db_failed')?.err
+            ).toEqual({ category: 'database', code: '57014' });
+        }
+        for (const word of [
+          'synthetic-private-id-token',
+          'synthetic-private-note',
+          'synthetic-private-query',
+          'synthetic-private-commit'
+        ])
+          expect(JSON.stringify(capture.records)).not.toContain(word);
+      } finally {
+        finishCommit();
+        await pending;
+        await app.close();
+      }
+    }
+  );
+});
+
 suite('LINE workspace HTTP and private summaries', () => {
   let root: Pool;
   let runtime: Pool;
@@ -33,6 +160,8 @@ suite('LINE workspace HTTP and private summaries', () => {
   let identity: string;
   let subject: string;
   let counter = 700000;
+  let timing: ReturnType<typeof timingCapture>;
+  let saveEntered: (() => void) | undefined;
   const post = (path: string, payload: Record<string, unknown> = {}) =>
     app.inject({
       method: 'POST',
@@ -111,9 +240,11 @@ suite('LINE workspace HTTP and private summaries', () => {
       [person, region]
     );
 
+    timing = timingCapture();
+    saveEntered = undefined;
     app = buildApp({
       pool: runtime,
-      logger: false,
+      logger: timing.sink,
       adminAuth: {
         callbackUrl: 'https://checkin.baiyinqigong.org/admin/auth/callback',
         begin: async (_v, state) => new URL('https://login.test/?state=' + state),
@@ -130,6 +261,9 @@ suite('LINE workspace HTTP and private summaries', () => {
           return subject;
         }
       }
+    });
+    app.addHook('onRequest', async (request) => {
+      if (request.routeOptions.url === '/line/workspace/save') saveEntered?.();
     });
     await root.query('DELETE FROM admin.role_grants WHERE principal_id=$1', [principal]);
     await root.query(
@@ -149,6 +283,96 @@ suite('LINE workspace HTTP and private summaries', () => {
     await dispose?.();
   });
 
+  it('records a disconnected response separately from a later commit and idempotent manual replay', async () => {
+    await confirm();
+    const date = (await profile()).today;
+    const payload = {
+      idToken: 'verified-line-token',
+      locale: 'zh_TW',
+      lineReceiptMode: 'liff-summary-v1',
+      requestId: randomUUID(),
+      date,
+      version: 0,
+      methods: ['dayan_chu'],
+      practiceNote: 'synthetic-private-save-note',
+      feelingTagIds: []
+    };
+    const blocker = await root.connect();
+    const controller = new AbortController();
+    let pending: Promise<unknown> | undefined;
+    try {
+      await blocker.query('BEGIN');
+      await blocker.query('SELECT id FROM identity.people WHERE id=$1 FOR UPDATE', [person]);
+      const base = await app.listen({ host: '127.0.0.1', port: 0 });
+      const entered = new Promise<void>((resolve) => {
+        saveEntered = resolve;
+      });
+      pending = fetch(base + '/line/workspace/save', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(payload),
+        signal: controller.signal
+      }).catch((error: unknown) => error);
+      await entered;
+      await vi.waitFor(() =>
+        expect(timing.records.some((r) => r.event === 'line_identity_verify_completed')).toBe(true)
+      );
+      expect(timing.records.some((r) => r.event === 'workspace_save_db_completed')).toBe(false);
+      controller.abort();
+      await pending;
+      await vi.waitFor(() =>
+        expect(
+          timing.records.filter((r) => r.event === 'workspace_save_response_interrupted')
+        ).toHaveLength(1)
+      );
+      await blocker.query('ROLLBACK');
+      await vi.waitFor(
+        () =>
+          expect(
+            timing.records.filter((r) => r.event === 'workspace_save_db_completed')
+          ).toHaveLength(1),
+        { timeout: 5000 }
+      );
+      const cached = await root.query<{ version: number }>(
+        "SELECT (result->>'version')::int version FROM ops.channel_practice_requests WHERE identity_id=$1 AND request_id=$2",
+        [identity, payload.requestId]
+      );
+      expect(cached.rows).toHaveLength(1);
+      const committedVersion = cached.rows[0]!.version;
+      expect(committedVersion).toBeGreaterThan(0);
+      const replay = await post('/line/workspace/save', payload);
+      expect(replay.statusCode, replay.body).toBe(200);
+      expect(replay.json()).toMatchObject({ version: committedVersion, receiptDelivery: 'liff' });
+      expect(
+        (
+          await root.query<{ revision: number }>(
+            'SELECT v.revision FROM platform.telegram_practice_versions v JOIN core.checkins c ON c.id=v.checkin_id WHERE c.person_id=$1',
+            [person]
+          )
+        ).rows
+      ).toEqual([{ revision: committedVersion }]);
+      expect(
+        (
+          await root.query('SELECT count(*)::int count FROM core.checkins WHERE person_id=$1', [
+            person
+          ])
+        ).rows[0]
+      ).toEqual({ count: 1 });
+      const interrupted = timing.records.find(
+        (r) => r.event === 'workspace_save_response_interrupted'
+      );
+      const committed = timing.records.find((r) => r.event === 'workspace_save_db_completed');
+      expect(interrupted?.reqId).toBe(committed?.reqId);
+      for (const value of [subject, person, identity, payload.idToken, payload.practiceNote])
+        expect(JSON.stringify(timing.records)).not.toContain(value);
+    } finally {
+      controller.abort();
+      await pending;
+      await blocker.query('ROLLBACK');
+      blocker.release();
+      saveEntered = undefined;
+    }
+  });
   it('serves all six LIFF views in Traditional Chinese without Telegram SDK or credentials in URLs', async () => {
     for (const path of [
       '/line/',

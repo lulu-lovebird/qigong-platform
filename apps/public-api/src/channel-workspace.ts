@@ -1,5 +1,6 @@
 import { localeSchema, resolveLocale } from './ui-localization.js';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
+import { logWorkspaceTiming } from './log-privacy.js';
 import { withRequestContext, type Pool } from '@qigong/database';
 import { z } from 'zod';
 import { whatsappWorkspaceCredentialSchema } from './whatsapp-browser-session.js';
@@ -130,171 +131,234 @@ export const registerChannelWorkspace = (
         : mode === 'feed' || mode === 'own' || mode === 'publish'
           ? '/journal/' + mode
           : '/workspace/' + mode;
-    app.post('/' + provider + path, { bodyLimit: 16384 }, async (request, reply) => {
-      reply.header('cache-control', 'no-store');
-      if (
-        request.headers.origin !== 'https://checkin.baiyinqigong.org' ||
-        !request.headers['content-type']?.startsWith('application/json')
-      )
-        return reply.code(403).send({ error: 'invalid_origin' });
-      const schema =
-        mode === 'report'
-          ? reportInput
-          : mode === 'save'
-            ? saveInput
-            : mode === 'timezone'
-              ? credential.extend({ timezone: z.string().min(1).max(100) }).strict()
-              : mode === 'publish'
-                ? publishInput
-                : mode === 'feed' && provider === 'line'
-                  ? credential
-                      .extend({
-                        page: z.number().int().min(1).max(100000).default(1),
-                        cursor: streamCursor.optional()
-                      })
-                      .strict()
-                  : mode === 'feed' || mode === 'own'
-                    ? credential
-                        .extend({ page: z.number().int().min(1).max(100000).default(1) })
-                        .strict()
-                    : credential;
-      const parsed = schema.safeParse(request.body);
-      if (!parsed.success) return reply.code(400).send({ error: 'invalid_workspace_request' });
-      const cred = await resolveCredential(request);
-      if (!cred) return reply.code(401).send({ error: 'invalid_workspace_identity' });
-      const data = parsed.data;
-      try {
-        if (mode === 'profile' || mode === 'report') {
-          const v = mode === 'report' ? reportInput.parse(data) : null;
-          return await execute(
-            request.id,
-            "SELECT platform.channel_workspace_report($1,$2,$3,$4,$5,$6,$7) || CASE WHEN (platform.privacy_notice()->>'active')::boolean THEN jsonb_build_object('privacy',platform.privacy_usage($1,$2)) ELSE '{}'::jsonb END data",
-            [
-              provider,
-              cred,
-              v?.view ?? 'profile',
-              data.locale,
-              v?.period ?? 'month',
-              v?.days ?? 30,
-              v?.month ? v.month + '-01' : null
-            ],
-            v?.view === 'achievements'
-              ? { platform: provider, credential: cred, locale: data.locale }
-              : undefined
-          );
-        }
-        if (mode === 'timezone') {
-          const v = credential.extend({ timezone: z.string() }).parse(data);
-          await withRequestContext(pool, 'qigong_api_runtime', { requestId: request.id }, (c) =>
-            c.query('SELECT platform.channel_workspace_timezone($1,$2,$3)', [
-              provider,
-              cred,
-              v.timezone
-            ])
-          );
-          return { ok: true };
-        }
-        if (mode === 'save') {
-          const v = saveInput.parse(data);
-          if (provider === 'line') {
-            return await withRequestContext(
-              pool,
-              'qigong_api_runtime',
-              { requestId: request.id },
-              async (c) => {
-                await c.query("SELECT set_config('qigong.line_receipt_mode',$1,TRUE)", [
-                  v.lineReceiptMode ?? ''
-                ]);
-                const response = await c.query<{ data: unknown }>(
-                  'SELECT platform.community_workspace_save($1,$2,$3,$4,$5,$6,$7,$8,$9) data',
-                  [
-                    provider,
-                    cred,
-                    v.requestId,
-                    v.date,
-                    v.version,
-                    v.methods,
-                    v.practiceNote ?? null,
-                    v.feelingTagIds ?? null,
-                    v.communityNotice ?? null
-                  ]
-                );
-                const saved = z.record(z.string(), z.unknown()).parse(response.rows[0]?.data);
-                // An old open LIFF page still sends badge-only messages: leave the Bot
-                // as owner, and hide new top-level badge data to prevent duplicate sends.
-                if (v.lineReceiptMode !== 'liff-summary-v1') {
-                  delete saved.unlockedBadges;
-                  delete saved.lineReceipt;
-                  return saved;
-                }
-                // Before migration66, the unchanged old save still queues its Bot receipt.
-                if (saved.lineReceipt === undefined) return saved;
-                const receipt = z
-                  .strictObject({ id: z.uuid(), payload: z.unknown() })
-                  .parse(saved.lineReceipt);
-                return {
-                  ...saved,
-                  lineReceipt: {
-                    id: receipt.id,
-                    text: buildTelegramPracticeSummary(receipt.payload)
-                  }
-                };
+    app.post(
+      '/' + provider + path,
+      {
+        bodyLimit: 16384,
+        ...(provider === 'line' && mode === 'save'
+          ? {
+              onRequest: async (request: FastifyRequest, reply: FastifyReply) => {
+                const requestId = request.id,
+                  startedAt = performance.now();
+                // Observe response loss even before body parsing. Capture no body or credentials.
+                reply.raw.once('close', () => {
+                  if (!reply.raw.writableFinished)
+                    logWorkspaceTiming(
+                      app.log,
+                      'workspace_save_response_interrupted',
+                      requestId,
+                      startedAt
+                    );
+                });
               }
+            }
+          : {})
+      },
+      async (request, reply) => {
+        reply.header('cache-control', 'no-store');
+        if (
+          request.headers.origin !== 'https://checkin.baiyinqigong.org' ||
+          !request.headers['content-type']?.startsWith('application/json')
+        )
+          return reply.code(403).send({ error: 'invalid_origin' });
+        const schema =
+          mode === 'report'
+            ? reportInput
+            : mode === 'save'
+              ? saveInput
+              : mode === 'timezone'
+                ? credential.extend({ timezone: z.string().min(1).max(100) }).strict()
+                : mode === 'publish'
+                  ? publishInput
+                  : mode === 'feed' && provider === 'line'
+                    ? credential
+                        .extend({
+                          page: z.number().int().min(1).max(100000).default(1),
+                          cursor: streamCursor.optional()
+                        })
+                        .strict()
+                    : mode === 'feed' || mode === 'own'
+                      ? credential
+                          .extend({ page: z.number().int().min(1).max(100000).default(1) })
+                          .strict()
+                      : credential;
+        const parsed = schema.safeParse(request.body);
+        if (!parsed.success) return reply.code(400).send({ error: 'invalid_workspace_request' });
+        const cred = await resolveCredential(request);
+        if (!cred) return reply.code(401).send({ error: 'invalid_workspace_identity' });
+        const data = parsed.data;
+        try {
+          if (mode === 'profile' || mode === 'report') {
+            const v = mode === 'report' ? reportInput.parse(data) : null;
+            return await execute(
+              request.id,
+              "SELECT platform.channel_workspace_report($1,$2,$3,$4,$5,$6,$7) || CASE WHEN (platform.privacy_notice()->>'active')::boolean THEN jsonb_build_object('privacy',platform.privacy_usage($1,$2)) ELSE '{}'::jsonb END data",
+              [
+                provider,
+                cred,
+                v?.view ?? 'profile',
+                data.locale,
+                v?.period ?? 'month',
+                v?.days ?? 30,
+                v?.month ? v.month + '-01' : null
+              ],
+              v?.view === 'achievements'
+                ? { platform: provider, credential: cred, locale: data.locale }
+                : undefined
             );
           }
+          if (mode === 'timezone') {
+            const v = credential.extend({ timezone: z.string() }).parse(data);
+            await withRequestContext(pool, 'qigong_api_runtime', { requestId: request.id }, (c) =>
+              c.query('SELECT platform.channel_workspace_timezone($1,$2,$3)', [
+                provider,
+                cred,
+                v.timezone
+              ])
+            );
+            return { ok: true };
+          }
+          if (mode === 'save') {
+            const v = saveInput.parse(data);
+            if (provider === 'line') {
+              const dbStarted = performance.now();
+              try {
+                const result = await withRequestContext(
+                  pool,
+                  'qigong_api_runtime',
+                  { requestId: request.id },
+                  async (c) => {
+                    await c.query("SELECT set_config('qigong.line_receipt_mode',$1,TRUE)", [
+                      v.lineReceiptMode ?? ''
+                    ]);
+                    const sqlStarted = performance.now();
+                    const response = await c
+                      .query<{ data: unknown }>(
+                        'SELECT platform.community_workspace_save($1,$2,$3,$4,$5,$6,$7,$8,$9) data',
+                        [
+                          provider,
+                          cred,
+                          v.requestId,
+                          v.date,
+                          v.version,
+                          v.methods,
+                          v.practiceNote ?? null,
+                          v.feelingTagIds ?? null,
+                          v.communityNotice ?? null
+                        ]
+                      )
+                      .then(
+                        (response) => {
+                          // Statement completion is not transaction commit.
+                          logWorkspaceTiming(
+                            app.log,
+                            'workspace_save_sql_completed',
+                            request.id,
+                            sqlStarted
+                          );
+                          return response;
+                        },
+                        (error: unknown) => {
+                          logWorkspaceTiming(
+                            app.log,
+                            'workspace_save_sql_failed',
+                            request.id,
+                            sqlStarted,
+                            error
+                          );
+                          throw error;
+                        }
+                      );
+                    const saved = z.record(z.string(), z.unknown()).parse(response.rows[0]?.data);
+                    // An old open LIFF page still sends badge-only messages: leave the Bot
+                    // as owner, and hide new top-level badge data to prevent duplicate sends.
+                    if (v.lineReceiptMode !== 'liff-summary-v1') {
+                      delete saved.unlockedBadges;
+                      delete saved.lineReceipt;
+                      return saved;
+                    }
+                    // Before migration66, the unchanged old save still queues its Bot receipt.
+                    if (saved.lineReceipt === undefined) return saved;
+                    const receipt = z
+                      .strictObject({ id: z.uuid(), payload: z.unknown() })
+                      .parse(saved.lineReceipt);
+                    return {
+                      ...saved,
+                      lineReceipt: {
+                        id: receipt.id,
+                        text: buildTelegramPracticeSummary(receipt.payload)
+                      }
+                    };
+                  }
+                );
+                // withRequestContext has awaited COMMIT before this event can be emitted.
+                logWorkspaceTiming(app.log, 'workspace_save_db_completed', request.id, dbStarted);
+                return result;
+              } catch (error) {
+                logWorkspaceTiming(
+                  app.log,
+                  'workspace_save_db_failed',
+                  request.id,
+                  dbStarted,
+                  error
+                );
+                throw error;
+              }
+            }
+            return await execute(
+              request.id,
+              'SELECT platform.channel_workspace_save($1,$2,$3,$4,$5,$6,$7,$8) data',
+              [
+                provider,
+                cred,
+                v.requestId,
+                v.date,
+                v.version,
+                v.methods,
+                v.practiceNote ?? null,
+                v.feelingTagIds ?? null
+              ]
+            );
+          }
+          if (mode === 'publish') {
+            const v = publishInput.parse(data);
+            return await execute(
+              request.id,
+              'SELECT platform.channel_journal_publish($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) data',
+              [
+                provider,
+                cred,
+                v.checkinId,
+                v.version,
+                v.active,
+                v.shareNote,
+                v.shareFeelings,
+                v.externalEnabled,
+                v.alias,
+                v.sourceHash
+              ]
+            );
+          }
+          if (mode === 'feed' && provider === 'line' && 'cursor' in data)
+            return await execute(
+              request.id,
+              "SELECT platform.line_journal_stream($1,$2,$3) || CASE WHEN (platform.privacy_notice()->>'active')::boolean THEN jsonb_build_object('privacy',platform.privacy_usage('line',$1)) ELSE '{}'::jsonb END data",
+              [cred, streamCursor.parse(data.cursor), data.locale]
+            );
+          const v = credential.extend({ page: z.number() }).parse(data);
           return await execute(
             request.id,
-            'SELECT platform.channel_workspace_save($1,$2,$3,$4,$5,$6,$7,$8) data',
-            [
-              provider,
-              cred,
-              v.requestId,
-              v.date,
-              v.version,
-              v.methods,
-              v.practiceNote ?? null,
-              v.feelingTagIds ?? null
-            ]
+            (mode === 'feed'
+              ? 'SELECT platform.community_feed($1,$2,$3,$4)'
+              : 'SELECT platform.channel_journal_own($1,$2,$4,$3)') +
+              " || CASE WHEN (platform.privacy_notice()->>'active')::boolean THEN jsonb_build_object('privacy',platform.privacy_usage($1,$2)) ELSE '{}'::jsonb END data",
+            [provider, cred, data.locale, v.page]
           );
+        } catch (e) {
+          const f = fail(e);
+          return reply.code(f.status).send({ error: f.error });
         }
-        if (mode === 'publish') {
-          const v = publishInput.parse(data);
-          return await execute(
-            request.id,
-            'SELECT platform.channel_journal_publish($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) data',
-            [
-              provider,
-              cred,
-              v.checkinId,
-              v.version,
-              v.active,
-              v.shareNote,
-              v.shareFeelings,
-              v.externalEnabled,
-              v.alias,
-              v.sourceHash
-            ]
-          );
-        }
-        if (mode === 'feed' && provider === 'line' && 'cursor' in data)
-          return await execute(
-            request.id,
-            "SELECT platform.line_journal_stream($1,$2,$3) || CASE WHEN (platform.privacy_notice()->>'active')::boolean THEN jsonb_build_object('privacy',platform.privacy_usage('line',$1)) ELSE '{}'::jsonb END data",
-            [cred, streamCursor.parse(data.cursor), data.locale]
-          );
-        const v = credential.extend({ page: z.number() }).parse(data);
-        return await execute(
-          request.id,
-          (mode === 'feed'
-            ? 'SELECT platform.community_feed($1,$2,$3,$4)'
-            : 'SELECT platform.channel_journal_own($1,$2,$4,$3)') +
-            " || CASE WHEN (platform.privacy_notice()->>'active')::boolean THEN jsonb_build_object('privacy',platform.privacy_usage($1,$2)) ELSE '{}'::jsonb END data",
-          [provider, cred, data.locale, v.page]
-        );
-      } catch (e) {
-        const f = fail(e);
-        return reply.code(f.status).send({ error: f.error });
       }
-    });
+    );
   }
 };
