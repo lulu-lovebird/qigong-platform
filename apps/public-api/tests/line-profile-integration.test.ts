@@ -418,6 +418,97 @@ suite('LINE verified nickname display without authorization or identity changes'
     expect(response.body).not.toContain('TG revoked nickname');
     expect(response.body).not.toContain('TG分享暱稱');
   });
+  it('same verified name succeeds in a read-only transaction with the identity locked', async () => {
+    const sql = 'SELECT platform.refresh_verified_line_profile($1,$2) ok';
+    expect((await query(sql, [uid, 'Original'])).rows).toEqual([{ ok: true }]);
+    const state = () =>
+      db.pool.query(
+        'SELECT xmin::text,verified_at::text FROM platform.line_verified_profiles WHERE identity_id=$1',
+        [identity]
+      );
+    const before = (await state()).rows;
+    const locker = await db.pool.connect(),
+      reader = await runtime.connect();
+    try {
+      await locker.query('BEGIN');
+      await locker.query('SELECT id FROM identity.platform_identities WHERE id=$1 FOR UPDATE', [
+        identity
+      ]);
+      await reader.query('BEGIN READ ONLY');
+      await reader.query('SET LOCAL ROLE qigong_api_runtime');
+      await reader.query("SET LOCAL lock_timeout='1s'");
+      expect((await reader.query(sql, [uid, ' Original '])).rows).toEqual([{ ok: true }]);
+      expect((await state()).rows).toEqual(before);
+    } finally {
+      await reader.query('ROLLBACK');
+      reader.release();
+      await locker.query('ROLLBACK');
+      locker.release();
+    }
+    await db.pool.query(
+      'UPDATE identity.person_interaction_channels SET valid_to=clock_timestamp() WHERE platform_identity_id=$1',
+      [identity]
+    );
+    await db.pool.query(
+      'UPDATE identity.platform_identities SET revoked_at=clock_timestamp() WHERE id=$1',
+      [identity]
+    );
+    expect((await query(sql, [uid, 'Original'])).rows).toEqual([{ ok: false }]);
+    expect((await query(sql, [uid, 'Changed'])).rows).toEqual([{ ok: false }]);
+    expect((await state()).rows).toEqual(before);
+  });
+  it('concurrent verified renames wait and write one new tuple and audit', async () => {
+    const sql = 'SELECT platform.refresh_verified_line_profile($1,$2) ok';
+    await query(sql, [uid, 'Before']);
+    const first = await db.pool.connect(),
+      second = await runtime.connect();
+    try {
+      await first.query('BEGIN');
+      await first.query('SET LOCAL ROLE qigong_api_runtime');
+      await first.query("SELECT set_config('qigong.request_id',$1,true)", [randomUUID()]);
+      await first.query(sql, [uid, 'After']);
+      const snapshot =
+        'SELECT xmin::text,display_name,verified_at::text FROM platform.line_verified_profiles WHERE identity_id=$1';
+      await first.query('RESET ROLE');
+      const changed = (await first.query(snapshot, [identity])).rows;
+      expect(changed[0]?.display_name).toBe('After');
+      const pid = (await second.query('SELECT pg_backend_pid() AS pid')).rows[0]!.pid as number;
+      await second.query('BEGIN');
+      await second.query('SET LOCAL ROLE qigong_api_runtime');
+      await second.query("SELECT set_config('qigong.request_id',$1,true)", [randomUUID()]);
+      const pending = second.query(sql, [uid, 'After']);
+      try {
+        await expect
+          .poll(
+            async () =>
+              (
+                await first.query('SELECT pg_backend_pid()=ANY(pg_blocking_pids($1)) AS waiting', [
+                  pid
+                ])
+              ).rows[0]?.waiting
+          )
+          .toBe(true);
+      } finally {
+        await first.query('COMMIT');
+        await pending;
+      }
+      await second.query('COMMIT');
+      expect((await db.pool.query(snapshot, [identity])).rows).toEqual(changed);
+      expect(
+        (
+          await db.pool.query(
+            "SELECT count(*)::int AS n FROM audit.events WHERE action='line.profile_refresh' AND target_id=$1",
+            [identity]
+          )
+        ).rows
+      ).toEqual([{ n: 2 }]);
+    } finally {
+      await second.query('ROLLBACK');
+      second.release();
+      await first.query('ROLLBACK');
+      first.release();
+    }
+  });
   it('does not erase a known nickname when later verified claims omit it, or emit redundant profile audits', async () => {
     await post('/line/workspace/profile');
     const audits = Number(

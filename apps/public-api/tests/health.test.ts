@@ -74,7 +74,8 @@ const createPoolMock = (
           version === '0063_practice_guidance.sql' ||
           version === adminMcpMigrationVersion ||
           version === whatsappVenueAuthorityMigrationVersion ||
-          version === practiceBadgeReceiptsMigrationVersion;
+          version === practiceBadgeReceiptsMigrationVersion ||
+          version === maximumMigrationVersion;
         const historical =
           version === '0058_venue_early_checkin_window.sql' ||
           version === '0059_telegram_learner_review.sql';
@@ -83,7 +84,8 @@ const createPoolMock = (
           'qigong_venue_debug',
           ...(modern ? ['qigong_venue_entry_reader'] : []),
           ...(version === whatsappVenueAuthorityMigrationVersion ||
-          version === practiceBadgeReceiptsMigrationVersion
+          version === practiceBadgeReceiptsMigrationVersion ||
+          version === maximumMigrationVersion
             ? ['qigong_whatsapp_venue_writer']
             : [])
         ];
@@ -888,17 +890,18 @@ describe('health endpoints', () => {
     }
   );
 
-  it('keeps the schema66 maximum explicit while preserving the schema64/65 boundaries', () => {
+  it('keeps the schema67 maximum explicit while preserving the schema64/65 boundaries', () => {
     expect(adminMcpMigrationVersion).toBe('0064_admin_mcp_read_facade.sql');
     expect(whatsappVenueAuthorityMigrationVersion).toBe('0065_whatsapp_venue_authority.sql');
     expect(practiceBadgeReceiptsMigrationVersion).toBe('0066_practice_badge_receipts.sql');
-    expect(maximumMigrationVersion).toBe(practiceBadgeReceiptsMigrationVersion);
+    expect(maximumMigrationVersion).toBe('0067_line_profile_change_only.sql');
   });
 
   it.each([
     adminMcpMigrationVersion,
     whatsappVenueAuthorityMigrationVersion,
-    practiceBadgeReceiptsMigrationVersion
+    practiceBadgeReceiptsMigrationVersion,
+    maximumMigrationVersion
   ])('preserves LINE guidance and startup capability checks on %s', async (version) => {
     const mock = createPoolMock(version);
     expect(await checkStartupReadiness(mock.pool, true)).toMatchObject({ ready: true });
@@ -922,16 +925,19 @@ describe('health endpoints', () => {
       await app.close();
     }
   });
-  it('schema66 retains WhatsApp default-off behavior and permits its unchanged authority when explicitly enabled', async () => {
-    const off = createPoolMock(practiceBadgeReceiptsMigrationVersion);
-    expect(await checkStartupReadiness(off.pool)).toMatchObject({ ready: true });
-    expect(capabilityCalls(off)).toEqual([]);
-    const on = createPoolMock(practiceBadgeReceiptsMigrationVersion);
-    expect(await checkStartupReadiness(on.pool, false, {}, false, true)).toMatchObject({
-      ready: true
-    });
-    expectNoNfcAccess(on);
-  });
+  it.each([practiceBadgeReceiptsMigrationVersion, maximumMigrationVersion])(
+    '%s retains WhatsApp default-off behavior and permits its unchanged authority when explicitly enabled',
+    async (version) => {
+      const off = createPoolMock(version);
+      expect(await checkStartupReadiness(off.pool)).toMatchObject({ ready: true });
+      expect(capabilityCalls(off)).toEqual([]);
+      const on = createPoolMock(version);
+      expect(await checkStartupReadiness(on.pool, false, {}, false, true)).toMatchObject({
+        ready: true
+      });
+      expectNoNfcAccess(on);
+    }
+  );
   it('requires schema65/66 before enabling the WhatsApp venue feature', async () => {
     const mock = createPoolMock(adminMcpMigrationVersion);
     expect(await checkStartupReadiness(mock.pool, false, {}, false, true)).toMatchObject({
