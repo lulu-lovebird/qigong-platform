@@ -132,7 +132,11 @@ suite('schema65->66 receipt upgrade with old open clients and cached saves', () 
       "INSERT INTO core.person_practice_badges(person_id,badge_code,rule_version,period) VALUES($1,'combo_zhengyang_7',1,extract(year FROM $2::date)::int::text) ON CONFLICT DO NOTHING",
       [person, payload.date]
     );
-    expect((await runMigrations(db.pool, directory)).applied).toEqual([
+    await copyFile(
+      path.join(directory, '0066_practice_badge_receipts.sql'),
+      path.join(oldDir, '0066_practice_badge_receipts.sql')
+    );
+    expect((await runMigrations(db.pool, oldDir)).applied).toEqual([
       '0066_practice_badge_receipts.sql'
     ]);
   }, 60000);

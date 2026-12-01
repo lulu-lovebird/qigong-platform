@@ -96,7 +96,9 @@ export const practiceGuidanceMigrationVersion = '0063_practice_guidance.sql';
 export const adminMcpMigrationVersion = '0064_admin_mcp_read_facade.sql';
 export const whatsappVenueAuthorityMigrationVersion = '0065_whatsapp_venue_authority.sql';
 export const practiceBadgeReceiptsMigrationVersion = '0066_practice_badge_receipts.sql';
-export const maximumMigrationVersion = practiceBadgeReceiptsMigrationVersion;
+export const maximumMigrationVersion = '0067_line_profile_change_only.sql';
+const isBadgeOrProfileSchema = (version: string | null) =>
+  version === practiceBadgeReceiptsMigrationVersion || version === maximumMigrationVersion;
 const telegramLearnerReviewMigrationVersion = '0059_telegram_learner_review.sql';
 const defaultOffMigrationVersions = new Set([
   minimumMigrationVersion,
@@ -118,7 +120,8 @@ const defaultOffMigrationVersions = new Set([
   practiceGuidanceMigrationVersion,
   adminMcpMigrationVersion,
   whatsappVenueAuthorityMigrationVersion,
-  practiceBadgeReceiptsMigrationVersion
+  practiceBadgeReceiptsMigrationVersion,
+  maximumMigrationVersion
 ]);
 // HTTP error classes can inherit status/message data (unlike log diagnostics,
 // which deliberately ignore prototypes). Preserve that compatibility without
@@ -307,7 +310,7 @@ export const createVenueEntryModeResolver =
         status.currentVersion !== practiceGuidanceMigrationVersion &&
         status.currentVersion !== adminMcpMigrationVersion &&
         status.currentVersion !== whatsappVenueAuthorityMigrationVersion &&
-        status.currentVersion !== practiceBadgeReceiptsMigrationVersion
+        !isBadgeOrProfileSchema(status.currentVersion)
       )
         return 'unavailable';
       if ((await checkVenueWindowReadiness(pool)).ready !== true) return 'unavailable';
@@ -317,7 +320,7 @@ export const createVenueEntryModeResolver =
         status.currentVersion !== practiceGuidanceMigrationVersion &&
         status.currentVersion !== adminMcpMigrationVersion &&
         status.currentVersion !== whatsappVenueAuthorityMigrationVersion &&
-        status.currentVersion !== practiceBadgeReceiptsMigrationVersion
+        !isBadgeOrProfileSchema(status.currentVersion)
       )
         return 'legacy';
       return (await checkVenueEntryGuidanceReadiness(pool)).ready === true
@@ -358,7 +361,7 @@ export const checkStartupReadiness = async (
             status.currentVersion === practiceGuidanceMigrationVersion ||
             status.currentVersion === adminMcpMigrationVersion ||
             status.currentVersion === whatsappVenueAuthorityMigrationVersion ||
-            status.currentVersion === practiceBadgeReceiptsMigrationVersion)
+            isBadgeOrProfileSchema(status.currentVersion))
         : enabledFeatures.length > 0
           ? status.currentVersion === venueSuiteMigrationVersion ||
             status.currentVersion === '0055_venue_distance_debug.sql' ||
@@ -370,7 +373,7 @@ export const checkStartupReadiness = async (
             status.currentVersion === practiceGuidanceMigrationVersion ||
             status.currentVersion === adminMcpMigrationVersion ||
             status.currentVersion === whatsappVenueAuthorityMigrationVersion ||
-            status.currentVersion === practiceBadgeReceiptsMigrationVersion
+            isBadgeOrProfileSchema(status.currentVersion)
           : venueQrEnabled
             ? status.currentVersion === venueQrMigrationVersion ||
               status.currentVersion === venueSuiteMigrationVersion ||
@@ -383,7 +386,7 @@ export const checkStartupReadiness = async (
               status.currentVersion === practiceGuidanceMigrationVersion ||
               status.currentVersion === adminMcpMigrationVersion ||
               status.currentVersion === whatsappVenueAuthorityMigrationVersion ||
-              status.currentVersion === practiceBadgeReceiptsMigrationVersion
+              isBadgeOrProfileSchema(status.currentVersion)
             : status.currentVersion !== null &&
               defaultOffMigrationVersions.has(status.currentVersion))
   };
@@ -392,7 +395,7 @@ export const checkStartupReadiness = async (
   if (
     whatsappVenueEnabled &&
     status.currentVersion !== whatsappVenueAuthorityMigrationVersion &&
-    status.currentVersion !== practiceBadgeReceiptsMigrationVersion
+    !isBadgeOrProfileSchema(status.currentVersion)
   )
     return { ready: false as const, reason: 'whatsapp_venue_schema_not_ready', migration };
   const runtime = await checkApiRuntimePreflight(pool);
@@ -408,7 +411,7 @@ export const checkStartupReadiness = async (
       status.currentVersion === practiceGuidanceMigrationVersion ||
       status.currentVersion === adminMcpMigrationVersion ||
       status.currentVersion === whatsappVenueAuthorityMigrationVersion ||
-      status.currentVersion === practiceBadgeReceiptsMigrationVersion)
+      isBadgeOrProfileSchema(status.currentVersion))
   ) {
     const capability = await checkVenueWindowReadiness(pool);
     if (!capability.ready)
@@ -424,7 +427,7 @@ export const checkStartupReadiness = async (
       status.currentVersion === practiceGuidanceMigrationVersion ||
       status.currentVersion === adminMcpMigrationVersion ||
       status.currentVersion === whatsappVenueAuthorityMigrationVersion ||
-      status.currentVersion === practiceBadgeReceiptsMigrationVersion)
+      isBadgeOrProfileSchema(status.currentVersion))
   ) {
     const capability = await checkVenueEntryGuidanceReadiness(pool);
     if (!capability.ready)
