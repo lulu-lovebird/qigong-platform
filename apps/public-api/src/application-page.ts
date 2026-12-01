@@ -173,6 +173,7 @@ export const renderApplicationPage = (channel: LearnerPageChannel) => {
   const locale = channel.locale ?? 'zh_TW';
   const texts = pageTexts(channel);
   const t = (key: LearnerTextKey) => texts[key];
+  const intro = `<p id="applicationIntroText">${t('applicationIntro')} ${t(channel.platform === 'line' ? 'lineLink' : 'privateLink')}</p>`;
   return uiTemplate(locale)`<!doctype html>
 <html lang="${htmlLocale(locale)}">
 <head>
@@ -191,7 +192,7 @@ ${channel.platform === 'line' ? '<script src="https://static.line-scdn.net/liff/
 <body>
   <main>
     <h1 id="applicationTitleText">${t('applicationTitle')}</h1>
-    <p id="applicationIntroText">${t('applicationIntro')} ${t(channel.platform === 'line' ? 'lineLink' : 'privateLink')}</p>
+    ${channel.platform === 'line' ? '' : intro}
     <nav><label><span id="applicationLanguageText">${locale === 'en' ? 'Language' : uiText(locale, '介面語言')}</span> <select id="languageSwitch">${languageOptions(locale)}</select></label></nav>
     <p id="applicationReviewDisclosureText">${telegramReviewTransferDisclosure(locale).replaceAll('&', '&amp;')}</p>
     <form id="application">
@@ -218,6 +219,7 @@ ${channel.platform === 'line' ? '<script src="https://static.line-scdn.net/liff/
       <button type="submit" id="applicationSubmitButton">${t('applyButton')}</button>
     </form>
     <p id="status" role="status" aria-live="polite"></p>
+    ${channel.platform === 'line' ? `<aside style="margin:24px 0 12px;border-top:1px solid #d1d5db;padding-top:12px;font-size:14px;color:#4b5563"><strong>${locale === 'en' ? 'Notes' : lineUiText(locale, '備註')}</strong>${intro}</aside>` : ''}
   </main>
   <footer>Developed with ❤️ by Bean, Bird &amp; Badminton Tech Consulting</footer>
   <script>
