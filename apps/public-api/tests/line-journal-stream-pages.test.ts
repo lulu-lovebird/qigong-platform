@@ -1,9 +1,29 @@
 import vm from 'node:vm';
+import { renderApplicationPage } from '../src/application-page.js';
 import { setImmediate } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { lineJournalStreamScript, lineJournalStreamStyles } from '../src/line-journal-stream.js';
 import { journalTexts } from '../src/journal-locale.js';
 import { renderChannelWorkspacePage } from '../src/channel-workspace-pages.js';
+it.each(['zh_TW', 'zh_CN', 'en'] as const)(
+  'keeps the six LINE menu introductions below the content (%s)',
+  (locale) => {
+    const channel = { platform: 'line' as const, liffId: 'preview', locale };
+    for (const page of ['checkin', 'leaderboard', 'methods', 'achievements', 'journal'] as const) {
+      const html = renderChannelWorkspacePage(channel, page, locale),
+        main = html.split('</main>')[0]!;
+      expect(main).toContain('<aside class="line-menu-notes"><strong>');
+      expect(main).toContain('</p></aside><footer>');
+      if (page === 'checkin')
+        expect(main.indexOf('id="submit"')).toBeLessThan(main.indexOf('<aside'));
+    }
+    const form = renderApplicationPage(channel).split('</main>')[0]!;
+    expect(form.indexOf('id="applicationIntroText"')).toBeGreaterThan(form.indexOf('</form>'));
+    expect(form.indexOf('id="applicationReviewDisclosureText"')).toBeLessThan(
+      form.indexOf('</form>')
+    );
+  }
+);
 class Node {
   children: Node[] = [];
   textContent = '';
@@ -272,13 +292,14 @@ describe('LINE portrait journal stream interaction', () => {
     const f = fixture(vi.fn().mockResolvedValue(data));
     await f.stream.reset();
     const card = f.get('line-feed-entries').children[0]!;
-    expect(flatten(card)).toContain('連續練功');
+    expect(flatten(card)).not.toContain(journalTexts('zh_TW').metricsAsOf);
     expect(flatten(card)).toContain('38 天');
     const times = card.children.find((n) => n.className === 'line-feed-time')!;
     expect(times.children.map((n) => n.tag)).toEqual(['time', 'div', 'div']);
-    expect(times.children[0]!.textContent).toBe('練功日期: 2026-10-13');
-    expect(flatten(times.children[1]!).replace(/\s+/g, ' ').trim()).toBe('🔥 連續練功 7 天');
-    expect(flatten(times.children[2]!).replace(/\s+/g, ' ').trim()).toBe('⭐ 累計練功 38 天');
+    expect(times.children[0]!.textContent).toBe('2026-10-13');
+    expect(times.children[0]!.attrs['aria-label']).toBe('練功日期: 2026-10-13');
+    expect(flatten(times.children[1]!).replace(/\s+/g, ' ').trim()).toBe('🔥 連續 7 天');
+    expect(flatten(times.children[2]!).replace(/\s+/g, ' ').trim()).toBe('⭐ 累計 38 天');
     expect(flatten(card)).not.toContain('Asia/Taipei');
     expect(flatten(card)).not.toContain(journalTexts('zh_TW').checkedInAt);
     expect(flatten(card)).not.toContain(journalTexts('zh_TW').publishedAt);
