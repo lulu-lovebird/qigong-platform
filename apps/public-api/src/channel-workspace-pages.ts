@@ -264,12 +264,9 @@ export const renderChannelWorkspacePage = (
   }
   if (channel.platform === 'whatsapp' && page === 'checkin')
     html = addWhatsAppCheckinCompletion(html, lang);
-  if (channel.platform === 'line') {
+  if (channel.platform === 'line' && page === 'journal') {
     // Move only the introductory paragraph. Never move consent, eligibility or save status.
-    const introPattern =
-      page === 'journal'
-        ? /(<section id="line-feed">)(<p class="line-feed-notice">[^<]+<\/p>)/
-        : /(<section class="card"><h1>[^<]+<\/h1>)(<p class="muted">[^<]+<\/p>)/;
+    const introPattern = /(<section id="line-feed">)(<p class="line-feed-notice">[^<]+<\/p>)/;
     const intro = html.match(introPattern);
     if (!intro) throw new Error('LINE introduction template changed');
     const label = lang === 'en' ? 'Notes' : lineUiText(lang, '備註');
@@ -288,13 +285,6 @@ export const renderChannelWorkspacePage = (
         '</style>',
         '.line-menu-notes{margin:24px 0 12px;border-top:1px solid #d1d5db;padding-top:12px;color:#4b5563;font-size:14px;line-height:1.6}.line-menu-notes p{margin:4px 0}main:has(#line-feed[hidden]) .line-menu-notes{display:none}</style>'
       );
-    if (page === 'checkin')
-      html = html
-        .replace(':entry?t.recorded:t.intro;', ":entry?t.recorded:'';")
-        .replace(
-          '</style>',
-          '.method-head,.method-head label{align-items:center;gap:8px}.method-head input,.children input{margin:0}.method-head .toggle{display:grid;align-items:center;justify-items:end;background:transparent;border:0;padding:0;font-size:0}.method-head .toggle::before{content:"";box-sizing:border-box;width:20px;height:20px;border:1px solid #9ca3af;border-radius:4px;background:linear-gradient(#374151,#374151) center/10px 2px no-repeat,linear-gradient(#374151,#374151) center/2px 10px no-repeat,white}.method-head .toggle[aria-expanded=true]::before{background:linear-gradient(#374151,#374151) center/10px 2px no-repeat,white}.methods-group:has(.toggle) .children{margin-left:40px}.method-head:not(:has(.toggle)){padding-left:40px}@media(max-width:760px),(pointer:coarse){.methods-group:has(.toggle) .children{margin-left:52px}.method-head:not(:has(.toggle)){padding-left:52px}}#dateStatus:empty{display:none}</style>'
-        );
   }
   // The cross-author disclosure names both providers, not just the current reader channel.
   const authorNotice = journalTexts(lang).authorNameNotice;
