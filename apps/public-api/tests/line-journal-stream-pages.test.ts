@@ -1,4 +1,6 @@
 import vm from 'node:vm';
+import { renderTelegramWorkspacePage } from '../src/telegram-workspace-pages.js';
+import { renderLearnerJournalPage } from '../src/learner-journal-pages.js';
 import { renderApplicationPage } from '../src/application-page.js';
 import { setImmediate } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
@@ -22,6 +24,37 @@ it.each(['zh_TW', 'zh_CN', 'en'] as const)(
     expect(form.indexOf('id="applicationReviewDisclosureText"')).toBeLessThan(
       form.indexOf('</form>')
     );
+  }
+);
+it.each(['zh_TW', 'zh_CN', 'en'] as const)(
+  'shares menu layout without borrowing LINE feed data (%s)',
+  (locale) => {
+    for (const platform of ['telegram', 'whatsapp'] as const) {
+      for (const page of ['checkin', 'methods', 'leaderboard', 'achievements'] as const) {
+        const html =
+          platform === 'telegram'
+            ? renderTelegramWorkspacePage(page, locale)
+            : renderChannelWorkspacePage({ platform }, page, locale);
+        const main = html.split('</main>')[0]!;
+        expect(main.match(/<aside /g)).toHaveLength(1);
+        expect(main).toContain('</p></aside><footer>');
+        if (page === 'checkin') {
+          expect(main).toContain('width:20px;height:20px');
+          expect(main).toContain('width:44px;min-height:44px');
+          expect(main.indexOf('<aside')).toBeGreaterThan(main.indexOf('id="submit"'));
+        }
+      }
+      const journal =
+        platform === 'telegram'
+          ? renderLearnerJournalPage(locale)
+          : renderChannelWorkspacePage({ platform }, 'journal', locale);
+      expect(journal).toContain('journal-feed-heading');
+      expect(journal).not.toContain('id="line-feed"');
+      const form = renderApplicationPage({ platform, locale }).split('</main>')[0]!;
+      expect(form.indexOf('id="applicationIntroText"')).toBeGreaterThan(form.indexOf('</form>'));
+      expect(form).toContain('id="applicationReviewDisclosureText"');
+      if (platform === 'whatsapp') expect(form).toContain('name="notificationConsent"');
+    }
   }
 );
 class Node {

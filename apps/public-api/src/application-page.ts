@@ -103,6 +103,7 @@ const whatsappApplicationLanguageScript = (locale: LearnerLocale) => `
       document.documentElement.lang=next==='en'?'en':next==='zh_CN'?'zh-Hans':'zh-Hant';
       document.title=ui.applicationTitle;
       for(const [id,key]of Object.entries({applicationTitleText:'applicationTitle',applicationLanguageText:'languageLabel',applicationNameText:'name',applicationEmailText:'email',applicationPhoneText:'phone',applicationRegionText:'region',applicationRegionPlaceholder:'selectRegion',applicationRegionTw:'taiwan',applicationRegionMy:'malaysia',applicationRegionSg:'singapore',applicationRegionHk:'hongKong',applicationRegionOther:'other',applicationConsentText:'notificationConsentLabel',applicationSubmitButton:'applyButton',applicationReviewDisclosureText:'reviewTransferDisclosure'}))document.getElementById(id).textContent=ui[key];
+      document.getElementById('applicationNotesLabel').textContent=next==='en'?'Notes':next==='zh_CN'?'备注':'備註';
       document.getElementById('applicationIntroText').textContent=ui.applicationIntro+' '+ui.privateLink;
       document.getElementById('languageSwitch').value=next;
       if(statusKey)status.textContent=ui[statusKey];
@@ -192,7 +193,6 @@ ${channel.platform === 'line' ? '<script src="https://static.line-scdn.net/liff/
 <body>
   <main>
     <h1 id="applicationTitleText">${t('applicationTitle')}</h1>
-    ${channel.platform === 'line' ? '' : intro}
     <nav><label><span id="applicationLanguageText">${locale === 'en' ? 'Language' : uiText(locale, '介面語言')}</span> <select id="languageSwitch">${languageOptions(locale)}</select></label></nav>
     <p id="applicationReviewDisclosureText">${telegramReviewTransferDisclosure(locale).replaceAll('&', '&amp;')}</p>
     <form id="application">
@@ -219,7 +219,7 @@ ${channel.platform === 'line' ? '<script src="https://static.line-scdn.net/liff/
       <button type="submit" id="applicationSubmitButton">${t('applyButton')}</button>
     </form>
     <p id="status" role="status" aria-live="polite"></p>
-    ${channel.platform === 'line' ? `<aside style="margin:24px 0 12px;border-top:1px solid #d1d5db;padding-top:12px;font-size:14px;color:#4b5563"><strong>${locale === 'en' ? 'Notes' : lineUiText(locale, '備註')}</strong>${intro}</aside>` : ''}
+    <aside style="margin:24px 0 12px;border-top:1px solid #d1d5db;padding-top:12px;font-size:14px;color:#4b5563"><strong id="applicationNotesLabel">${locale === 'en' ? 'Notes' : locale === 'zh_CN' ? '备注' : '備註'}</strong>${intro}</aside>
   </main>
   <footer>Developed with ❤️ by Bean, Bird &amp; Badminton Tech Consulting</footer>
   <script>
