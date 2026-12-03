@@ -1,0 +1,393 @@
+import { renderAdminShell } from './admin-dashboard.js';
+import type { AdminLocale } from './admin-locale.js';
+import { supportedCountryPhoneRules } from './phone-e164.js';
+
+export interface AdminRosterText {
+  readonly intro: string;
+  readonly regionLabel: string;
+  readonly allRegions: string;
+  readonly countryCodeLabel: string;
+  readonly csvFileLabel: string;
+  readonly downloadTemplate: string;
+  readonly importButton: string;
+  readonly importing: string;
+  readonly importDone: string;
+  readonly importPartial: string;
+  readonly importFailed: string;
+  readonly noFileSelected: string;
+  readonly rowErrorsHeading: string;
+  readonly queryPlaceholder: string;
+  readonly searchButton: string;
+  readonly reloadButton: string;
+  readonly empty: string;
+  readonly deleteButton: string;
+  readonly confirmDelete: string;
+  readonly deleted: string;
+  readonly loading: string;
+  readonly failed: string;
+  readonly previous: string;
+  readonly next: string;
+  readonly classLabel: string;
+  readonly globalScopeLabel: string;
+  readonly errorReasons: Readonly<Record<string, string>>;
+}
+
+export const adminRosterTexts = (locale: AdminLocale): AdminRosterText => {
+  if (locale === 'en') {
+    return {
+      intro:
+        'Upload a CSV file containing learner name, phone, email, and class. Learners whose name, phone, and email all match an entry here will be automatically approved after submitting their onboarding form.',
+      regionLabel: 'Target region',
+      allRegions: 'All regions (Global)',
+      countryCodeLabel: 'Default country code (when phone has no country code)',
+      csvFileLabel: 'Roster CSV file (columns: name, phone, email, class)',
+      downloadTemplate: 'Download CSV template',
+      importButton: 'Upload & import CSV',
+      importing: 'Importing…',
+      importDone: 'Import completed: {imported} of {total} rows imported.',
+      importPartial: 'Imported {imported} rows; {errors} rows skipped due to validation errors.',
+      importFailed: 'Import failed. Please check the CSV format and try again.',
+      noFileSelected: 'Please select a CSV file first.',
+      rowErrorsHeading: 'Skipped rows',
+      queryPlaceholder: 'Search name, phone, email, or class',
+      searchButton: 'Search',
+      reloadButton: 'Reload',
+      empty: 'No roster entries found.',
+      deleteButton: 'Delete',
+      confirmDelete: 'Delete this roster entry?',
+      deleted: 'Roster entry deleted.',
+      loading: 'Loading…',
+      failed: 'Operation failed. Please try again.',
+      previous: 'Previous',
+      next: 'Next',
+      classLabel: 'Class',
+      globalScopeLabel: 'All regions',
+      errorReasons: {
+        empty_csv: 'CSV file is empty',
+        missing_required_headers: 'Missing required headers (name, phone, email, class)',
+        invalid_name: 'Invalid name',
+        invalid_phone: 'Invalid phone number',
+        invalid_email: 'Invalid email address',
+        invalid_class: 'Invalid class name'
+      }
+    };
+  }
+  if (locale === 'zh_CN') {
+    return {
+      intro:
+        '上传包含学员姓名（name）、电话（phone）、Email（email）与班别（class）的 CSV 名单。学员加好友并提交资料后，若姓名、电话、Email 三者皆与名单相符，将自动通过审核并可立即开始打卡。',
+      regionLabel: '适用地区',
+      allRegions: '全部地区（全域）',
+      countryCodeLabel: '预设电话国码（CSV 内电话未含国码时自动补齐）',
+      csvFileLabel: '学员名单 CSV 档（栏位：name, phone, email, class）',
+      downloadTemplate: '下载范例 CSV',
+      importButton: '上传并汇入名单',
+      importing: '汇入中…',
+      importDone: '汇入完成：共处理 {total} 笔，成功汇入 {imported} 笔。',
+      importPartial: '成功汇入 {imported} 笔，另有 {errors} 笔因格式错误略过。',
+      importFailed: '汇入失败，请确认 CSV 格式后重试。',
+      noFileSelected: '请先选择要上传的 CSV 档案。',
+      rowErrorsHeading: '格式错误明细',
+      queryPlaceholder: '搜寻姓名、电话、Email 或班别',
+      searchButton: '搜寻',
+      reloadButton: '重新载入',
+      empty: '目前尚无已汇入的学员名单。',
+      deleteButton: '删除',
+      confirmDelete: '确定要删除这笔学员名单吗？',
+      deleted: '已删除名单资料。',
+      loading: '载入中…',
+      failed: '操作失败，请稍后再试。',
+      previous: '上一页',
+      next: '下一页',
+      classLabel: '班别',
+      globalScopeLabel: '全部地区',
+      errorReasons: {
+        empty_csv: 'CSV 内容为空',
+        missing_required_headers:
+          '缺少必要栏位标题（name / phone / email / class 或 姓名 / 电话 / email / 班别）',
+        invalid_name: '姓名格式错误',
+        invalid_phone: '电话格式错误',
+        invalid_email: 'Email 格式错误',
+        invalid_class: '班别格式错误'
+      }
+    };
+  }
+  return {
+    intro:
+      '上傳包含學員姓名（name）、電話（phone）、Email（email）與班別（class）的 CSV 名單。學員加好友並提交資料後，若姓名、電話、Email 三者皆與名單相符，將自動通過審核並可立即開始打卡。',
+    regionLabel: '適用地區',
+    allRegions: '全部地區（全域）',
+    countryCodeLabel: '預設電話國碼（CSV 內電話未含國碼時自動補齊）',
+    csvFileLabel: '學員名單 CSV 檔（欄位：name, phone, email, class）',
+    downloadTemplate: '下載範例 CSV',
+    importButton: '上傳並匯入名單',
+    importing: '匯入中…',
+    importDone: '匯入完成：共處理 {total} 筆，成功匯入 {imported} 筆。',
+    importPartial: '成功匯入 {imported} 筆，另有 {errors} 筆因格式錯誤略過。',
+    importFailed: '匯入失敗，請確認 CSV 格式後重試。',
+    noFileSelected: '請先選擇要上傳的 CSV 檔案。',
+    rowErrorsHeading: '格式錯誤明細',
+    queryPlaceholder: '搜尋姓名、電話、Email 或班別',
+    searchButton: '搜尋',
+    reloadButton: '重新載入',
+    empty: '目前尚無已匯入的學員名單。',
+    deleteButton: '刪除',
+    confirmDelete: '確定要刪除這筆學員名單嗎？',
+    deleted: '已刪除名單資料。',
+    loading: '載入中…',
+    failed: '操作失敗，請稍後再試。',
+    previous: '上一頁',
+    next: '下一頁',
+    classLabel: '班別',
+    globalScopeLabel: '全部地區',
+    errorReasons: {
+      empty_csv: 'CSV 內容為空',
+      missing_required_headers:
+        '缺少必要欄位標題（name / phone / email / class 或 姓名 / 電話 / email / 班別）',
+      invalid_name: '姓名格式錯誤',
+      invalid_phone: '電話格式錯誤',
+      invalid_email: 'Email 格式錯誤',
+      invalid_class: '班別格式錯誤'
+    }
+  };
+};
+
+export const renderAdminRosterPage = (locale: AdminLocale, canManageAdmins: boolean) => {
+  const t = adminRosterTexts(locale);
+  const countryOptions = Object.values(supportedCountryPhoneRules)
+    .map((rule) => {
+      const label =
+        locale === 'en' ? rule.labelEn : locale === 'zh_CN' ? rule.labelZhCn : rule.labelZhTw;
+      return `<option value="${rule.countryCode}">${label}</option>`;
+    })
+    .join('');
+
+  const content = `
+    <p>${t.intro}</p>
+    <p id="status" role="status" aria-live="polite"></p>
+    <section class="roster-upload-card">
+      <form id="roster-upload-form">
+        <div id="roster-region-wrap" hidden>
+          <label>${t.regionLabel}
+            <select id="roster-region"></select>
+          </label>
+        </div>
+        <label>${t.countryCodeLabel}
+          <select id="roster-country-code">${countryOptions}</select>
+        </label>
+        <label>${t.csvFileLabel}
+          <input id="roster-file" type="file" accept=".csv,text/csv">
+        </label>
+        <div class="roster-actions">
+          <button id="roster-import-btn" type="submit">${t.importButton}</button>
+          <button id="roster-template-btn" type="button" class="secondary">${t.downloadTemplate}</button>
+        </div>
+      </form>
+      <div id="roster-import-errors" hidden></div>
+    </section>
+    <form id="roster-filter" class="filters">
+      <label><input id="roster-query" maxlength="100" placeholder="${t.queryPlaceholder}"></label>
+      <button type="submit">${t.searchButton}</button>
+      <button id="roster-reload" type="button" class="secondary">${t.reloadButton}</button>
+    </form>
+    <div id="roster-entries"></div>
+    <div class="pager">
+      <button id="roster-prev" type="button">${t.previous}</button>
+      <span id="roster-page"></span>
+      <button id="roster-next" type="button">${t.next}</button>
+    </div>
+    <style>
+      .roster-upload-card{border:1px solid #d1d5db;border-radius:8px;padding:16px;margin:16px 0;background:#fff}
+      .roster-upload-card label{display:block;margin-bottom:12px}
+      .roster-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+      #roster-import-errors{margin-top:12px;color:#991b1b;font-size:14px}
+      #roster-import-errors ul{margin:6px 0 0 18px}
+    </style>
+  `;
+
+  return renderAdminShell(
+    'learnerRoster',
+    content,
+    'const rosterConfig=' +
+      JSON.stringify({ locale }).replaceAll('<', '\\u003c') +
+      ',rosterUI=' +
+      JSON.stringify(t).replaceAll('<', '\\u003c') +
+      ';' +
+      adminRosterScript,
+    locale,
+    canManageAdmins
+  );
+};
+
+export const adminRosterScript = String.raw`
+(()=>{
+  const $=id=>document.getElementById(id),c=rosterConfig,t=rosterUI;
+  let page=1,total=0,q='',busy=false,generation=0;
+  const node=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
+  const status=(text,error=false)=>{$('status').textContent=text;$('status').dataset.error=String(error);};
+  const csrf=()=>document.cookie.split('; ').find(x=>x.startsWith('__Host-qigong-admin-csrf='))?.split('=')[1]||'';
+  const regionToCode=code=>{
+    if(code==='tw-general')return '+886';
+    if(code==='hk-general')return '+852';
+    if(code==='my-general')return '+60';
+    if(code==='sg-general')return '+65';
+    return null;
+  };
+  const pager=()=>{
+    $('roster-prev').disabled=busy||page<=1;
+    $('roster-next').disabled=busy||page*20>=total;
+    $('roster-page').textContent=page+' / '+Math.max(1,Math.ceil(total/20));
+  };
+  const lock=value=>{
+    busy=value;
+    for(const id of ['roster-import-btn','roster-template-btn','roster-reload','roster-query','roster-region','roster-country-code','roster-file'])
+      if($(id))$(id).disabled=value;
+    pager();
+  };
+  const api=async(path,opts={})=>{
+    const headers={...(opts.body?{'content-type':'application/json','x-csrf-token':csrf()}:opts.method==='DELETE'?{'x-csrf-token':csrf()}:{})};
+    const r=await fetch(path,{method:opts.method||'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(30000),headers,body:opts.body?JSON.stringify(opts.body):undefined});
+    const data=await r.json().catch(()=>({}));
+    if(!r.ok){const e=new Error(data.error||'roster_error');e.status=r.status;e.data=data;throw e;}
+    return data;
+  };
+  const loadCapabilities=async()=>{
+    try{
+      const cap=await api('/admin/api/learner-roster/capabilities');
+      const select=$('roster-region');
+      select.replaceChildren();
+      if(cap.hasGlobalScope){
+        const allOpt=node('option',t.allRegions);
+        allOpt.value='';
+        select.append(allOpt);
+      }
+      for(const reg of cap.regions||[]){
+        const label=c.locale==='en'?reg.nameEn:reg.nameZhTw;
+        const opt=node('option',label+' ('+reg.code+')');
+        opt.value=reg.code;
+        select.append(opt);
+      }
+      $('roster-region-wrap').hidden=select.options.length<=1;
+      const mapped=regionToCode(select.value);
+      if(mapped)$('roster-country-code').value=mapped;
+      select.onchange=()=>{
+        const nextCode=regionToCode(select.value);
+        if(nextCode)$('roster-country-code').value=nextCode;
+      };
+    }catch{}
+  };
+  const render=data=>{
+    total=data.total||0;
+    const container=$('roster-entries');
+    container.replaceChildren();
+    if(!data.entries||!data.entries.length){
+      container.append(node('p',t.empty));
+      pager();
+      return;
+    }
+    for(const entry of data.entries){
+      const card=node('article');
+      card.append(node('h2',entry.name));
+      const regionLabel=entry.regionCode?(c.locale==='en'?entry.regionNameEn:entry.regionNameZhTw):t.globalScopeLabel;
+      card.append(node('p',entry.phone+' · '+entry.email));
+      card.append(node('p',t.classLabel+': '+entry.className+' · '+regionLabel));
+      const del=node('button',t.deleteButton);
+      del.type='button';
+      del.className='secondary';
+      del.onclick=async()=>{
+        if(busy||!confirm(t.confirmDelete))return;
+        lock(true);
+        try{
+          await api('/admin/api/learner-roster/'+encodeURIComponent(entry.id),{method:'DELETE'});
+          status(t.deleted);
+          await load();
+        }catch{
+          status(t.failed,true);
+        }finally{
+          lock(false);
+        }
+      };
+      card.append(del);
+      container.append(card);
+    }
+    pager();
+  };
+  const load=async()=>{
+    const own=++generation;
+    lock(true);
+    status(t.loading);
+    try{
+      const data=await api('/admin/api/learner-roster?'+new URLSearchParams({page:String(page),q}));
+      if(own!==generation)return;
+      render(data);
+      status('');
+    }catch{
+      if(own===generation)status(t.failed,true);
+    }finally{
+      if(own===generation)lock(false);
+    }
+  };
+  $('roster-template-btn').onclick=()=>{
+    const sample='\uFEFFname,phone,email,class\r\n王小明,0912345678,ming@example.com,大雁初級班\r\n';
+    const blob=new Blob([sample],{type:'text/csv;charset=utf-8'});
+    const url=URL.createObjectURL(blob);
+    const a=document.createElement('a');
+    a.href=url;a.download='learner-roster-template.csv';a.click();
+    URL.revokeObjectURL(url);
+  };
+  $('roster-upload-form').onsubmit=async e=>{
+    e.preventDefault();
+    if(busy)return;
+    const fileInput=$('roster-file');
+    const file=fileInput.files&&fileInput.files[0];
+    if(!file){status(t.noFileSelected,true);return;}
+    lock(true);
+    status(t.importing);
+    $('roster-import-errors').hidden=true;
+    $('roster-import-errors').replaceChildren();
+    try{
+      const csvText=await file.text();
+      const regionCode=$('roster-region').value||null;
+      const defaultCountryCode=$('roster-country-code').value||'+886';
+      const res=await api('/admin/api/learner-roster/import',{method:'POST',body:{csvText,regionCode,defaultCountryCode}});
+      const errList=res.errors||[];
+      if(errList.length){
+        status(t.importPartial.replace('{imported}',String(res.importedCount)).replace('{errors}',String(errList.length)),errList.length>0&&res.importedCount===0);
+        const heading=node('strong',t.rowErrorsHeading);
+        const ul=node('ul');
+        for(const item of errList.slice(0,50)){
+          const reasonText=t.errorReasons[item.reason]||item.reason;
+          ul.append(node('li','Row '+item.row+': '+reasonText));
+        }
+        $('roster-import-errors').append(heading,ul);
+        $('roster-import-errors').hidden=false;
+      }else{
+        status(t.importDone.replace('{imported}',String(res.importedCount)).replace('{total}',String(res.totalRows)));
+      }
+      fileInput.value='';
+      page=1;
+      await load();
+    }catch(err){
+      const errList=err?.data?.errors;
+      if(Array.isArray(errList)&&errList.length){
+        const heading=node('strong',t.rowErrorsHeading);
+        const ul=node('ul');
+        for(const item of errList.slice(0,50)){
+          const reasonText=t.errorReasons[item.reason]||item.reason;
+          ul.append(node('li','Row '+item.row+': '+reasonText));
+        }
+        $('roster-import-errors').append(heading,ul);
+        $('roster-import-errors').hidden=false;
+      }
+      status(t.importFailed,true);
+    }finally{
+      lock(false);
+    }
+  };
+  $('roster-reload').onclick=()=>load();
+  $('roster-prev').onclick=()=>{if(page>1){page--;load();}};
+  $('roster-next').onclick=()=>{page++;load();};
+  $('roster-filter').onsubmit=e=>{e.preventDefault();q=$('roster-query').value.trim();page=1;load();};
+  loadCapabilities().then(load);
+})();
+`;

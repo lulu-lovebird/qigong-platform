@@ -503,24 +503,28 @@ export const registerTelegramOnboarding = (
     const details = applicationDetails.safeParse(request.body);
     if (!details.success) return reply.code(400).send({ error: 'invalid_application_details' });
     try {
-      await withRequestContext(pool, 'qigong_api_runtime', { requestId: request.id }, (client) =>
-        client.query(
-          details.data.telegramReviewNoticeVersion === undefined
-            ? 'SELECT platform.submit_telegram_application($1,$2,$3,$4,$5)'
-            : 'SELECT platform.submit_telegram_application_v2($1,$2,$3,$4,$5,$6)',
-          [
-            details.data.token,
-            details.data.name,
-            details.data.email,
-            details.data.phone,
-            details.data.region,
-            ...(details.data.telegramReviewNoticeVersion === undefined
-              ? []
-              : [details.data.telegramReviewNoticeVersion])
-          ]
-        )
+      const result = await withRequestContext(
+        pool,
+        'qigong_api_runtime',
+        { requestId: request.id },
+        (client) =>
+          client.query<{ status: string }>(
+            details.data.telegramReviewNoticeVersion === undefined
+              ? 'SELECT platform.submit_telegram_application($1,$2,$3,$4,$5) AS status'
+              : 'SELECT platform.submit_telegram_application_v2($1,$2,$3,$4,$5,$6) AS status',
+            [
+              details.data.token,
+              details.data.name,
+              details.data.email,
+              details.data.phone,
+              details.data.region,
+              ...(details.data.telegramReviewNoticeVersion === undefined
+                ? []
+                : [details.data.telegramReviewNoticeVersion])
+            ]
+          )
       );
-      return { status: 'pending' };
+      return { status: result.rows[0]?.status ?? 'pending' };
     } catch (error) {
       if (error instanceof Error && error.message === 'channel invite continuation required')
         return reply.code(409).send({ error: 'channel_invite_continuation_required' });

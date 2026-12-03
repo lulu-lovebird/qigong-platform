@@ -77,12 +77,13 @@ export const registerAdminJournalRoutes = (
         canManageTags: boolean;
         canManageAdmins: boolean;
         canManageLearners: boolean;
+        canImportRoster: boolean;
         canReadShared: boolean;
         canPublishPrivacy: boolean;
       }>(
         principalId,
         requestId,
-        `SELECT admin.has_permission('learner.read') AND admin.has_permission('checkin.read_private_note') AS "canReadJournal",admin.has_permission('taxonomy.manage') AS "canManageTags",admin.can_manage_admin_access() AS "canManageAdmins",admin.has_permission('learner.manage_profile') AS "canManageLearners",admin.has_permission('journal.read_shared') AS "canReadShared",admin.is_super_admin() AS "canPublishPrivacy"`
+        `SELECT admin.has_permission('learner.read') AND admin.has_permission('checkin.read_private_note') AS "canReadJournal",admin.has_permission('taxonomy.manage') AS "canManageTags",admin.can_manage_admin_access() AS "canManageAdmins",admin.has_permission('learner.manage_profile') AS "canManageLearners",admin.has_permission('learner.roster_import') AS "canImportRoster",admin.has_permission('journal.read_shared') AS "canReadShared",admin.is_super_admin() AS "canPublishPrivacy"`
       )
     ).rows[0]!;
   app.get('/admin/api/journal/capabilities', async (request, reply) => {
