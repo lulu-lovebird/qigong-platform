@@ -10,13 +10,15 @@ export type LearnerPageChannel = (
 // Submission protocol ACK only: not proof that the notice was read or legal consent.
 export const telegramReviewNoticeVersion = 'telegram-learner-review-v1';
 
+const providerLabel = (locale: LearnerLocale) =>
+  ({ zh_TW: '系統提供', zh_CN: '系统提供', en: 'System provider' })[locale];
+
 export const telegramReviewTransferDisclosure = (locale: LearnerLocale) =>
   locale === 'en'
-    ? 'Bean, Bird & Badminton Tech Consulting may transfer your self-reported name, phone and email, source-platform nickname, verified source system ID and requested region to explicitly opted-in, currently authorized reviewers in private Telegram cloud chats, solely to review this learner application. A LINE system ID is not a chosen LINE handle; other-platform identities are not inferred. Telegram cloud chats are not end-to-end encrypted or Secret Chats. Already delivered or forwarded data cannot be recalled. Reviewers must not forward or reuse it.'
-    : uiText(
-        locale,
-        'Bean, Bird & Badminton Tech Consulting 可能將您自行填寫的姓名、電話及電子信箱、來源平台暱稱、已驗證來源系統 ID 與申請地區，傳送至已明確同意且目前具權限的審核員之私人 Telegram 雲端聊天，僅供審核此學員申請。LINE 系統 ID 不是自選 LINE 帳號；不推斷其他平台身分。Telegram 雲端聊天並非端對端加密或秘密聊天；已送達或轉傳的資料無法收回。審核員不得轉傳或另作他用。'
-      );
+    ? 'Baiyin Qigong is your point of contact for learner applications and reviews. To review this application, the system may send your self-reported name, phone and email, source-platform nickname, verified source system ID and requested region to explicitly opted-in, currently authorized reviewers in private Telegram cloud chats, solely to review this learner application. A LINE system ID is not a chosen LINE handle; other-platform identities are not inferred. Telegram cloud chats are not end-to-end encrypted or Secret Chats. Already delivered or forwarded data cannot be recalled. Reviewers must not forward or reuse it.'
+    : locale === 'zh_CN'
+      ? '本服务的学员申请与审核对口为白雁气功（Baiyin Qigong）。为审核本次申请，系统可能将您自行填写的姓名、电话及电子邮箱、来源平台昵称、已验证的来源系统 ID 与申请地区，传送至已明确同意且当前获授权的审核员的私人 Telegram 云端聊天，仅供审核本次学员申请。LINE 系统 ID 不是自选 LINE 帐号；不推断其他平台身份。Telegram 云端聊天并非端到端加密或秘密聊天；已送达或转发的资料无法收回。审核员不得转发或另作他用。'
+      : '本服務的學員申請與審核對口為白雁氣功（Baiyin Qigong）。為審核本次申請，系統可能將您自行填寫的姓名、電話及電子信箱、來源平台暱稱、已驗證來源系統 ID 與申請地區，傳送至已明確同意且目前具權限的審核員之私人 Telegram 雲端聊天，僅供審核此學員申請。LINE 系統 ID 不是自選 LINE 帳號；不推斷其他平台身分。Telegram 雲端聊天並非端對端加密或秘密聊天；已送達或轉傳的資料無法收回。審核員不得轉傳或另作他用。';
 
 export const pageTexts = (channel: LearnerPageChannel) =>
   channel.platform === 'line'
@@ -88,6 +90,7 @@ const whatsappApplicationLanguageScript = (locale: LearnerLocale) => `
             ...pageTexts({ platform: 'whatsapp', locale: language }),
             languageLabel: language === 'en' ? 'Language' : uiText(language, '介面語言'),
             reviewTransferDisclosure: telegramReviewTransferDisclosure(language),
+            providerLabel: providerLabel(language),
             notificationConsentLabel:
               language === 'en'
                 ? 'I agree to receive WhatsApp messages about my application decision. Reply STOP to opt out.'
@@ -102,7 +105,7 @@ const whatsappApplicationLanguageScript = (locale: LearnerLocale) => `
       applicationLocale=next;ui=applicationInterfaces[next];
       document.documentElement.lang=next==='en'?'en':next==='zh_CN'?'zh-Hans':'zh-Hant';
       document.title=ui.applicationTitle;
-      for(const [id,key]of Object.entries({applicationTitleText:'applicationTitle',applicationLanguageText:'languageLabel',applicationNameText:'name',applicationEmailText:'email',applicationPhoneText:'phone',applicationRegionText:'region',applicationRegionPlaceholder:'selectRegion',applicationRegionTw:'taiwan',applicationRegionMy:'malaysia',applicationRegionSg:'singapore',applicationRegionHk:'hongKong',applicationRegionOther:'other',applicationConsentText:'notificationConsentLabel',applicationSubmitButton:'applyButton',applicationReviewDisclosureText:'reviewTransferDisclosure'}))document.getElementById(id).textContent=ui[key];
+      for(const [id,key]of Object.entries({applicationTitleText:'applicationTitle',applicationLanguageText:'languageLabel',applicationNameText:'name',applicationEmailText:'email',applicationPhoneText:'phone',applicationRegionText:'region',applicationRegionPlaceholder:'selectRegion',applicationRegionTw:'taiwan',applicationRegionMy:'malaysia',applicationRegionSg:'singapore',applicationRegionHk:'hongKong',applicationRegionOther:'other',applicationConsentText:'notificationConsentLabel',applicationSubmitButton:'applyButton',applicationReviewDisclosureText:'reviewTransferDisclosure',applicationProviderLabel:'providerLabel'}))document.getElementById(id).textContent=ui[key];
       document.getElementById('applicationNotesLabel').textContent=next==='en'?'Notes':next==='zh_CN'?'备注':'備註';
       document.getElementById('applicationIntroText').textContent=ui.applicationIntro+' '+ui.privateLink;
       document.getElementById('languageSwitch').value=next;
@@ -221,7 +224,7 @@ ${channel.platform === 'line' ? '<script src="https://static.line-scdn.net/liff/
     <p id="status" role="status" aria-live="polite"></p>
     <aside style="margin:24px 0 12px;border-top:1px solid #d1d5db;padding-top:12px;font-size:14px;color:#4b5563"><strong id="applicationNotesLabel">${locale === 'en' ? 'Notes' : locale === 'zh_CN' ? '备注' : '備註'}</strong>${intro}</aside>
   </main>
-  <footer>Developed with ❤️ by Bean, Bird &amp; Badminton Tech Consulting</footer>
+  <footer><span id="applicationProviderLabel">${providerLabel(locale)}</span>: Bean, Bird &amp; Badminton Tech Consulting</footer>
   <script>
     const token = location.hash.slice(1);
     ${channel.platform === 'whatsapp' ? 'let' : 'const'} ui = ${JSON.stringify(texts).replaceAll('<', '\\u003c')};

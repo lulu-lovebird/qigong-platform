@@ -297,7 +297,11 @@ describe('shared learner pages without database or real LIFF SDK', () => {
       lineCheckinPage('123456-test')
     ]) {
       expect(() => script(html)).not.toThrow();
-      expect(html).toContain('Developed with ❤️ by Bean, Bird &amp; Badminton Tech Consulting');
+      expect(html).toContain(
+        html.includes('id="applicationReviewDisclosureText"')
+          ? '系統提供</span>: Bean, Bird &amp; Badminton Tech Consulting'
+          : 'Developed with ❤️ by Bean, Bird &amp; Badminton Tech Consulting'
+      );
     }
     const html = lineApplicationPage('</script><script>alert(1)</script>');
     expect(html).not.toContain('const liffId = "</script>');
