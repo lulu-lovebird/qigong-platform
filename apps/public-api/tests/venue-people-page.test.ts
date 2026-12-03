@@ -141,9 +141,10 @@ describe('venue people real browser controller in minimal DOM', () => {
       const { html, csp } = renderVenuePeopleDocument(locale);
       const scripts = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g), (m) => m[1]!);
       const styles = Array.from(html.matchAll(/<style>([\s\S]*?)<\/style>/g), (m) => m[1]!);
-      expect(scripts).toHaveLength(1);
+      expect(scripts).toHaveLength(2);
       expect(styles).toHaveLength(2);
-      expect(scripts[0]).toContain(venuePeoplePageScript);
+      expect(scripts[0]).toBe(venuePeoplePageScript);
+      expect(scripts[1]).toContain('refreshNavigationGroups');
       const hash = (bytes: string) =>
         "'sha256-" + createHash('sha256').update(bytes).digest('base64') + "'";
       expect(csp).toBe(
