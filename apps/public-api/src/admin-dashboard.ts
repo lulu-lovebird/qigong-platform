@@ -22,6 +22,8 @@ export type AdminPage =
   | 'shared'
   | 'privacy'
   | 'invites'
+  | 'channelInvites'
+  | 'venuePeople'
   | 'notifications'
   | 'achievementManagement'
   | 'fieldSchedule'
@@ -160,7 +162,18 @@ export const renderAdminShell = (
   const text = adminTexts(locale);
   const resolveText = (key: string) =>
     (text as Record<string, string>)[key] ?? nfcNavLabels[locale]?.[key] ?? key;
-  const pageLabel = resolveText(page);
+  const pageLabel =
+    page === 'channelInvites'
+      ? locale === 'en'
+        ? 'Telegram / WhatsApp invitations'
+        : uiText(locale, 'Telegram／WhatsApp邀請')
+      : page === 'venuePeople'
+        ? locale === 'en'
+          ? 'Group Practice Attendance · Participants / CSV'
+          : locale === 'zh_CN'
+            ? '团练场出席管理 · 人员／CSV'
+            : '團練場出席管理 · 人員／CSV'
+        : resolveText(page);
   const languageSwitcher = uiTemplate(
     locale
   )`<div class="languages"><select id="admin-language" aria-label="${text.language}">${languageOptions(locale)}</select></div>`;
@@ -176,7 +189,7 @@ export const renderAdminShell = (
       : locale === 'zh_CN'
         ? ['团练场出席管理', '场地设置', '周末出席报表', '学员出席历程', '人员／CSV']
         : ['團練場出席管理', '場地設定', '週末出席報表', '學員出席歷程', '人員／CSV'];
-  const suiteNavigation = `<details class="nav-group" name="admin-navigation-groups" data-nav-group="venue-suite" aria-labelledby="nav-group-venue-suite" hidden><summary class="nav-group-title" id="nav-group-venue-suite">${suiteLabels[0]}</summary><div class="nav-group-links"><a href="/admin/venue-management${adminLocaleQuery(locale)}" data-venue-suite-nav="management" hidden>${suiteLabels[1]}</a><a href="/admin/venue-weekend-attendance${adminLocaleQuery(locale)}" data-venue-suite-nav="people" hidden>${suiteLabels[2]}</a><a href="/admin/venue-learner-attendance${adminLocaleQuery(locale)}" data-venue-suite-nav="people" hidden>${suiteLabels[3]}</a><a href="/admin/venue-people" data-venue-suite-nav="people" hidden>${suiteLabels[4]}</a></div></details>`;
+  const suiteNavigation = `<details class="nav-group" name="admin-navigation-groups" data-nav-group="venue-suite" aria-labelledby="nav-group-venue-suite" hidden><summary class="nav-group-title" id="nav-group-venue-suite">${suiteLabels[0]}</summary><div class="nav-group-links"><a href="/admin/venue-management${adminLocaleQuery(locale)}" class="journal-nav" data-venue-suite-nav="management" hidden>${suiteLabels[1]}</a><a href="/admin/venue-weekend-attendance${adminLocaleQuery(locale)}" class="journal-nav" data-venue-suite-nav="people" hidden>${suiteLabels[2]}</a><a href="/admin/venue-learner-attendance${adminLocaleQuery(locale)}" class="journal-nav" data-venue-suite-nav="people" hidden>${suiteLabels[3]}</a><a href="/admin/venue-people" class="journal-nav" data-venue-suite-nav="people" hidden>${suiteLabels[4]}</a></div></details>`;
   const navigationMarkup = navigationGroups
     .map((group) => {
       const items = group.pages
@@ -207,11 +220,30 @@ ${adminLayoutStyles}
   const language=document.getElementById('admin-language');
   language.value=locale;
   const navigationGroups=()=>typeof document.querySelectorAll==='function'?Array.from(document.querySelectorAll('[data-nav-group]')):[];
-  const refreshNavigationGroups=()=>{for(const group of navigationGroups()){group.hidden=!Array.from(group.querySelectorAll('a')).some(link=>!link.hidden);if(group.hidden)group.open=false;}};
-  for(const group of navigationGroups())group.addEventListener('toggle',()=>{if(group.hidden){group.open=false;return;}if(!group.open)return;for(const other of navigationGroups())if(other!==group)other.open=false;});
-  refreshNavigationGroups();
   const disclosure=document.getElementById('admin-nav-disclosure');
-  if(disclosure&&typeof matchMedia==='function'){const mobile=matchMedia('(max-width:760px)');const adaptNavigation=()=>{disclosure.open=!mobile.matches;};adaptNavigation();mobile.addEventListener?.('change',adaptNavigation);}
+  const mobile=typeof matchMedia==='function'?matchMedia('(max-width:760px)'):null;
+  const isCurrentLink=link=>{const currentUrl=new URL(location.href);return new URL(link.href,currentUrl).pathname===currentUrl.pathname;};
+  let restoreCurrent=true;
+  let mobileDisclosureTouched=false;
+  disclosure?.querySelector?.('summary')?.addEventListener('click',()=>{mobileDisclosureTouched=true;});
+  if(disclosure&&mobile){const adaptNavigation=()=>{disclosure.open=!mobile.matches;};adaptNavigation();mobile.addEventListener?.('change',adaptNavigation);}
+  const refreshNavigationGroups=()=>{
+    for(const group of navigationGroups()){
+      const links=Array.from(group.querySelectorAll('a'));
+      const current=links.find(link=>!link.hidden&&isCurrentLink(link));
+      for(const link of links){if(link===current)link.setAttribute('aria-current','page');else link.removeAttribute('aria-current');}
+      if(current)group.setAttribute('data-current-group','true');else group.removeAttribute('data-current-group');
+      group.hidden=!links.some(link=>!link.hidden);
+      if(group.hidden)group.open=false;
+      if(current&&restoreCurrent){
+        restoreCurrent=false;
+        group.open=true;
+        if(disclosure&&mobile?.matches&&!mobileDisclosureTouched)disclosure.open=true;
+      }
+    }
+  };
+  for(const group of navigationGroups())group.addEventListener('toggle',()=>{if(group.hidden){group.open=false;return;}if(!group.open)return;restoreCurrent=false;for(const other of navigationGroups())if(other!==group)other.open=false;});
+  refreshNavigationGroups();
   if(typeof document.querySelectorAll==='function'&&document.querySelectorAll('[data-journal-nav]').length)fetch('/admin/api/journal/capabilities?lang='+locale,{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(c=>{for(const a of document.querySelectorAll('[data-journal-nav]'))a.hidden=!(c&&c[({journal:'canReadJournal',tags:'canManageTags',learners:'canManageLearners',shared:'canReadShared',privacy:'canPublishPrivacy'})[a.dataset.journalNav]]===true);refreshNavigationGroups();}).catch(refreshNavigationGroups);
   if(typeof document.querySelectorAll==='function'&&document.querySelectorAll('[data-line-invites-nav]').length)fetch('/admin/api/line-invites/capabilities',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(c=>{for(const a of document.querySelectorAll('[data-line-invites-nav]'))a.hidden=c?.canManage!==true;refreshNavigationGroups();}).catch(refreshNavigationGroups);
   if(typeof document.querySelectorAll==='function'&&document.querySelectorAll('[data-channel-invites-nav]').length)fetch('/admin/api/channel-invites/capabilities',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(c=>{for(const a of document.querySelectorAll('[data-channel-invites-nav]'))a.hidden=c?.canManage!==true;refreshNavigationGroups();}).catch(refreshNavigationGroups);

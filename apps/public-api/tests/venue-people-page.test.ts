@@ -2,9 +2,11 @@
 import { createHash } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 import { describe, expect, it, vi } from 'vitest';
+import { renderAdminChannelInvites } from '../src/admin-channel-invite-pages.js';
+import { adminLogoUrl } from '../src/admin-branding.js';
 import {
+  renderVenuePeopleDocument,
   renderVenuePeoplePage,
-  venuePeopleContentSecurityPolicy,
   venuePeoplePageScript
 } from '../src/venue-people-page.js';
 
@@ -74,7 +76,12 @@ const harness = () => {
   const document = {
     cookie: '__Host-qigong-admin-csrf=' + 'c'.repeat(43),
     getElementById: get,
-    querySelectorAll: () => [...elements.values()].flatMap(nodes),
+    querySelectorAll: (selector: string) => {
+      expect(selector).toBe('#venue-people :is(button,input,select)');
+      return [...elements.values()]
+        .flatMap(nodes)
+        .filter((node) => node !== get('admin-language') && node !== get('logout'));
+    },
     createElement: (tag: string) => new Element(tag)
   };
   const fetch = vi.fn(async (path: string, options: { body: string }) => {
@@ -128,21 +135,38 @@ const harness = () => {
 };
 
 describe('venue people real browser controller in minimal DOM', () => {
-  it('has exact CSP script/style hashes, footer, accessible controls and no hidden PII', () => {
-    const html = renderVenuePeoplePage();
-    const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
-    const style = html.match(/<style>([\s\S]*?)<\/style>/)?.[1];
-    expect(script).toBe(venuePeoplePageScript);
-    for (const bytes of [script, style])
-      expect(venuePeopleContentSecurityPolicy).toContain(
-        "'sha256-" + createHash('sha256').update(bytes!).digest('base64') + "'"
+  it.each(['zh_TW', 'zh_CN', 'en'] as const)(
+    'renders the shared sidebar with exact CSP hashes in %s',
+    (locale) => {
+      const { html, csp } = renderVenuePeopleDocument(locale);
+      const scripts = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g), (m) => m[1]!);
+      const styles = Array.from(html.matchAll(/<style>([\s\S]*?)<\/style>/g), (m) => m[1]!);
+      expect(scripts).toHaveLength(1);
+      expect(styles).toHaveLength(2);
+      expect(scripts[0]).toContain(venuePeoplePageScript);
+      const hash = (bytes: string) =>
+        "'sha256-" + createHash('sha256').update(bytes).digest('base64') + "'";
+      expect(csp).toBe(
+        `default-src 'none'; img-src ${adminLogoUrl}; script-src ${scripts.map(hash).join(' ')}; style-src ${styles.map(hash).join(' ')}; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`
       );
-    expect(venuePeopleContentSecurityPolicy).not.toContain('unsafe-inline');
-    expect(html).toContain('aria-live="polite"');
-    expect(html).toContain('尚未查詢');
-    expect(html).toContain('Bean, Bird &amp; Badminton Tech Consulting');
-    expect(html).not.toContain('type="tel"');
-    expect(html).not.toContain('localStorage');
+      expect(html).toContain('id="admin-navigation"');
+      expect(html).toContain('id="admin-language"');
+      expect(html).toContain('id="venue-people"');
+      expect(html).toContain('aria-live="polite"');
+      expect(html).toContain('尚未查詢');
+      expect(html).toContain('Bean, Bird &amp; Badminton Tech Consulting');
+      expect(html).not.toContain('type="tel"');
+      expect(html).not.toContain('localStorage');
+    }
+  );
+  it('renders invitations in the same navigation shell with a page-scoped controller', () => {
+    const html = renderAdminChannelInvites('en');
+    expect(html).toContain('id="admin-navigation"');
+    expect(html).toContain('<h1>Telegram / WhatsApp invitations</h1>');
+    expect(html).toContain('id="channel-invites"');
+    expect(html).toContain('#channel-invites :is(button,input,select)');
+    expect(html).toContain('window.qigongJournalMayLeave=');
+    expect(html).not.toContain('id="language"');
   });
   it('does not fake a success or auto-query; submits same-origin POST with live CSRF and renders text, full totals', async () => {
     const h = harness();

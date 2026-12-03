@@ -1,7 +1,7 @@
 import vm from 'node:vm';
 import { setImmediate } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
-import { renderAdminShell } from '../src/admin-dashboard.js';
+import { renderAdminShell, type AdminPage } from '../src/admin-dashboard.js';
 import { adminTexts, type AdminLocale } from '../src/admin-locale.js';
 type Event = { target: { closest: (selector: string) => Node | null }; preventDefault: () => void };
 type Handler = (event: Event) => unknown;
@@ -13,6 +13,9 @@ interface Node {
   dataset: Record<string, string>;
   links: Node[];
   listeners: Map<string, Handler>;
+  attributes: Map<string, string>;
+  setAttribute: (name: string, value: string) => void;
+  removeAttribute: (name: string) => void;
   querySelectorAll: (selector: string) => Node[];
   addEventListener: (event: string, handler: Handler) => void;
 }
@@ -25,6 +28,13 @@ const make = (): Node => {
     dataset: {},
     links: [],
     listeners: new Map(),
+    attributes: new Map(),
+    setAttribute: (name, value) => {
+      node.attributes.set(name, value);
+    },
+    removeAttribute: (name) => {
+      node.attributes.delete(name);
+    },
     querySelectorAll: () => node.links,
     addEventListener: (event, handler) => {
       node.listeners.set(event, handler);
@@ -36,6 +46,8 @@ const fixture = (
   locale: AdminLocale = 'zh_TW',
   options: {
     allowed?: boolean;
+    page?: AdminPage;
+    path?: string;
     channelInvites?: boolean;
     achievements?: boolean;
     management?: boolean;
@@ -46,7 +58,7 @@ const fixture = (
     fail?: boolean;
   } = {}
 ) => {
-  const html = renderAdminShell('tags', '', '', locale, options.admin ?? false),
+  const html = renderAdminShell(options.page ?? 'tags', '', '', locale, options.admin ?? false),
     nodes = new Map<string, Node>();
   for (const m of html.matchAll(/\bid="([^"]+)"/g)) nodes.set(m[1]!, make());
   const groups = new Map<string, Node>();
@@ -56,12 +68,15 @@ const fixture = (
       group = make();
     group.hidden = /\bhidden\b/.test(section[1]!);
     group.open = /\bopen\b/.test(section[1]!);
+    if (section[1]!.includes('data-current-group="true"'))
+      group.attributes.set('data-current-group', 'true');
     groups.set(id, group);
     for (const anchor of section[2]!.matchAll(/<a ([^>]+)>/g)) {
       const link = make(),
         attrs = anchor[1]!;
       link.href = /href="([^"]+)"/.exec(attrs)![1]!;
       link.hidden = /\bhidden\b/.test(attrs);
+      if (attrs.includes('aria-current="page"')) link.attributes.set('aria-current', 'page');
       const page = /data-journal-nav="([^"]+)"/.exec(attrs)?.[1];
       if (page) link.dataset.journalNav = page;
       const suite = /data-venue-suite-nav="([^"]+)"/.exec(attrs)?.[1];
@@ -83,7 +98,11 @@ const fixture = (
   };
   const mayLeave = vi.fn(() => true),
     location = {
-      href: 'https://checkin.baiyinqigong.org/admin/practice-feeling-tags?lang=' + locale,
+      href:
+        'https://checkin.baiyinqigong.org' +
+        (options.path ?? '/admin/practice-feeling-tags') +
+        '?lang=' +
+        locale,
       assign: vi.fn()
     };
   const fetch = vi.fn<typeof globalThis.fetch>(async (input) => {
@@ -264,7 +283,7 @@ describe('Compact grouped admin navigation', () => {
     expect(ordinary.links.find((link) => link.dataset.management)?.hidden).toBe(true);
     expect(manager.links.find((link) => link.dataset.management)?.hidden).toBe(false);
     expect(failed.links.find((link) => link.dataset.management)?.hidden).toBe(true);
-    expect([...manager.groups.values()].every((group) => !group.open)).toBe(true);
+    expect(manager.groups.get('settings')?.open).toBe(false);
   });
   it('shows only independently enabled suite shell links, leaving disabled or failed flags hidden', async () => {
     const settings = fixture('en', { suiteManagement: true });
@@ -310,18 +329,63 @@ describe('Compact grouped admin navigation', () => {
     }
   );
   it.each(['zh_TW', 'zh_CN', 'en'] as const)(
-    'starts every category closed in %s even after capabilities arrive',
+    'opens only the current category in %s once its capabilities arrive',
     async (locale) => {
       const f = fixture(locale, { allowed: true, admin: true });
+      expect(f.groups.get('journal')?.open).toBe(false);
       await settle();
       expect(f.groups.size).toBe(5);
-      expect([...f.groups.values()].every((group) => !group.open)).toBe(true);
+      expect([...f.groups].filter(([, group]) => group.open).map(([id]) => id)).toEqual([
+        'journal'
+      ]);
+      expect(
+        f.links
+          .filter((link) => link.attributes.get('aria-current') === 'page')
+          .map((link) => link.href)
+      ).toEqual(['/admin/practice-feeling-tags?lang=' + locale]);
       expect(f.html.match(/name="admin-navigation-groups"/g)).toHaveLength(5);
       expect(f.html).toContain('data-current-group="true"');
       expect(f.html).toContain('.nav-group:not([open]) > .nav-group-links { display:none; }');
       expect(f.html).toContain(".nav-group-title::after { content:'+';");
     }
   );
+  it.each([
+    ['fieldSchedule', '/admin/venue-management'],
+    ['venueWeekendAttendance', '/admin/venue-weekend-attendance'],
+    ['venueLearnerAttendance', '/admin/venue-learner-attendance']
+  ] as const)('opens and highlights %s only when its own link is visible', async (page, path) => {
+    const allowed = fixture('en', {
+      page,
+      path,
+      mobile: true,
+      suiteManagement: true,
+      suitePeople: true
+    });
+    const denied = fixture('en', {
+      page,
+      path,
+      suiteManagement: page !== 'fieldSchedule',
+      suitePeople: page === 'fieldSchedule'
+    });
+    await settle();
+    expect(allowed.nodes.get('admin-nav-disclosure')?.open).toBe(true);
+    expect(allowed.groups.get('venue-suite')?.open).toBe(true);
+    expect(allowed.groups.get('venue-suite')?.attributes.get('data-current-group')).toBe('true');
+    expect(
+      allowed.links.filter((link) => link.attributes.has('aria-current')).map((link) => link.href)
+    ).toEqual([path + '?lang=en']);
+    expect(denied.groups.get('venue-suite')?.open).toBe(false);
+    expect(denied.links.some((link) => link.attributes.has('aria-current'))).toBe(false);
+  });
+  it('opens a page with a visible link without waiting for capabilities', () => {
+    const f = fixture('en', { page: 'review', path: '/admin/applications' });
+    expect(f.groups.get('learners')?.open).toBe(true);
+    expect(
+      f.links
+        .find((link) => link.href.startsWith('/admin/applications?'))
+        ?.attributes.get('aria-current')
+    ).toBe('page');
+  });
   it('opens only the requested category without navigation, fetching or a draft veto', async () => {
     const f = fixture('en', { allowed: true });
     await settle();
@@ -358,7 +422,7 @@ describe('Compact grouped admin navigation', () => {
     expect(journal.open).toBe(false);
     expect(journal.links.every((link) => link.hidden)).toBe(true);
   });
-  it('does not expand categories during responsive layout changes and resets them on a new page', async () => {
+  it('preserves manual category changes on resize and restores the destination category on a new page', async () => {
     const f = fixture('en', { allowed: true });
     await settle();
     const journal = f.groups.get('journal')!;
@@ -368,9 +432,23 @@ describe('Compact grouped admin navigation', () => {
     f.resize(false);
     expect(journal.open).toBe(true);
     expect([...f.groups.values()].filter((group) => group.open)).toHaveLength(1);
-    const fresh = fixture('en', { allowed: true });
+    const fresh = fixture('en', { allowed: true, page: 'review', path: '/admin/applications' });
     await settle();
-    expect([...fresh.groups.values()].every((group) => !group.open)).toBe(true);
+    expect([...fresh.groups].filter(([, group]) => group.open).map(([id]) => id)).toEqual([
+      'learners'
+    ]);
+  });
+  it('does not override another category opened before the active link becomes visible', async () => {
+    const f = fixture('en', { allowed: true });
+    const reports = f.groups.get('reports')!;
+    reports.open = true;
+    reports.listeners.get('toggle')!({ target: { closest: () => null }, preventDefault: vi.fn() });
+    await settle();
+    expect(reports.open).toBe(true);
+    expect(f.groups.get('journal')?.open).toBe(false);
+    expect(
+      f.links.find((link) => link.dataset.journalNav === 'tags')?.attributes.get('aria-current')
+    ).toBe('page');
   });
   it('retains the existing unsaved-draft navigation veto through grouped links', () => {
     const f = fixture();
