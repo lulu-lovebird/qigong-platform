@@ -248,6 +248,14 @@ describe('Reviewer notification page runtime and checkbox layout', () => {
   it('discloses the Telegram transfer before submission on every source platform and locale, without changing legal acceptance records', () => {
     for (const locale of ['zh_TW', 'zh_CN', 'en'] as const) {
       const disclosure = telegramReviewTransferDisclosure(locale);
+      expect(disclosure).toContain(
+        {
+          zh_TW: '白雁氣功（Baiyin Qigong）',
+          zh_CN: '白雁气功（Baiyin Qigong）',
+          en: 'Baiyin Qigong is your point of contact'
+        }[locale]
+      );
+      expect(disclosure).not.toContain('Badminton Tech Consulting');
       for (const platform of ['line', 'telegram', 'whatsapp'] as const) {
         const html = renderApplicationPage(
           platform === 'line' ? { platform, locale, liffId: 'synthetic' } : { platform, locale }
@@ -256,6 +264,10 @@ describe('Reviewer notification page runtime and checkbox layout', () => {
           html.indexOf('<form id="application">')
         );
         expect(html).toContain(disclosure.replaceAll('&', '&amp;'));
+        expect(html.split('</main>')[0]).not.toContain('Badminton Tech Consulting');
+        expect(html).toContain(
+          `${{ zh_TW: '系統提供', zh_CN: '系统提供', en: 'System provider' }[locale]}</span>: Bean, Bird &amp; Badminton Tech Consulting`
+        );
       }
     }
     expect(telegramReviewTransferDisclosure('en')).toContain('cannot be recalled');
