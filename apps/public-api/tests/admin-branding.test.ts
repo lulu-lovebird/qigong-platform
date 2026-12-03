@@ -12,6 +12,7 @@ import { renderAdminJournalPage } from '../src/admin-journal-pages.js';
 import { renderAdminLearnerPage } from '../src/admin-learner-pages.js';
 import { renderReviewNotificationPage } from '../src/admin-review-notification-page.js';
 import { renderAdminLineInvites } from '../src/admin-line-invite-pages.js';
+import { renderAdminChannelInvites } from '../src/admin-channel-invite-pages.js';
 import { renderAdminAchievementsPage } from '../src/admin-achievement-page.js';
 import { renderAdminActivityPage } from '../src/admin-activity-page.js';
 import type { AdminLocale } from '../src/admin-locale.js';
@@ -20,6 +21,7 @@ import { renderVenueWeekendPage } from '../src/admin-venue-weekend-page.js';
 import { renderVenueLearnerPage } from '../src/admin-venue-learner-page.js';
 import { renderAdminGuidancePage } from '../src/admin-guidance-page.js';
 import { renderVenueAttendanceReportPage } from '../src/venue-attendance-report-page.js';
+import { renderVenuePeoplePage } from '../src/venue-people-page.js';
 import { attendanceExportQuerySchema, attendanceRange } from '../src/venue-attendance-report.js';
 
 const renderers: Readonly<Record<AdminPage, (locale: AdminLocale) => string>> = {
@@ -36,6 +38,8 @@ const renderers: Readonly<Record<AdminPage, (locale: AdminLocale) => string>> = 
   shared: (locale) => renderAdminLearnerPage('shared', locale, true),
   privacy: (locale) => renderAdminLearnerPage('privacy', locale, true),
   invites: renderAdminLineInvites,
+  channelInvites: renderAdminChannelInvites,
+  venuePeople: renderVenuePeoplePage,
   notifications: (locale) => renderReviewNotificationPage(locale, true),
   fieldSchedule: renderVenueFieldsPage,
   venueWeekendAttendance: (locale) => renderVenueWeekendPage(locale, true),

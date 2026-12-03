@@ -1,12 +1,14 @@
 /** Developed with ❤️ by Bean, Bird & Badminton Tech Consulting */
 import { timingSafeEqual } from 'node:crypto';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { resolveAdminLocale } from './admin-locale.js';
+import { isLocale } from './ui-localization.js';
 import {
   decodeVenuePeopleResult,
   encodeVenuePeopleCsv,
   parseVenuePeopleQuery
 } from './venue-people-helpers.js';
-import { renderVenuePeoplePage, venuePeopleContentSecurityPolicy } from './venue-people-page.js';
+import { renderVenuePeopleDocument } from './venue-people-page.js';
 import type { VenuePeopleService } from './venue-people-service.js';
 import { venueQrRouteErrorHandler } from './venue-qr.js';
 
@@ -57,16 +59,20 @@ export const registerVenuePeopleRoutes = (
         .header('x-content-type-options', 'nosniff');
       if (!cookieToken(request, '__Host-qigong-admin'))
         return reply.code(401).send({ error: 'unauthenticated' });
-      if (Object.keys(request.query as Record<string, unknown>).length !== 0)
+      const query = request.query as Record<string, unknown>;
+      if (Object.entries(query).some(([key, value]) => key !== 'lang' || !isLocale(value)))
         return reply.code(400).send({ error: 'invalid_query' });
       try {
         if (!(await options.pagePrincipalFor(request)))
           return reply.code(401).send({ error: 'unauthenticated' });
         // Shell has no names or data; read and export independently authorize in SQL.
+        const { html, csp } = renderVenuePeopleDocument(
+          resolveAdminLocale(query, request.headers.cookie)
+        );
         return reply
-          .header('content-security-policy', venuePeopleContentSecurityPolicy)
+          .header('content-security-policy', csp)
           .type('text/html; charset=utf-8')
-          .send(renderVenuePeoplePage());
+          .send(html);
       } catch {
         return reply.code(503).send({ error: 'venue_people_unavailable' });
       }

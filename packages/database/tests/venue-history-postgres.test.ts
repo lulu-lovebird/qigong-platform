@@ -99,7 +99,7 @@ const sqlRuntime = (sql: string, values?: unknown[]) =>
     (client) => client.query(sql, values)
   );
 
-suite('isolated PG16/17 history: 60 migrations + real nonowner RLS', () => {
+suite('isolated PG16/17 history: full migration chain + real nonowner RLS', () => {
   beforeAll(async () => {
     vi.stubGlobal(
       'fetch',
@@ -159,10 +159,10 @@ suite('isolated PG16/17 history: 60 migrations + real nonowner RLS', () => {
     ).toBe(0);
     const migrations = resolve(repo, 'migrations');
     const files = (await readdir(migrations)).filter((name) => /^\d{4}_.*\.sql$/.test(name)).sort();
-    expect(files).toHaveLength(63);
+    expect(files).toHaveLength(67);
     const result = await runMigrations(owner, migrations, 'synthetic-history-only');
     expect(result.applied).toEqual(files);
-    expect(result.currentVersion).toBe('0063_practice_guidance.sql');
+    expect(result.currentVersion).toBe('0067_line_profile_change_only.sql');
     expect((await runMigrations(owner, migrations)).applied).toEqual([]);
     expect((await owner.query('SELECT 1 FROM core.field_attendance')).rowCount).toBe(0);
     expect((await owner.query('SELECT 1 FROM platform.venue_history_context')).rowCount).toBe(0);
