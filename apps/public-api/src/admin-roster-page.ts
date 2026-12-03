@@ -209,9 +209,9 @@ export const renderAdminRosterPage = (locale: AdminLocale, canManageAdmins: bool
     'learnerRoster',
     content,
     'const rosterConfig=' +
-      JSON.stringify({ locale }) +
+      JSON.stringify({ locale }).replaceAll('<', '\\u003c') +
       ',rosterUI=' +
-      JSON.stringify(t) +
+      JSON.stringify(t).replaceAll('<', '\\u003c') +
       ';' +
       adminRosterScript,
     locale,
@@ -298,7 +298,7 @@ export const adminRosterScript = String.raw`
         if(busy||!confirm(t.confirmDelete))return;
         lock(true);
         try{
-          await api('/admin/api/learner-roster/'+entry.id,{method:'DELETE'});
+          await api('/admin/api/learner-roster/'+encodeURIComponent(entry.id),{method:'DELETE'});
           status(t.deleted);
           await load();
         }catch{

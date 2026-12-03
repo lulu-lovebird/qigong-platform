@@ -26,6 +26,8 @@ CREATE TABLE identity.learner_roster_entries (
   class_name TEXT NOT NULL CHECK (length(trim(class_name)) BETWEEN 1 AND 150 AND class_name !~ '[[:cntrl:]]'),
   import_batch_id UUID NOT NULL,
   uploaded_by_principal_id UUID NOT NULL REFERENCES admin.principals(id),
+  consumed_at TIMESTAMPTZ,
+  consumed_by_application_id UUID REFERENCES identity.onboarding_applications(id),
   created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
 );
@@ -46,8 +48,7 @@ CREATE INDEX learner_roster_entries_match_idx
   );
 
 ALTER TABLE identity.learner_roster_entries ENABLE ROW LEVEL SECURITY;
-ALTER TABLE identity.learner_roster_entries FORCE ROW LEVEL SECURITY;
-REVOKE ALL ON identity.learner_roster_entries FROM PUBLIC;
+REVOKE ALL ON identity.learner_roster_entries FROM PUBLIC, qigong_api_runtime, qigong_worker_runtime;
 
 CREATE FUNCTION admin.can_access_roster_region(target_region_id UUID) RETURNS BOOLEAN
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
@@ -63,33 +64,35 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
         AND p.status = 'active'
         AND perm.code = 'learner.roster_import'
         AND g.scope_type = 'global'
-        AND g.valid_from <= clock_timestamp()
-        AND (g.valid_to IS NULL OR g.valid_to > clock_timestamp())
+        AND g.valid_from <= CURRENT_TIMESTAMP
+        AND (g.valid_to IS NULL OR g.valid_to > CURRENT_TIMESTAMP)
     )
   END;
 $$;
 
-REVOKE ALL ON FUNCTION admin.can_access_roster_region(UUID) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION admin.can_access_roster_region(UUID) TO qigong_api_runtime;
+REVOKE ALL ON FUNCTION admin.can_access_roster_region(UUID) FROM PUBLIC, qigong_api_runtime, qigong_worker_runtime;
 
-CREATE POLICY roster_entries_select ON identity.learner_roster_entries
-  FOR SELECT TO qigong_api_runtime
-  USING (admin.can_access_roster_region(region_id));
+CREATE FUNCTION admin.roster_uploader_active(input_principal UUID, target_region_id UUID) RETURNS BOOLEAN
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
+  SELECT EXISTS (
+    SELECT 1
+    FROM admin.role_grants g
+    JOIN admin.principals p ON p.id = g.principal_id
+    JOIN admin.role_permissions rp ON rp.role_id = g.role_id
+    JOIN admin.permissions perm ON perm.id = rp.permission_id
+    WHERE g.principal_id = input_principal
+      AND p.status = 'active'
+      AND perm.code = 'learner.roster_import'
+      AND g.valid_from <= clock_timestamp()
+      AND (g.valid_to IS NULL OR g.valid_to > clock_timestamp())
+      AND (
+        g.scope_type = 'global'
+        OR (target_region_id IS NOT NULL AND g.scope_type = 'region' AND g.region_id = target_region_id)
+      )
+  );
+$$;
 
-CREATE POLICY roster_entries_insert ON identity.learner_roster_entries
-  FOR INSERT TO qigong_api_runtime
-  WITH CHECK (admin.can_access_roster_region(region_id));
-
-CREATE POLICY roster_entries_update ON identity.learner_roster_entries
-  FOR UPDATE TO qigong_api_runtime
-  USING (admin.can_access_roster_region(region_id))
-  WITH CHECK (admin.can_access_roster_region(region_id));
-
-CREATE POLICY roster_entries_delete ON identity.learner_roster_entries
-  FOR DELETE TO qigong_api_runtime
-  USING (admin.can_access_roster_region(region_id));
-
-GRANT SELECT, INSERT, UPDATE, DELETE ON identity.learner_roster_entries TO qigong_api_runtime;
+REVOKE ALL ON FUNCTION admin.roster_uploader_active(UUID, UUID) FROM PUBLIC, qigong_api_runtime, qigong_worker_runtime;
 
 CREATE FUNCTION admin.roster_import_capabilities() RETURNS JSONB
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
@@ -256,7 +259,7 @@ GRANT EXECUTE ON FUNCTION admin.import_learner_roster(TEXT, JSONB) TO qigong_api
 CREATE FUNCTION admin.list_learner_roster(input_page INTEGER DEFAULT 1, input_query TEXT DEFAULT '') RETURNS JSONB
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog AS $$
 DECLARE
-  v_page INTEGER := GREATEST(1, COALESCE(input_page, 1));
+  v_page INTEGER := LEAST(1000, GREATEST(1, COALESCE(input_page, 1)));
   v_query TEXT := lower(trim(COALESCE(input_query, '')));
   v_total INTEGER;
   v_entries JSONB;
@@ -270,10 +273,10 @@ BEGIN
   WHERE admin.can_access_roster_region(e.region_id)
     AND (
       v_query = ''
-      OR lower(e.learner_name) LIKE '%' || v_query || '%'
-      OR lower(e.phone_e164) LIKE '%' || v_query || '%'
-      OR lower(e.website_email) LIKE '%' || v_query || '%'
-      OR lower(e.class_name) LIKE '%' || v_query || '%'
+      OR strpos(lower(e.learner_name), v_query) > 0
+      OR strpos(lower(e.phone_e164), v_query) > 0
+      OR strpos(lower(e.website_email), v_query) > 0
+      OR strpos(lower(e.class_name), v_query) > 0
     );
 
   SELECT COALESCE(
@@ -290,6 +293,7 @@ BEGIN
       'regionCode', r.code,
       'regionNameZhTw', r.name_zh_tw,
       'regionNameEn', r.name_en,
+      'consumedAt', e.consumed_at,
       'updatedAt', e.updated_at
     ) AS row_data
     FROM identity.learner_roster_entries e
@@ -297,10 +301,10 @@ BEGIN
     WHERE admin.can_access_roster_region(e.region_id)
       AND (
         v_query = ''
-        OR lower(e.learner_name) LIKE '%' || v_query || '%'
-        OR lower(e.phone_e164) LIKE '%' || v_query || '%'
-        OR lower(e.website_email) LIKE '%' || v_query || '%'
-        OR lower(e.class_name) LIKE '%' || v_query || '%'
+        OR strpos(lower(e.learner_name), v_query) > 0
+        OR strpos(lower(e.phone_e164), v_query) > 0
+        OR strpos(lower(e.website_email), v_query) > 0
+        OR strpos(lower(e.class_name), v_query) > 0
       )
     ORDER BY e.updated_at DESC, e.id DESC
     LIMIT 20 OFFSET (v_page - 1) * 20
@@ -373,6 +377,9 @@ DECLARE
   new_ident_id UUID;
   region_tz TEXT;
 BEGIN
+  -- Serialize with grant changes and privacy policy publication.
+  PERFORM pg_advisory_xact_lock(1919, 1);
+
   SELECT * INTO app_row
   FROM identity.onboarding_applications
   WHERE platform = input_platform
@@ -401,14 +408,19 @@ BEGIN
     RETURN 'pending';
   END IF;
 
+  PERFORM platform.require_privacy_subject(app_row.platform, app_row.external_subject_id);
+
   SELECT * INTO roster_row
   FROM identity.learner_roster_entries
-  WHERE phone_e164 = app_row.phone_e164
+  WHERE consumed_at IS NULL
+    AND phone_e164 = app_row.phone_e164
     AND lower(trim(website_email)) = lower(trim(app_row.website_email))
     AND lower(trim(learner_name)) = lower(trim(app_row.learner_name))
     AND (region_id IS NULL OR region_id = app_row.requested_region_id)
+    AND admin.roster_uploader_active(uploaded_by_principal_id, region_id)
   ORDER BY (region_id IS NOT NULL) DESC, updated_at DESC
-  LIMIT 1;
+  LIMIT 1
+  FOR UPDATE;
 
   IF NOT FOUND THEN
     RETURN 'pending';
@@ -482,6 +494,12 @@ BEGIN
       updated_at = clock_timestamp()
   WHERE id = app_row.id;
 
+  UPDATE identity.learner_roster_entries
+  SET consumed_at = clock_timestamp(),
+      consumed_by_application_id = app_row.id,
+      updated_at = clock_timestamp()
+  WHERE id = roster_row.id;
+
   INSERT INTO audit.events (
     request_id,
     actor_principal_id,
@@ -513,7 +531,7 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION platform.try_auto_approve_from_roster(TEXT, TEXT) FROM PUBLIC;
+REVOKE ALL ON FUNCTION platform.try_auto_approve_from_roster(TEXT, TEXT) FROM PUBLIC, qigong_api_runtime, qigong_worker_runtime;
 
 -- Wrap LINE, Telegram, and WhatsApp normal application submissions to check roster match.
 ALTER FUNCTION platform.submit_line_application(TEXT, TEXT, TEXT, TEXT, TEXT, TEXT)

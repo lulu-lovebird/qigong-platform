@@ -7,21 +7,25 @@ import { renderAdminRosterPage } from './admin-roster-page.js';
 import { parseLearnerRosterCsv, resolveRosterDefaultCountryCode } from './learner-roster-csv.js';
 import { supportedCountryPhoneRules } from './phone-e164.js';
 
-const rosterQuerySchema = z.object({
-  page: z.coerce.number().int().min(1).max(1000).default(1),
-  q: z.string().trim().max(100).default('')
-});
+const rosterQuerySchema = z
+  .object({
+    page: z.coerce.number().int().min(1).max(1000).default(1),
+    q: z.string().trim().max(100).default('')
+  })
+  .strict();
 
-const rosterImportBodySchema = z.object({
-  csvText: z.string().min(1).max(1_500_000),
-  regionCode: z.string().trim().min(1).max(64).nullable().optional(),
-  defaultCountryCode: z
-    .string()
-    .refine((val) => Object.prototype.hasOwnProperty.call(supportedCountryPhoneRules, val), {
-      message: 'unsupported_country_code'
-    })
-    .default('+886')
-});
+const rosterImportBodySchema = z
+  .object({
+    csvText: z.string().min(1).max(1_500_000),
+    regionCode: z.string().trim().min(1).max(64).nullable().optional(),
+    defaultCountryCode: z
+      .string()
+      .refine((val) => Object.prototype.hasOwnProperty.call(supportedCountryPhoneRules, val), {
+        message: 'unsupported_country_code'
+      })
+      .default('+886')
+  })
+  .strict();
 
 const uuidSchema = z.string().uuid();
 
@@ -128,7 +132,7 @@ export const registerAdminRosterRoutes = (
     // For regional admins (no global scope) who didn't specify a regionCode,
     // infer their first accessible operational region so phone numbers normalize to that region's country code.
     const effectiveRegionCode =
-      regionCode ?? (!cap.hasGlobalScope && cap.regions.length === 1 ? cap.regions[0]!.code : null);
+      regionCode ?? (!cap.hasGlobalScope && cap.regions.length > 0 ? cap.regions[0]!.code : null);
     const effectiveCountryCode = resolveRosterDefaultCountryCode(
       effectiveRegionCode,
       defaultCountryCode
@@ -140,7 +144,7 @@ export const registerAdminRosterRoutes = (
         error: 'invalid_roster_csv',
         totalRows: parsedCsv.totalRows,
         importedCount: 0,
-        errors: parsedCsv.errors
+        errors: parsedCsv.errors.slice(0, 50)
       });
     }
 
@@ -160,7 +164,7 @@ export const registerAdminRosterRoutes = (
       return {
         ...result,
         totalRows: parsedCsv.totalRows,
-        errors: parsedCsv.errors
+        errors: parsedCsv.errors.slice(0, 50)
       };
     } catch (e) {
       const mapped = mapError(e);
