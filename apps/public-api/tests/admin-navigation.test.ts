@@ -212,6 +212,7 @@ describe('Compact grouped admin navigation', () => {
         learners: [
           '/admin/applications',
           '/admin/learners',
+          '/admin/learner-roster',
           '/admin/line-invites',
           '/admin/channel-invites',
           '/admin/practice-guidance'

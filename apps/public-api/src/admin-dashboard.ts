@@ -19,6 +19,7 @@ export type AdminPage =
   | 'journal'
   | 'tags'
   | 'learners'
+  | 'learnerRoster'
   | 'shared'
   | 'privacy'
   | 'invites'
@@ -77,6 +78,7 @@ const navigation: ReadonlyArray<{ page: AdminPage; path: string; label: AdminTex
   { page: 'journal', path: '/admin/journal', label: 'navJournal' },
   { page: 'tags', path: '/admin/practice-feeling-tags', label: 'navTags' },
   { page: 'learners', path: '/admin/learners', label: 'navLearners' },
+  { page: 'learnerRoster', path: '/admin/learner-roster', label: 'navLearnerRoster' },
   { page: 'shared', path: '/admin/shared-journal', label: 'navShared' },
   { page: 'privacy', path: '/admin/privacy-policy', label: 'navPrivacy' },
   { page: 'invites', path: '/admin/line-invites', label: 'navInvites' },
@@ -126,7 +128,7 @@ const navigationGroups: ReadonlyArray<{
   {
     id: 'learners',
     label: 'navGroupLearners',
-    pages: ['review', 'learners', 'invites', 'guidance']
+    pages: ['review', 'learners', 'learnerRoster', 'invites', 'guidance']
   },
   { id: 'journal', label: 'navGroupJournal', pages: ['journal', 'shared', 'tags'] },
   {
@@ -140,6 +142,7 @@ const deferredNavigation = (page: AdminPage) =>
     'journal',
     'tags',
     'learners',
+    'learnerRoster',
     'shared',
     'privacy',
     'invites',
@@ -204,7 +207,7 @@ export const renderAdminShell = (
         );
       if (!items.length) return '';
       const visible = items.some((item) => !deferredNavigation(item.page));
-      return `<details class="nav-group" name="admin-navigation-groups" data-nav-group="${group.id}"${group.pages.includes(page) ? ' data-current-group="true"' : ''} aria-labelledby="nav-group-${group.id}"${visible ? '' : ' hidden'}><summary class="nav-group-title" id="nav-group-${group.id}">${text[group.label]}</summary><div class="nav-group-links">${items.map((item) => `<a href="${item.path + adminLocaleQuery(locale)}"${item.page === 'achievementManagement' ? ' class="journal-nav" data-achievement-management-nav hidden' : item.page === 'achievements' ? ' class="journal-nav" data-achievements-nav hidden' : item.page === 'invites' ? ' class="journal-nav" data-line-invites-nav hidden' : item.page === 'fieldSchedule' ? ' class="journal-nav" data-fields-nav hidden' : item.page === 'attendance' ? ' class="journal-nav" data-attendance-nav hidden' : ['journal', 'tags', 'learners', 'shared', 'privacy'].includes(item.page) ? ` class="journal-nav" data-journal-nav="${item.page}" hidden` : ''}${item.page === page ? ' aria-current="page"' : ''}>${resolveText(item.label)}</a>${item.page === 'invites' ? '<a href="/admin/channel-invites' + adminLocaleQuery(locale) + '" class="journal-nav" data-channel-invites-nav hidden>' + (locale === 'en' ? 'Telegram / WhatsApp invitations' : uiText(locale, 'Telegram／WhatsApp邀請')) + '</a>' : ''}`).join('')}</div></details>`;
+      return `<details class="nav-group" name="admin-navigation-groups" data-nav-group="${group.id}"${group.pages.includes(page) ? ' data-current-group="true"' : ''} aria-labelledby="nav-group-${group.id}"${visible ? '' : ' hidden'}><summary class="nav-group-title" id="nav-group-${group.id}">${text[group.label]}</summary><div class="nav-group-links">${items.map((item) => `<a href="${item.path + adminLocaleQuery(locale)}"${item.page === 'achievementManagement' ? ' class="journal-nav" data-achievement-management-nav hidden' : item.page === 'achievements' ? ' class="journal-nav" data-achievements-nav hidden' : item.page === 'invites' ? ' class="journal-nav" data-line-invites-nav hidden' : item.page === 'fieldSchedule' ? ' class="journal-nav" data-fields-nav hidden' : item.page === 'attendance' ? ' class="journal-nav" data-attendance-nav hidden' : ['journal', 'tags', 'learners', 'learnerRoster', 'shared', 'privacy'].includes(item.page) ? ` class="journal-nav" data-journal-nav="${item.page}" hidden` : ''}${item.page === page ? ' aria-current="page"' : ''}>${resolveText(item.label)}</a>${item.page === 'invites' ? '<a href="/admin/channel-invites' + adminLocaleQuery(locale) + '" class="journal-nav" data-channel-invites-nav hidden>' + (locale === 'en' ? 'Telegram / WhatsApp invitations' : uiText(locale, 'Telegram／WhatsApp邀請')) + '</a>' : ''}`).join('')}</div></details>`;
     })
     .join('');
   return `<!doctype html>
@@ -244,7 +247,7 @@ ${adminLayoutStyles}
   };
   for(const group of navigationGroups())group.addEventListener('toggle',()=>{if(group.hidden){group.open=false;return;}if(!group.open)return;restoreCurrent=false;for(const other of navigationGroups())if(other!==group)other.open=false;});
   refreshNavigationGroups();
-  if(typeof document.querySelectorAll==='function'&&document.querySelectorAll('[data-journal-nav]').length)fetch('/admin/api/journal/capabilities?lang='+locale,{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(c=>{for(const a of document.querySelectorAll('[data-journal-nav]'))a.hidden=!(c&&c[({journal:'canReadJournal',tags:'canManageTags',learners:'canManageLearners',shared:'canReadShared',privacy:'canPublishPrivacy'})[a.dataset.journalNav]]===true);refreshNavigationGroups();}).catch(refreshNavigationGroups);
+  if(typeof document.querySelectorAll==='function'&&document.querySelectorAll('[data-journal-nav]').length)fetch('/admin/api/journal/capabilities?lang='+locale,{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(c=>{for(const a of document.querySelectorAll('[data-journal-nav]'))a.hidden=!(c&&c[({journal:'canReadJournal',tags:'canManageTags',learners:'canManageLearners',learnerRoster:'canImportRoster',shared:'canReadShared',privacy:'canPublishPrivacy'})[a.dataset.journalNav]]===true);refreshNavigationGroups();}).catch(refreshNavigationGroups);
   if(typeof document.querySelectorAll==='function'&&document.querySelectorAll('[data-line-invites-nav]').length)fetch('/admin/api/line-invites/capabilities',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(c=>{for(const a of document.querySelectorAll('[data-line-invites-nav]'))a.hidden=c?.canManage!==true;refreshNavigationGroups();}).catch(refreshNavigationGroups);
   if(typeof document.querySelectorAll==='function'&&document.querySelectorAll('[data-channel-invites-nav]').length)fetch('/admin/api/channel-invites/capabilities',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(c=>{for(const a of document.querySelectorAll('[data-channel-invites-nav]'))a.hidden=c?.canManage!==true;refreshNavigationGroups();}).catch(refreshNavigationGroups);
   if(typeof document.querySelectorAll==='function'&&document.querySelectorAll('[data-achievements-nav]').length)fetch('/admin/api/achievements/capabilities',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(c=>{for(const a of document.querySelectorAll('[data-achievements-nav]'))a.hidden=c?.canReadAchievements!==true;refreshNavigationGroups();}).catch(refreshNavigationGroups);

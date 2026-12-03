@@ -457,26 +457,30 @@ export const registerWhatsAppOnboarding = (
     if (!parsed.success) return reply.code(400).send({ error: 'invalid_application_details' });
     const data = parsed.data;
     try {
-      await withRequestContext(pool, 'qigong_api_runtime', { requestId: request.id }, (client) =>
-        client.query(
-          data.telegramReviewNoticeVersion === undefined
-            ? 'SELECT platform.submit_whatsapp_application($1,$2,$3,$4,$5,$6,$7)'
-            : 'SELECT platform.submit_whatsapp_application_v2($1,$2,$3,$4,$5,$6,$7,$8)',
-          [
-            data.token,
-            data.name,
-            data.email,
-            data.phone,
-            data.region,
-            data.locale,
-            data.notificationConsent,
-            ...(data.telegramReviewNoticeVersion === undefined
-              ? []
-              : [data.telegramReviewNoticeVersion])
-          ]
-        )
+      const result = await withRequestContext(
+        pool,
+        'qigong_api_runtime',
+        { requestId: request.id },
+        (client) =>
+          client.query<{ status: string }>(
+            data.telegramReviewNoticeVersion === undefined
+              ? 'SELECT platform.submit_whatsapp_application($1,$2,$3,$4,$5,$6,$7) AS status'
+              : 'SELECT platform.submit_whatsapp_application_v2($1,$2,$3,$4,$5,$6,$7,$8) AS status',
+            [
+              data.token,
+              data.name,
+              data.email,
+              data.phone,
+              data.region,
+              data.locale,
+              data.notificationConsent,
+              ...(data.telegramReviewNoticeVersion === undefined
+                ? []
+                : [data.telegramReviewNoticeVersion])
+            ]
+          )
       );
-      return { status: 'pending' };
+      return { status: result.rows[0]?.status ?? 'pending' };
     } catch (error) {
       if (error instanceof Error && error.message === 'channel invite continuation required')
         return reply.code(409).send({ error: 'channel_invite_continuation_required' });

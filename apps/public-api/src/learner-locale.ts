@@ -33,6 +33,8 @@ const english = {
   sending: 'Sending…',
   applicationSent:
     'Application submitted. Please wait for regional review; check-in is unavailable until approved.',
+  applicationApproved:
+    'Verification complete! Your account is approved and you can start checking in right away.',
   checkinTitle: 'Qigong check-in',
   checkinHeading: 'Practice check-in',
   checkinIntro:
@@ -115,6 +117,7 @@ const chinese: Record<LearnerTextKey, string> = {
   applicationFailed: '提交失敗，請稍後再試。',
   sending: '送出中…',
   applicationSent: '申請已送出，請等待地區管理員核對；審核前無法打卡。',
+  applicationApproved: '已通過學員名單驗證！您的帳號已開通，現在即可開始使用打卡小幫手。',
   checkinTitle: '氣功小幫手打卡',
   checkinHeading: '練功打卡',
   checkinIntro:

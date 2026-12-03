@@ -325,8 +325,9 @@ ${channel.platform === 'line' ? '<script src="https://static.line-scdn.net/liff/
           }
           throw new Error(response.status === 409 ? ui.applicationConflict : ui.applicationFailed);
         }
+        const result = await response.json().catch(() => ({}));
         form.hidden = true;
-        status.textContent = ui.applicationSent;
+        status.textContent = result && result.status === 'approved' ? ui.applicationApproved : ui.applicationSent;
       } catch (error) { status.textContent = error.message; button.disabled = false; }
     });
   </script>

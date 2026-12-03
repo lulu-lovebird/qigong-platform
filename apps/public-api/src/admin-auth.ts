@@ -24,6 +24,7 @@ import { registerAdminJournalRoutes } from './admin-journal-routes.js';
 import { registerAdminAchievementRoutes } from './admin-achievement-routes.js';
 import { registerAdminActivityRoutes } from './admin-activity-routes.js';
 import { registerAdminLearnerRoutes } from './admin-learner-routes.js';
+import { registerAdminRosterRoutes } from './admin-roster-routes.js';
 import { registerAdminLineInvites } from './admin-line-invite-routes.js';
 import { registerAdminChannelInvites } from './admin-channel-invite-routes.js';
 import type { InviteTransports } from './channel-invites.js';
@@ -530,6 +531,17 @@ export const registerAdminRoutes = (
   });
 
   registerAdminLearnerRoutes(app, pool, principalFor, (request) => {
+    const value = request.headers['x-csrf-token'],
+      saved = cookies(request)[csrfCookie];
+    return (
+      typeof value === 'string' &&
+      typeof saved === 'string' &&
+      saved.length > 0 &&
+      timingSafeEqual(sha256(value), sha256(saved))
+    );
+  });
+
+  registerAdminRosterRoutes(app, pool, principalFor, (request) => {
     const value = request.headers['x-csrf-token'],
       saved = cookies(request)[csrfCookie];
     return (
