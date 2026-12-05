@@ -102,6 +102,22 @@ describe('learner roster CSV parsing & phone normalization', () => {
     expect(result.entries).toEqual([]);
     expect(result.errors).toEqual([{ row: 1, reason: 'missing_required_headers' }]);
   });
+
+  it('allows omitting phone OR email when the other is valid, and rejects when both are empty', () => {
+    const csv = [
+      'name,phone,email,class',
+      'Email Only,,emailonly@example.com,Class A',
+      'Phone Only,0912345678,,Class B',
+      'Both Missing,,,Class C'
+    ].join('\n');
+
+    const result = parseLearnerRosterCsv(csv, '+886');
+    expect(result.entries).toEqual([
+      { name: 'Email Only', phone: null, email: 'emailonly@example.com', className: 'Class A' },
+      { name: 'Phone Only', phone: '+886912345678', email: null, className: 'Class B' }
+    ]);
+    expect(result.errors).toEqual([{ row: 4, reason: 'missing_phone_and_email' }]);
+  });
 });
 
 describe('admin learner roster routes', () => {

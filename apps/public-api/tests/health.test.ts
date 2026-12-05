@@ -890,11 +890,11 @@ describe('health endpoints', () => {
     }
   );
 
-  it('keeps the schema69 maximum explicit while preserving the schema64/65/66 boundaries', () => {
+  it('keeps the schema70 maximum explicit while preserving the schema64/65/66 boundaries', () => {
     expect(adminMcpMigrationVersion).toBe('0064_admin_mcp_read_facade.sql');
     expect(whatsappVenueAuthorityMigrationVersion).toBe('0065_whatsapp_venue_authority.sql');
     expect(practiceBadgeReceiptsMigrationVersion).toBe('0066_practice_badge_receipts.sql');
-    expect(maximumMigrationVersion).toBe('0069_practice_guidance_rich_cards.sql');
+    expect(maximumMigrationVersion).toBe('0070_learner_roster_flexible_match.sql');
   });
 
   it.each([
