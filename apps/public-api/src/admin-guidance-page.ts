@@ -191,7 +191,9 @@ export const renderAdminGuidancePage = (
 
           const tdTitle = document.createElement('td');
           tdTitle.style.padding = '.75rem';
-          tdTitle.innerHTML = '<strong>' + c.title + '</strong>';
+          const titleStrong = document.createElement('strong');
+          titleStrong.textContent = c.title;
+          tdTitle.append(titleStrong);
 
           const tdStart = document.createElement('td');
           tdStart.style.padding = '.75rem';
@@ -300,8 +302,8 @@ export const renderAdminGuidancePage = (
 
       const uploadGuidanceImage = async (file) => {
         if (!file) return null;
-        if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
-          throw new Error('僅支援 PNG、JPG、WebP 格式圖片');
+        if (!['image/png', 'image/jpeg'].includes(file.type)) {
+          throw new Error('僅支援 PNG、JPG 格式圖片');
         }
         if (file.size > 2 * 1024 * 1024) {
           throw new Error('單張圖片大小不可超過 2 MB');
@@ -352,7 +354,7 @@ export const renderAdminGuidancePage = (
 
         const fileInput = document.createElement('input');
         fileInput.type = 'file';
-        fileInput.accept = 'image/png,image/jpeg,image/webp';
+        fileInput.accept = 'image/png,image/jpeg';
         fileInput.style.display = 'none';
         label.append(fileInput);
 

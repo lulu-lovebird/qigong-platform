@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { withRequestContext, type Pool } from '@qigong/database';
 import { z } from 'zod';
 
-export type GuidanceImageMimeType = 'image/png' | 'image/jpeg' | 'image/webp';
+export type GuidanceImageMimeType = 'image/png' | 'image/jpeg';
 
 const MAX_GUIDANCE_IMAGE_BYTES = 2 * 1024 * 1024;
 const uuidSchema = z.string().uuid();
@@ -27,13 +27,6 @@ export const detectGuidanceImageMimeType = (bytes: Buffer): GuidanceImageMimeTyp
   // JPEG: FF D8 FF
   if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
     return 'image/jpeg';
-  }
-  // WebP: "RIFF" .... "WEBP"
-  if (
-    bytes.subarray(0, 4).toString('ascii') === 'RIFF' &&
-    bytes.subarray(8, 12).toString('ascii') === 'WEBP'
-  ) {
-    return 'image/webp';
   }
   return null;
 };
@@ -72,17 +65,14 @@ export const resolveGuidanceImageUrl = (
 ): string | null => {
   if (!urlOrPath || typeof urlOrPath !== 'string') return null;
   const trimmed = urlOrPath.trim();
-  if (!trimmed) return null;
-  if (/^\/guidance\/images\/[0-9a-f-]{36}\/[0-9a-f]{64}$/i.test(trimmed)) {
-    return publicOrigin.replace(/\/+$/, '') + trimmed;
-  }
+  if (!/^\/guidance\/images\/[0-9a-f-]{36}\/[0-9a-f]{64}$/i.test(trimmed)) return null;
   try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === 'https:') return parsed.toString();
+    const originUrl = new URL(publicOrigin);
+    if (originUrl.protocol !== 'https:') return null;
+    return originUrl.origin + trimmed;
   } catch {
     return null;
   }
-  return null;
 };
 
 export const registerGuidanceImageRoutes = (app: FastifyInstance, pool: Pool): void => {
@@ -91,7 +81,11 @@ export const registerGuidanceImageRoutes = (app: FastifyInstance, pool: Pool): v
     const id = uuidSchema.safeParse(params?.id);
     const sha256 = sha256Schema.safeParse(params?.sha256);
     if (!id.success || !sha256.success) {
-      return reply.code(404).send({ error: 'guidance_image_not_found' });
+      return reply
+        .header('cache-control', 'no-store')
+        .header('x-content-type-options', 'nosniff')
+        .code(404)
+        .send({ error: 'guidance_image_not_found' });
     }
 
     try {
@@ -108,12 +102,20 @@ export const registerGuidanceImageRoutes = (app: FastifyInstance, pool: Pool): v
 
       const row = result.rows[0];
       if (!row || !Buffer.isBuffer(row.data)) {
-        return reply.code(404).send({ error: 'guidance_image_not_found' });
+        return reply
+          .header('cache-control', 'no-store')
+          .header('x-content-type-options', 'nosniff')
+          .code(404)
+          .send({ error: 'guidance_image_not_found' });
       }
 
       const actualSha = createHash('sha256').update(row.data).digest('hex');
       if (actualSha !== row.sha256_hex) {
-        return reply.code(404).send({ error: 'guidance_image_not_found' });
+        return reply
+          .header('cache-control', 'no-store')
+          .header('x-content-type-options', 'nosniff')
+          .code(404)
+          .send({ error: 'guidance_image_not_found' });
       }
 
       return reply
@@ -127,7 +129,11 @@ export const registerGuidanceImageRoutes = (app: FastifyInstance, pool: Pool): v
         .type(row.mime_type)
         .send(row.data);
     } catch {
-      return reply.code(503).send({ error: 'guidance_image_unavailable' });
+      return reply
+        .header('cache-control', 'no-store')
+        .header('x-content-type-options', 'nosniff')
+        .code(503)
+        .send({ error: 'guidance_image_unavailable' });
     }
   });
 };

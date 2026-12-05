@@ -9,7 +9,7 @@
 CREATE TABLE IF NOT EXISTS core.guidance_images (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   sha256_hex TEXT NOT NULL CHECK (sha256_hex ~ '^[0-9a-f]{64}$'),
-  mime_type TEXT NOT NULL CHECK (mime_type IN ('image/png', 'image/jpeg', 'image/webp')),
+  mime_type TEXT NOT NULL CHECK (mime_type IN ('image/png', 'image/jpeg')),
   byte_size INTEGER NOT NULL CHECK (byte_size BETWEEN 1 AND 2097152),
   data BYTEA NOT NULL CHECK (octet_length(data) BETWEEN 1 AND 2097152),
   uploaded_by UUID NOT NULL REFERENCES admin.principals(id),
@@ -17,9 +17,8 @@ CREATE TABLE IF NOT EXISTS core.guidance_images (
 );
 
 ALTER TABLE core.guidance_images ENABLE ROW LEVEL SECURITY;
-ALTER TABLE core.guidance_images FORCE ROW LEVEL SECURITY;
 REVOKE ALL ON core.guidance_images FROM PUBLIC, qigong_api_runtime, qigong_worker_runtime;
-GRANT SELECT ON core.guidance_images TO qigong_api_runtime;
+GRANT SELECT (id, sha256_hex, mime_type, byte_size, data) ON core.guidance_images TO qigong_api_runtime;
 
 DROP POLICY IF EXISTS guidance_images_reader ON core.guidance_images;
 CREATE POLICY guidance_images_reader ON core.guidance_images FOR SELECT USING (true);
@@ -38,20 +37,22 @@ DECLARE result JSONB;
 BEGIN
   IF input_date IS NULL THEN RETURN NULL; END IF;
 
-  SELECT jsonb_build_object(
-    'campaignTitle', c.title,
-    'guideDate', e.guide_date,
-    'title', e.title,
-    'content', e.content,
-    'inspirationImageUrl', CASE
-      WHEN i1.id IS NOT NULL THEN '/guidance/images/' || i1.id::text || '/' || i1.sha256_hex
-      ELSE NULL
-    END,
-    'groupGuideText', e.group_guide_text,
-    'groupGuideImageUrl', CASE
-      WHEN i2.id IS NOT NULL THEN '/guidance/images/' || i2.id::text || '/' || i2.sha256_hex
-      ELSE NULL
-    END
+  SELECT jsonb_strip_nulls(
+    jsonb_build_object(
+      'campaignTitle', c.title,
+      'guideDate', e.guide_date,
+      'title', e.title,
+      'content', e.content,
+      'inspirationImageUrl', CASE
+        WHEN i1.id IS NOT NULL THEN '/guidance/images/' || i1.id::text || '/' || i1.sha256_hex
+        ELSE NULL
+      END,
+      'groupGuideText', e.group_guide_text,
+      'groupGuideImageUrl', CASE
+        WHEN i2.id IS NOT NULL THEN '/guidance/images/' || i2.id::text || '/' || i2.sha256_hex
+        ELSE NULL
+      END
+    )
   ) INTO result
   FROM core.practice_guidance_entries e
   JOIN core.practice_guidance_campaigns c ON c.id = e.campaign_id
@@ -102,7 +103,7 @@ BEGIN
     RAISE EXCEPTION 'unauthorized' USING ERRCODE='42501';
   END IF;
 
-  IF input_mime_type IS NULL OR input_mime_type NOT IN ('image/png', 'image/jpeg', 'image/webp') THEN
+  IF input_mime_type IS NULL OR input_mime_type NOT IN ('image/png', 'image/jpeg') THEN
     RAISE EXCEPTION 'invalid_image_type' USING ERRCODE='22023';
   END IF;
 

@@ -10,12 +10,13 @@ export const linePracticeReceiptClient = (locale: Locale) => {
 const lineSaveResponseValid=value=>value&&typeof value.checkinId==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value.checkinId)&&Number.isInteger(value.version)&&value.version>=0&&typeof value.receiptQueued==='boolean';
 const canCloseLine=()=>{try{return typeof liff!=='undefined'&&typeof liff.isInClient==='function'&&liff.isInClient()&&typeof liff.closeWindow==='function';}catch{return false;}};
 const canSendLine=()=>{try{return typeof liff!=='undefined'&&typeof liff.isInClient==='function'&&liff.isInClient()&&typeof liff.sendMessages==='function';}catch{return false;}};
-const lineReceiptMessageValid=item=>item&&((item.type==='text'&&typeof item.text==='string'&&item.text.length>0&&item.text.length<=4000)||(item.type==='image'&&typeof item.originalContentUrl==='string'&&item.originalContentUrl.startsWith('https://')&&typeof item.previewImageUrl==='string'&&item.previewImageUrl.startsWith('https://')));
+const lineReceiptMessageSanitize=item=>{if(!item)return null;if(item.type==='text'&&typeof item.text==='string'&&item.text.length>0&&item.text.length<=4000)return{type:'text',text:item.text};if(item.type==='image'&&typeof item.originalContentUrl==='string'&&item.originalContentUrl.startsWith('https://')&&item.originalContentUrl.length<=2000&&typeof item.previewImageUrl==='string'&&item.previewImageUrl.startsWith('https://')&&item.previewImageUrl.length<=2000)return{type:'image',originalContentUrl:item.originalContentUrl,previewImageUrl:item.previewImageUrl};return null;};
 const sendLineSavedReceipt=async result=>{
  if(!result?.lineReceipt&&result?.receiptDelivery!=='liff')return true;
  lineSavedDates.add(selectedDate);const receipt=result?.lineReceipt;
  if(!receipt||typeof receipt.id!=='string'||!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(receipt.id)||typeof receipt.text!=='string'||!receipt.text||receipt.text.length>4000){status(${JSON.stringify(failed)},true);return false;}
- const messages=Array.isArray(receipt.messages)&&receipt.messages.length>0&&receipt.messages.length<=5&&receipt.messages.every(lineReceiptMessageValid)?receipt.messages:[{type:'text',text:receipt.text}];
+ const sanitized=Array.isArray(receipt.messages)&&receipt.messages.length>0&&receipt.messages.length<=5?receipt.messages.map(lineReceiptMessageSanitize):[];
+ const messages=sanitized.length>0&&sanitized.every(Boolean)?sanitized:[{type:'text',text:receipt.text}];
  if(lineReceiptSent.has(receipt.id))return true;
  if(lineReceiptAttempts.has(receipt.id)||!canSendLine()){status(${JSON.stringify(failed)},true);return false;}
  lineReceiptAttempts.add(receipt.id);lineDeliveryBusy=true;syncClosing();

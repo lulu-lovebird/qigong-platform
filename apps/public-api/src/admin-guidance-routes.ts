@@ -12,7 +12,7 @@ import { venueQrRouteErrorHandler } from './venue-qr.js';
 const uploadImageSchema = z
   .object({
     dataBase64: z.string().min(1).max(3_000_000),
-    mimeType: z.enum(['image/png', 'image/jpeg', 'image/webp']).optional()
+    mimeType: z.enum(['image/png', 'image/jpeg']).optional()
   })
   .strict();
 
@@ -46,8 +46,9 @@ export const registerAdminGuidanceRoutes = (
         if (!principal) return reply.code(401).send({ error: 'unauthenticated' });
 
         const locale = resolveAdminLocale(request);
+        const guidanceCsp = adminContentSecurityPolicy.replace('img-src ', "img-src 'self' ");
         return reply
-          .header('content-security-policy', adminContentSecurityPolicy)
+          .header('content-security-policy', guidanceCsp)
           .type('text/html; charset=utf-8')
           .send(renderAdminGuidancePage(locale, false));
       } catch {

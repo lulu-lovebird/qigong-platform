@@ -181,7 +181,7 @@ describe('practice receipt rich cards (2 texts + 2 images)', () => {
     ).toBeNull();
 
     const script = linePracticeReceiptClient('zh_TW');
-    expect(script).toContain('lineReceiptMessageValid');
+    expect(script).toContain('lineReceiptMessageSanitize');
     expect(script).toContain('liff.sendMessages(messages)');
   });
 });
