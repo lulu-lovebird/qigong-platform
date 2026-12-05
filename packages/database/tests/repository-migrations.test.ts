@@ -55,7 +55,7 @@ describeWithDatabase('repository migrations', () => {
     const status = await getMigrationStatus(
       pool,
       '0001_platform_baseline.sql',
-      '0068_learner_roster_import.sql'
+      '0069_practice_guidance_rich_cards.sql'
     );
 
     expect(first.applied).toEqual([
@@ -126,13 +126,14 @@ describeWithDatabase('repository migrations', () => {
       '0065_whatsapp_venue_authority.sql',
       '0066_practice_badge_receipts.sql',
       '0067_line_profile_change_only.sql',
-      '0068_learner_roster_import.sql'
+      '0068_learner_roster_import.sql',
+      '0069_practice_guidance_rich_cards.sql'
     ]);
     expect(second.applied).toEqual([]);
     expect(status).toEqual({
-      currentVersion: '0068_learner_roster_import.sql',
+      currentVersion: '0069_practice_guidance_rich_cards.sql',
       minimumVersion: '0001_platform_baseline.sql',
-      maximumVersion: '0068_learner_roster_import.sql',
+      maximumVersion: '0069_practice_guidance_rich_cards.sql',
       ready: true
     });
   });
@@ -183,7 +184,8 @@ describeWithDatabase('repository migrations', () => {
         '0065_whatsapp_venue_authority.sql',
         '0066_practice_badge_receipts.sql',
         '0067_line_profile_change_only.sql',
-        '0068_learner_roster_import.sql'
+        '0068_learner_roster_import.sql',
+        '0069_practice_guidance_rich_cards.sql'
       ]);
       expect((await runMigrations(pool, currentMigrationsDirectory)).applied).toEqual([]);
       expect((await pool.query('SELECT * FROM identity.people ORDER BY id')).rows).toEqual(
@@ -213,7 +215,7 @@ describeWithDatabase('repository migrations', () => {
         await getMigrationStatus(
           pool,
           '0001_platform_baseline.sql',
-          '0068_learner_roster_import.sql'
+          '0069_practice_guidance_rich_cards.sql'
         )
       ).toMatchObject({ ready: true });
       expect(

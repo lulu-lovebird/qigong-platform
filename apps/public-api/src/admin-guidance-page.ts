@@ -130,9 +130,10 @@ export const renderAdminGuidancePage = (
       <table style="width:100%;border-collapse:collapse;background:white;">
         <thead>
           <tr style="border-bottom:2px solid var(--border);text-align:left;">
-            <th style="padding:.6rem;width:120px;">${t.guideDate}</th>
-            <th style="padding:.6rem;width:200px;">${t.dayTitle}</th>
-            <th style="padding:.6rem;">${t.content}</th>
+            <th style="padding:.6rem;width:100px;">${t.guideDate}</th>
+            <th style="padding:.6rem;width:160px;">${t.dayTitle}</th>
+            <th style="padding:.6rem;min-width:240px;">文字 1：今日啟發 ＋ 圖片 1</th>
+            <th style="padding:.6rem;min-width:240px;">文字 2：群組留言指南（A／B／C／D）＋ 圖片 2</th>
           </tr>
         </thead>
         <tbody id="entries-tbody">
@@ -297,12 +298,120 @@ export const renderAdminGuidancePage = (
       const curr = new Date(c.startDate + 'T00:00:00Z');
       const end = new Date(c.endDate + 'T00:00:00Z');
 
+      const uploadGuidanceImage = async (file) => {
+        if (!file) return null;
+        if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) {
+          throw new Error('僅支援 PNG、JPG、WebP 格式圖片');
+        }
+        if (file.size > 2 * 1024 * 1024) {
+          throw new Error('單張圖片大小不可超過 2 MB');
+        }
+        const dataBase64 = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => {
+            const raw = String(reader.result || '');
+            const idx = raw.indexOf(',');
+            resolve(idx >= 0 ? raw.slice(idx + 1) : raw);
+          };
+          reader.onerror = () => reject(new Error('圖片讀取失敗'));
+          reader.readAsDataURL(file);
+        });
+        const res = await fetch('/admin/api/practice-guidance/upload-image', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            'content-type': 'application/json',
+            'x-csrf-token': csrf()
+          },
+          body: JSON.stringify({ dataBase64, mimeType: file.type })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || '圖片上傳失敗');
+        return data;
+      };
+
+      const buildImagePicker = (kind, initialId, initialUrl) => {
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'margin-top:.5rem;display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;';
+        wrap.dataset.imageId = initialId || '';
+        wrap.dataset.imageUrl = initialUrl || '';
+
+        const preview = document.createElement('img');
+        preview.style.cssText = 'width:56px;height:56px;object-fit:cover;border-radius:6px;border:1px solid var(--border);';
+        preview.alt = kind === 'inspiration' ? '今日啟發圖卡預覽' : '群組留言指南圖卡預覽';
+        if (initialUrl) {
+          preview.src = initialUrl;
+        } else {
+          preview.hidden = true;
+        }
+
+        const label = document.createElement('label');
+        label.className = 'button';
+        label.style.cssText = 'min-height:30px;padding:0 .6rem;font-size:.82rem;display:inline-flex;align-items:center;cursor:pointer;background:#eef2f7;';
+        label.textContent = kind === 'inspiration' ? '上傳圖片 1' : '上傳圖片 2';
+
+        const fileInput = document.createElement('input');
+        fileInput.type = 'file';
+        fileInput.accept = 'image/png,image/jpeg,image/webp';
+        fileInput.style.display = 'none';
+        label.append(fileInput);
+
+        const removeBtn = document.createElement('button');
+        removeBtn.type = 'button';
+        removeBtn.className = 'button';
+        removeBtn.style.cssText = 'min-height:30px;padding:0 .6rem;font-size:.82rem;color:#991b1b;';
+        removeBtn.textContent = '移除圖片';
+        removeBtn.hidden = !initialId;
+
+        fileInput.onchange = async () => {
+          const f = fileInput.files && fileInput.files[0];
+          if (!f) return;
+          statusBar.textContent = '正在上傳圖片…';
+          try {
+            const uploaded = await uploadGuidanceImage(f);
+            if (uploaded) {
+              wrap.dataset.imageId = uploaded.id;
+              wrap.dataset.imageUrl = uploaded.url;
+              preview.src = uploaded.url;
+              preview.hidden = false;
+              removeBtn.hidden = false;
+              statusBar.textContent = '圖片上傳成功，請記得點選「儲存」。';
+            }
+          } catch (err) {
+            alert(err?.message || '圖片上傳失敗');
+            statusBar.textContent = '圖片上傳失敗';
+          } finally {
+            fileInput.value = '';
+          }
+        };
+
+        removeBtn.onclick = () => {
+          wrap.dataset.imageId = '';
+          wrap.dataset.imageUrl = '';
+          preview.removeAttribute('src');
+          preview.hidden = true;
+          removeBtn.hidden = true;
+        };
+
+        wrap.append(preview, label, removeBtn);
+        return wrap;
+      };
+
       while (curr <= end) {
         const dStr = curr.toISOString().slice(0, 10);
-        const entry = entriesMap.get(dStr) || { title: '', content: '' };
+        const entry = entriesMap.get(dStr) || {
+          title: '',
+          content: '',
+          inspirationImageId: null,
+          inspirationImageUrl: null,
+          groupGuideText: '',
+          groupGuideImageId: null,
+          groupGuideImageUrl: null
+        };
 
         const tr = document.createElement('tr');
         tr.style.borderBottom = '1px solid var(--border)';
+        tr.style.verticalAlign = 'top';
         tr.dataset.guideDate = dStr;
 
         const tdDate = document.createElement('td');
@@ -323,15 +432,30 @@ export const renderAdminGuidancePage = (
         const tdContent = document.createElement('td');
         tdContent.style.padding = '.6rem';
         const inContent = document.createElement('textarea');
-        inContent.rows = 2;
+        inContent.rows = 3;
         inContent.maxLength = 500;
         inContent.value = entry.content || '';
-        inContent.placeholder = '當日練功指引／激勵文字（最多 500 字）…';
+        inContent.placeholder = '文字 1：今日啟發（最多 500 字）…';
         inContent.style.cssText = 'width:100%;padding:.4rem;resize:vertical;font-family:inherit;';
         inContent.className = 'entry-content';
-        tdContent.append(inContent);
+        const img1Picker = buildImagePicker('inspiration', entry.inspirationImageId, entry.inspirationImageUrl);
+        img1Picker.classList.add('entry-image-1');
+        tdContent.append(inContent, img1Picker);
 
-        tr.append(tdDate, tdTitle, tdContent);
+        const tdGroupGuide = document.createElement('td');
+        tdGroupGuide.style.padding = '.6rem';
+        const inGroupGuide = document.createElement('textarea');
+        inGroupGuide.rows = 3;
+        inGroupGuide.maxLength = 500;
+        inGroupGuide.value = entry.groupGuideText || '';
+        inGroupGuide.placeholder = '文字 2：群組留言指南（A／B／C／D，最多 500 字）…';
+        inGroupGuide.style.cssText = 'width:100%;padding:.4rem;resize:vertical;font-family:inherit;';
+        inGroupGuide.className = 'entry-group-guide';
+        const img2Picker = buildImagePicker('group', entry.groupGuideImageId, entry.groupGuideImageUrl);
+        img2Picker.classList.add('entry-image-2');
+        tdGroupGuide.append(inGroupGuide, img2Picker);
+
+        tr.append(tdDate, tdTitle, tdContent, tdGroupGuide);
         entriesTbody.append(tr);
 
         curr.setUTCDate(curr.getUTCDate() + 1);
@@ -349,7 +473,17 @@ export const renderAdminGuidancePage = (
         const guide_date = row.dataset.guideDate;
         const title = row.querySelector('.entry-title').value;
         const content = row.querySelector('.entry-content').value;
-        entries.push({ guide_date, title, content });
+        const inspiration_image_id = row.querySelector('.entry-image-1').dataset.imageId || null;
+        const group_guide_text = row.querySelector('.entry-group-guide').value;
+        const group_guide_image_id = row.querySelector('.entry-image-2').dataset.imageId || null;
+        entries.push({
+          guide_date,
+          title,
+          content,
+          inspiration_image_id,
+          group_guide_text,
+          group_guide_image_id
+        });
       }
 
       statusBar.textContent = '正在儲存每日指引…';

@@ -10,7 +10,10 @@ import {
   readVersionedLearnerAchievements,
   type VersionedLearnerRequest
 } from './achievement-version-compat.js';
-import { buildTelegramPracticeSummary } from './telegram-practice-receipts.js';
+import {
+  buildPracticeReceiptMessages,
+  buildTelegramPracticeSummary
+} from './telegram-practice-receipts.js';
 import { journalPublishInput } from './journal-routes.js';
 import { isLearnerPrivacyError } from './learner-privacy-routes.js';
 import {
@@ -286,7 +289,8 @@ export const registerChannelWorkspace = (
                       ...saved,
                       lineReceipt: {
                         id: receipt.id,
-                        text: buildTelegramPracticeSummary(receipt.payload)
+                        text: buildTelegramPracticeSummary(receipt.payload),
+                        messages: buildPracticeReceiptMessages(receipt.payload)
                       }
                     };
                   }

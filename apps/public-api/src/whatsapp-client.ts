@@ -43,6 +43,7 @@ export const loadWhatsAppNotificationConfig = (
 };
 type WhatsAppPayload = { to: string } & (
   | { type: 'text'; text: { body: string; preview_url: false } }
+  | { type: 'image'; image: { link: string } }
   | { type: 'template'; template: { name: string; language: { code: string } } }
   | {
       type: 'interactive';
