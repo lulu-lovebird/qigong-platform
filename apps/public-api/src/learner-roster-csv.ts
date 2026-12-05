@@ -3,8 +3,8 @@ import { e164PhoneRegex, normalizeE164Phone, regionDefaultCountryCode } from './
 
 export interface RosterCsvEntry {
   readonly name: string;
-  readonly phone: string;
-  readonly email: string;
+  readonly phone: string | null;
+  readonly email: string | null;
   readonly className: string;
 }
 
@@ -159,14 +159,27 @@ export const parseLearnerRosterCsv = (
       continue;
     }
 
-    const phone = normalizeE164Phone(rawPhone, defaultCountryCode);
-    if (!e164PhoneRegex.test(phone)) {
-      errors.push({ row: rowNumber, reason: 'invalid_phone' });
-      continue;
+    let phone: string | null = null;
+    if (rawPhone !== '') {
+      const normalizedPhone = normalizeE164Phone(rawPhone, defaultCountryCode);
+      if (!e164PhoneRegex.test(normalizedPhone)) {
+        errors.push({ row: rowNumber, reason: 'invalid_phone' });
+        continue;
+      }
+      phone = normalizedPhone;
     }
 
-    if (!emailSchema.safeParse(email).success) {
-      errors.push({ row: rowNumber, reason: 'invalid_email' });
+    let validEmail: string | null = null;
+    if (email !== '') {
+      if (!emailSchema.safeParse(email).success) {
+        errors.push({ row: rowNumber, reason: 'invalid_email' });
+        continue;
+      }
+      validEmail = email;
+    }
+
+    if (phone === null && validEmail === null) {
+      errors.push({ row: rowNumber, reason: 'missing_phone_and_email' });
       continue;
     }
 
@@ -175,8 +188,8 @@ export const parseLearnerRosterCsv = (
       continue;
     }
 
-    const key = `${name.toLowerCase()}\0${phone}\0${email}`;
-    deduped.set(key, { name, phone, email, className });
+    const key = `${name.toLowerCase()}\0${phone ?? ''}\0${validEmail ?? ''}`;
+    deduped.set(key, { name, phone, email: validEmail, className });
   }
 
   return {

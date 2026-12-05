@@ -68,6 +68,7 @@ export const adminRosterTexts = (locale: AdminLocale): AdminRosterText => {
         invalid_name: 'Invalid name',
         invalid_phone: 'Invalid phone number',
         invalid_email: 'Invalid email address',
+        missing_phone_and_email: 'Phone and email cannot both be empty',
         invalid_class: 'Invalid class name'
       }
     };
@@ -108,6 +109,7 @@ export const adminRosterTexts = (locale: AdminLocale): AdminRosterText => {
         invalid_name: '姓名格式错误',
         invalid_phone: '电话格式错误',
         invalid_email: 'Email 格式错误',
+        missing_phone_and_email: '电话与 Email 不可同时为空白',
         invalid_class: '班别格式错误'
       }
     };
@@ -147,6 +149,7 @@ export const adminRosterTexts = (locale: AdminLocale): AdminRosterText => {
       invalid_name: '姓名格式錯誤',
       invalid_phone: '電話格式錯誤',
       invalid_email: 'Email 格式錯誤',
+      missing_phone_and_email: '電話與 Email 不可同時為空白',
       invalid_class: '班別格式錯誤'
     }
   };
@@ -289,7 +292,7 @@ export const adminRosterScript = String.raw`
       const card=node('article');
       card.append(node('h2',entry.name));
       const regionLabel=entry.regionCode?(c.locale==='en'?entry.regionNameEn:entry.regionNameZhTw):t.globalScopeLabel;
-      card.append(node('p',entry.phone+' · '+entry.email));
+      card.append(node('p',(entry.phone||'—')+' · '+(entry.email||'—')));
       card.append(node('p',t.classLabel+': '+entry.className+' · '+regionLabel));
       const del=node('button',t.deleteButton);
       del.type='button';
