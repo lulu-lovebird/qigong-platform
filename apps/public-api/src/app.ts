@@ -100,12 +100,14 @@ export const practiceBadgeReceiptsMigrationVersion = '0066_practice_badge_receip
 export const lineProfileChangeOnlyMigrationVersion = '0067_line_profile_change_only.sql';
 export const learnerRosterImportMigrationVersion = '0068_learner_roster_import.sql';
 export const practiceGuidanceRichCardsMigrationVersion = '0069_practice_guidance_rich_cards.sql';
-export const maximumMigrationVersion = '0070_learner_roster_flexible_match.sql';
+export const learnerRosterFlexibleMatchMigrationVersion = '0070_learner_roster_flexible_match.sql';
+export const maximumMigrationVersion = '0071_whatsapp_author_names.sql';
 const isBadgeOrProfileSchema = (version: string | null) =>
   version === practiceBadgeReceiptsMigrationVersion ||
   version === lineProfileChangeOnlyMigrationVersion ||
   version === learnerRosterImportMigrationVersion ||
   version === practiceGuidanceRichCardsMigrationVersion ||
+  version === learnerRosterFlexibleMatchMigrationVersion ||
   version === maximumMigrationVersion;
 const telegramLearnerReviewMigrationVersion = '0059_telegram_learner_review.sql';
 const defaultOffMigrationVersions = new Set([
@@ -132,6 +134,7 @@ const defaultOffMigrationVersions = new Set([
   lineProfileChangeOnlyMigrationVersion,
   learnerRosterImportMigrationVersion,
   practiceGuidanceRichCardsMigrationVersion,
+  learnerRosterFlexibleMatchMigrationVersion,
   maximumMigrationVersion
 ]);
 // HTTP error classes can inherit status/message data (unlike log diagnostics,

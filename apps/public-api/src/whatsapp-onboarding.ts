@@ -83,6 +83,10 @@ const messageSchema = z.object({
     })
     .optional()
 });
+const contactSchema = z.object({
+  wa_id: subjectSchema,
+  profile: z.object({ name: z.string().max(150).optional() }).optional()
+});
 const eventSchema = z.object({
   object: z.literal('whatsapp_business_account'),
   entry: z
@@ -96,6 +100,7 @@ const eventSchema = z.object({
               value: z.object({
                 messaging_product: z.literal('whatsapp'),
                 metadata: z.object({ phone_number_id: z.string() }),
+                contacts: z.array(contactSchema).max(100).optional(),
                 messages: z.array(messageSchema).max(100).optional()
               })
             })
@@ -225,6 +230,16 @@ export const registerWhatsAppOnboarding = (
         )
       )
         return reply.code(403).send({ error: 'wrong_whatsapp_account' });
+      const contactsBySubject = new Map<string, string>();
+      for (const entry of parsed.data.entry) {
+        for (const change of entry.changes) {
+          if (change.field !== 'messages') continue;
+          for (const contact of change.value.contacts ?? []) {
+            const profileName = contact.profile?.name?.trim();
+            if (profileName) contactsBySubject.set(contact.wa_id, profileName);
+          }
+        }
+      }
       const messages = parsed.data.entry.flatMap((entry) =>
         entry.changes
           .filter((change) => change.field === 'messages')
@@ -258,6 +273,27 @@ export const registerWhatsAppOnboarding = (
               // Delayed messages are not a license to send free text outside the customer-service window.
               const age = Date.now() / 1000 - Number(message.timestamp);
               if (age < -300 || age >= 24 * 60 * 60) return;
+              const profileName = contactsBySubject.get(message.from);
+              if (
+                profileName &&
+                ![...profileName].some((ch) => {
+                  const code = ch.charCodeAt(0);
+                  return code <= 0x1f || code === 0x7f;
+                })
+              ) {
+                try {
+                  await client.query(
+                    'SELECT platform.refresh_verified_whatsapp_profile($1,$2,$3)',
+                    [
+                      message.from,
+                      profileName,
+                      new Date(Number(message.timestamp) * 1000).toISOString()
+                    ]
+                  );
+                } catch {
+                  // Never block messaging flow if profile refresh fails or schema is older.
+                }
+              }
               const preference = await client.query<{ locale: string }>(
                 "SELECT platform.get_identity_locale('whatsapp',$1) AS locale",
                 [message.from]
