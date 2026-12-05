@@ -1,16 +1,27 @@
 import { randomUUID } from 'node:crypto';
 import { withRequestContext, type Pool } from '@qigong/database';
-import { buildTelegramPracticeSummary } from './telegram-practice-receipts.js';
-import { createWhatsAppTextSender, type WhatsAppTransport } from './whatsapp-client.js';
+import {
+  buildPracticeReceiptMessages,
+  buildTelegramPracticeSummary,
+  type PracticeReceiptMessage
+} from './telegram-practice-receipts.js';
+import {
+  createWhatsAppTextSender,
+  sendWhatsAppMessage,
+  type WhatsAppTransport
+} from './whatsapp-client.js';
 export type ChannelPracticeSender = (
   recipient: string,
   text: string,
-  receiptId: string
+  receiptId: string,
+  messages?: PracticeReceiptMessage[]
 ) => Promise<void>;
 export const createLinePracticeSender =
   (token: string): ChannelPracticeSender =>
-  async (recipient, text, receiptId) => {
+  async (recipient, text, receiptId, messages) => {
     try {
+      const payloadMessages =
+        messages && messages.length > 0 ? messages.slice(0, 5) : [{ type: 'text', text }];
       const response = await fetch('https://api.line.me/v2/bot/message/push', {
         method: 'POST',
         headers: {
@@ -18,7 +29,7 @@ export const createLinePracticeSender =
           'content-type': 'application/json',
           'X-Line-Retry-Key': receiptId
         },
-        body: JSON.stringify({ to: recipient, messages: [{ type: 'text', text }] }),
+        body: JSON.stringify({ to: recipient, messages: payloadMessages }),
         signal: AbortSignal.timeout(10000)
       });
       if (
@@ -32,9 +43,22 @@ export const createLinePracticeSender =
   };
 export const createWhatsAppPracticeSender =
   (config: WhatsAppTransport): ChannelPracticeSender =>
-  async (recipient, text) => {
+  async (recipient, text, _receiptId, messages) => {
     try {
-      await createWhatsAppTextSender(config)(recipient, text);
+      const items: PracticeReceiptMessage[] =
+        messages && messages.length > 0 ? messages : [{ type: 'text', text }];
+      const sendText = createWhatsAppTextSender(config);
+      for (const item of items) {
+        if (item.type === 'image') {
+          await sendWhatsAppMessage(config, {
+            to: recipient,
+            type: 'image',
+            image: { link: item.originalContentUrl }
+          });
+        } else {
+          await sendText(recipient, item.text);
+        }
+      }
     } catch {
       throw new Error('WhatsApp practice delivery failed');
     }
@@ -66,7 +90,12 @@ export const deliverChannelPracticeReceipts = async (
       if (!allowed.rows[0]?.allowed) throw Error('Receipt unavailable');
       if (!(platform === 'line' ? /^U[0-9a-f]{32}$/ : /^[0-9]{1,20}$/).test(receipt.recipient))
         throw Error('Invalid recipient');
-      await sender(receipt.recipient, buildTelegramPracticeSummary(receipt.payload), receipt.id);
+      await sender(
+        receipt.recipient,
+        buildTelegramPracticeSummary(receipt.payload),
+        receipt.id,
+        buildPracticeReceiptMessages(receipt.payload)
+      );
       delivered = true;
     } catch {
       onError(new Error('Messaging practice delivery failed'), receipt.id);

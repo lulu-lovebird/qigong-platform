@@ -21,6 +21,7 @@ import {
   registerNfcFeature
 } from './admin-auth.js';
 import { registerExternalJournalRoutes } from './journal-routes.js';
+import { registerGuidanceImageRoutes } from './guidance-images.js';
 import { registerLearnerPrivacyRoutes, isLearnerPrivacyError } from './learner-privacy-routes.js';
 import {
   registerTelegramOnboarding,
@@ -97,10 +98,12 @@ export const adminMcpMigrationVersion = '0064_admin_mcp_read_facade.sql';
 export const whatsappVenueAuthorityMigrationVersion = '0065_whatsapp_venue_authority.sql';
 export const practiceBadgeReceiptsMigrationVersion = '0066_practice_badge_receipts.sql';
 export const lineProfileChangeOnlyMigrationVersion = '0067_line_profile_change_only.sql';
-export const maximumMigrationVersion = '0068_learner_roster_import.sql';
+export const learnerRosterImportMigrationVersion = '0068_learner_roster_import.sql';
+export const maximumMigrationVersion = '0069_practice_guidance_rich_cards.sql';
 const isBadgeOrProfileSchema = (version: string | null) =>
   version === practiceBadgeReceiptsMigrationVersion ||
   version === lineProfileChangeOnlyMigrationVersion ||
+  version === learnerRosterImportMigrationVersion ||
   version === maximumMigrationVersion;
 const telegramLearnerReviewMigrationVersion = '0059_telegram_learner_review.sql';
 const defaultOffMigrationVersions = new Set([
@@ -125,6 +128,7 @@ const defaultOffMigrationVersions = new Set([
   whatsappVenueAuthorityMigrationVersion,
   practiceBadgeReceiptsMigrationVersion,
   lineProfileChangeOnlyMigrationVersion,
+  learnerRosterImportMigrationVersion,
   maximumMigrationVersion
 ]);
 // HTTP error classes can inherit status/message data (unlike log diagnostics,
@@ -677,6 +681,7 @@ export const buildApp = ({
   registerLearnerHelpPages(app);
   registerLearnerPrivacyRoutes(app, pool);
   registerExternalJournalRoutes(app, pool);
+  registerGuidanceImageRoutes(app, pool);
   registerNfcFeature(app, pool, registerFieldCheckinRoutes);
   if (adminAuth)
     registerAdminRoutes(

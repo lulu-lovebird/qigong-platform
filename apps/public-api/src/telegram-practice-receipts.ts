@@ -4,6 +4,7 @@ import { withRequestContext, type Pool } from '@qigong/database';
 import { z } from 'zod';
 import { badgeIcons, fallbackBadgeIcon } from './badge-icons.js';
 import { legacyBadgeDisplayName } from './legacy-badge-names.js';
+import { resolveGuidanceImageUrl, resolveGuidancePublicOrigin } from './guidance-images.js';
 
 const payloadSchema = z.object({
   date: z.iso.date(),
@@ -28,12 +29,22 @@ const payloadSchema = z.object({
     .object({
       campaignTitle: z.string().optional(),
       title: z.string().nullable().optional(),
-      content: z.string()
+      content: z.string(),
+      inspirationImageUrl: z.string().nullable().optional(),
+      groupGuideText: z.string().nullable().optional(),
+      groupGuideImageUrl: z.string().nullable().optional()
     })
     .optional()
 });
 export type TelegramPracticeSummary = z.infer<typeof payloadSchema>;
-export type TelegramPracticeSender = (recipient: string, text: string) => Promise<void>;
+export type PracticeReceiptMessage =
+  | { type: 'text'; text: string }
+  | { type: 'image'; originalContentUrl: string; previewImageUrl: string };
+export type TelegramPracticeSender = (
+  recipient: string,
+  text: string,
+  messages?: PracticeReceiptMessage[]
+) => Promise<void>;
 interface Receipt {
   id: string;
   lease_id: string;
@@ -127,25 +138,71 @@ export const buildTelegramPracticeSummary = (input: unknown) => {
   // Shared by Telegram (4096) and LIFF text (5000): UTF-16-safe conservative limit.
   return chatText(message, 4000);
 };
+export const buildPracticeReceiptMessages = (
+  input: unknown,
+  publicOrigin = resolveGuidancePublicOrigin()
+): PracticeReceiptMessage[] => {
+  const data = payloadSchema.parse(input);
+  const english = data.locale === 'en';
+  const messages: PracticeReceiptMessage[] = [
+    { type: 'text', text: buildTelegramPracticeSummary(data) }
+  ];
+  const img1 = resolveGuidanceImageUrl(data.guidance?.inspirationImageUrl, publicOrigin);
+  if (img1) {
+    messages.push({ type: 'image', originalContentUrl: img1, previewImageUrl: img1 });
+  }
+  const groupText = data.guidance?.groupGuideText?.trim();
+  if (groupText) {
+    const groupHeading = english
+      ? '💬【Group Sharing Guide】'
+      : uiText(data.locale, '💬【群組留言指南】');
+    messages.push({
+      type: 'text',
+      text: chatText([groupHeading, groupText].join('\n'), 4000)
+    });
+  }
+  const img2 = resolveGuidanceImageUrl(data.guidance?.groupGuideImageUrl, publicOrigin);
+  if (img2) {
+    messages.push({ type: 'image', originalContentUrl: img2, previewImageUrl: img2 });
+  }
+  return messages;
+};
+const postTelegramMethod = async (
+  botToken: string,
+  method: 'sendMessage' | 'sendPhoto',
+  body: Record<string, unknown>
+) => {
+  const response = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(10_000)
+  });
+  if (!response.ok) throw new Error('Telegram HTTP failure');
+  const result: unknown = await response.json();
+  if (!result || typeof result !== 'object' || !('ok' in result) || result.ok !== true)
+    throw new Error('Telegram response not accepted');
+};
 export const createTelegramPracticeSender =
   (botToken: string): TelegramPracticeSender =>
-  async (recipient, text) => {
-    let response: Response;
+  async (recipient, text, messages) => {
     try {
-      response = await fetch(`https://api.telegram.org/bot${botToken}/sendMessage`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: recipient,
-          text,
-          link_preview_options: { is_disabled: true }
-        }),
-        signal: AbortSignal.timeout(10_000)
-      });
-      if (!response.ok) throw new Error('Telegram HTTP failure');
-      const result: unknown = await response.json();
-      if (!result || typeof result !== 'object' || !('ok' in result) || result.ok !== true)
-        throw new Error('Telegram response not accepted');
+      const items: PracticeReceiptMessage[] =
+        messages && messages.length > 0 ? messages : [{ type: 'text', text }];
+      for (const item of items) {
+        if (item.type === 'image') {
+          await postTelegramMethod(botToken, 'sendPhoto', {
+            chat_id: recipient,
+            photo: item.originalContentUrl
+          });
+        } else {
+          await postTelegramMethod(botToken, 'sendMessage', {
+            chat_id: recipient,
+            text: item.text,
+            link_preview_options: { is_disabled: true }
+          });
+        }
+      }
     } catch {
       throw new Error('Telegram practice delivery failed');
     }
@@ -176,7 +233,11 @@ export const deliverTelegramPracticeReceipts = async (
       );
       if (!allowed.rows[0]?.allowed) throw new Error('Receipt unavailable');
       if (!/^[0-9]{1,20}$/.test(receipt.recipient)) throw new Error('Invalid recipient');
-      await sender(receipt.recipient, buildTelegramPracticeSummary(receipt.payload));
+      await sender(
+        receipt.recipient,
+        buildTelegramPracticeSummary(receipt.payload),
+        buildPracticeReceiptMessages(receipt.payload)
+      );
       delivered = true;
     } catch {
       onError(new Error('Telegram practice delivery failed'), receipt.id);
