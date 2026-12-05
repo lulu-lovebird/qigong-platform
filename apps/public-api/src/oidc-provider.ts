@@ -6,17 +6,36 @@ import {
 } from '@qigong/identity';
 import type { AdminAuthProvider } from './admin-auth.js';
 
-export const createAdminOidcProvider = async (): Promise<AdminAuthProvider> => {
+export const createAdminOidcProvider = (): Promise<AdminAuthProvider> => {
   const environment = loadAdminOidcEnvironment();
-  const configuration = await oidc.discovery(
-    new URL(environment.ADMIN_OIDC_ISSUER_URL),
-    environment.ADMIN_OIDC_CLIENT_ID,
-    undefined,
-    oidc.None()
-  );
-  return {
+  let cachedConfiguration: oidc.Configuration | undefined;
+  let pendingDiscovery: Promise<oidc.Configuration> | undefined;
+
+  const getConfiguration = async (): Promise<oidc.Configuration> => {
+    if (cachedConfiguration) return cachedConfiguration;
+    if (!pendingDiscovery) {
+      pendingDiscovery = oidc
+        .discovery(
+          new URL(environment.ADMIN_OIDC_ISSUER_URL),
+          environment.ADMIN_OIDC_CLIENT_ID,
+          undefined,
+          oidc.None()
+        )
+        .then((config) => {
+          cachedConfiguration = config;
+          return config;
+        })
+        .finally(() => {
+          pendingDiscovery = undefined;
+        });
+    }
+    return pendingDiscovery;
+  };
+
+  return Promise.resolve({
     callbackUrl: environment.ADMIN_OIDC_REDIRECT_URI,
     async begin(verifier, state, nonce) {
+      const configuration = await getConfiguration();
       return oidc.buildAuthorizationUrl(configuration, {
         redirect_uri: environment.ADMIN_OIDC_REDIRECT_URI,
         scope: environment.ADMIN_OIDC_SCOPES,
@@ -27,6 +46,7 @@ export const createAdminOidcProvider = async (): Promise<AdminAuthProvider> => {
       });
     },
     async complete(url, verifier, state, nonce) {
+      const configuration = await getConfiguration();
       const tokens = await oidc.authorizationCodeGrant(configuration, url, {
         pkceCodeVerifier: verifier,
         expectedState: state,
@@ -55,5 +75,5 @@ export const createAdminOidcProvider = async (): Promise<AdminAuthProvider> => {
         ...(email && emailVerified ? { verifiedEmail: email } : {})
       };
     }
-  };
+  });
 };
