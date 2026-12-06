@@ -57,7 +57,7 @@ const initial=new URL(location.href);const modes=['pending','authorized','all','
 let view=modes.includes(initial.searchParams.get('status'))?initial.searchParams.get('status'):'pending';
 const requestedPage=Number(initial.searchParams.get('page'));if(Number.isInteger(requestedPage)&&requestedPage>=1&&requestedPage<=100000)page=requestedPage;
 document.getElementById('access-filter').value=view;
-const permissionLabels={'learner.read':ui.learnerRead,'learner.manage_profile':ui.profileManage,'learner.transfer_request':ui.transferRequest,'checkin.read':ui.checkinRead,'checkin.read_private_note':ui.privateNoteRead,'stats.read':ui.statsRead,'admin_access.manage':ui.accessManage};
+const permissionLabels={'learner.read':ui.learnerRead,'learner.manage_profile':ui.profileManage,'learner.roster_import':ui.rosterImport,'learner.transfer_request':ui.transferRequest,'checkin.read':ui.checkinRead,'checkin.read_private_note':ui.privateNoteRead,'stats.read':ui.statsRead,'admin_access.manage':ui.accessManage};
 const run=async(url,body,button,panel,error,message=ui.confirm)=>{
  if(busy||!confirm(message))return;busy=true;panel.disabled=true;button.disabled=true;error.textContent='';
  try{await call(url,body);await load();status.textContent=ui.saved;}catch(failure){error.textContent=failure.message;status.textContent=failure.message;}finally{busy=false;panel.disabled=false;button.disabled=false;}
