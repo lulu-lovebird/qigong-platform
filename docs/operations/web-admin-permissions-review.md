@@ -1,6 +1,6 @@
 # Web Admin 權限與存取控制架構（供 Review 與維護）
 
-**版本：正式環境 Schema 0064／程式 Commit `1ee1c71`，截至 2026-11-11。**
+**版本：正式環境 Schema 0071／程式 Commit `6ed621e`，截至 2026-12-06。**
 
 本文檔記錄 Qigong Platform Web Admin 與 Admin MCP 的各級角色權限模型、資料可見範圍與安全操作限制。
 表格說明以「僅單獨持有該角色」為前提；多重角色授權採權限聯集且各依授權範圍限制。
@@ -29,31 +29,44 @@
 
 ## 二、 核心業務模組權限矩陣（包含新加入功能）
 
-| 管理模組／操作項目                                         | Super Admin | 老師 Master | 地區管理員 Regional | 教練 Coach / 協會人員 Global | 備註與限制                                                |
-| :--------------------------------------------------------- | :---------: | :---------: | :-----------------: | :--------------------------: | :-------------------------------------------------------- |
-| **管理員申請／授權管理** (`/admin/administrators`)         |  完整管理   | 限一般角色  |         ❌          |              ❌              | 異動需版本鎖、不可自改權限、最後 Super Admin 保護         |
-| **發行 LINE 具核准力邀請** (`/admin/line-invites`)         |     ✅      |     ❌      |         ❌          |              ❌              | 嚴格限定 `super_admin`，資料庫層級防禦（0029/0047）       |
-| **練功指引活動管理** (`/admin/practice-guidance`)          |     ✅      |     ✅      |         ❌          |              ❌              | 建立、編輯、刪除特定期間指引與每日指引（0063）            |
-| **成就系統發布／管理** (`/admin/achievements`)             |     ✅      |     ✅      |         ❌          |              ❌              | 成就規則草稿發布與版本推進（0040/0045）                   |
-| **實體場地管理** (`/admin/venues`)                         |     ✅      |     ✅      |    僅限授權地區     |              ❌              | 場地新增、停用、更新經緯度與簽到半徑（0051/0054）         |
-| **團練學員名冊／出席紀錄** (`/admin/venue/people`)         |     ✅      |     ✅      |    僅限授權地區     |             唯讀             | 出席明細查詢；志工代簽與作廢仍保留於受限契約              |
-| **出席報表與 CSV 匯出** (`/admin/venue/attendance-report`) |     ✅      |     ✅      |    僅限授權地區     |         僅限全區唯讀         | 支援依日期、場地、簽到方式（NFC/QR）篩選                  |
-| **快速感受標籤管理** (`/admin/practice-feeling-tags`)      |     ✅      |     ❌      |         ❌          |              ❌              | 需 `taxonomy.manage` 權限；改名／停用不洗歷史名稱         |
-| **AI Agent 管理 MCP** (`/mcp/admin`)                       |     ✅      |     ❌      |         ❌          |              ❌              | **嚴格限定 Super Admin**；支援 Authgear OIDC 驗章（0064） |
+| 管理模組／操作項目                                                  | Super Admin | 老師 Master | 地區管理員 Regional | 教練 Coach / 協會人員 Global | 備註與限制                                                       |
+| :------------------------------------------------------------------ | :---------: | :---------: | :-----------------: | :--------------------------: | :--------------------------------------------------------------- |
+| **管理員申請／授權管理** (`/admin/administrators`)                  |  完整管理   | 限一般角色  |         ❌          |              ❌              | 異動需版本鎖、不可自改權限、最後 Super Admin 保護                |
+| **發行 LINE 具核准力邀請** (`/admin/line-invites`)                  |     ✅      |     ❌      |         ❌          |              ❌              | 嚴格限定 `super_admin`，資料庫層級防禦（0029/0047）              |
+| **練功指引活動與圖文管理** (`/admin/practice-guidance`)             |     ✅      |     ✅      |         ❌          |              ❌              | 建立、編輯、刪除指引及每日「2 段文字＋2 張圖」（0063/0069）      |
+| **學員名單 CSV 匯入** (`/admin/learner-roster`)                     |     ✅      |     ✅      |    僅限授權地區     |    協會人員 ✅ / 教練 ❌     | `learner.roster_import`；匯入名單供學員申請自動比對（0068/0070） |
+| **待審核學員與使用資格** (`/admin/applications`, `/admin/learners`) |     ✅      |     ❌      |    僅限授權地區     |              ❌              | 人工審核未命中名單的申請與停用／復用學員資格                     |
+| **成就系統發布／管理** (`/admin/achievements`)                      |     ✅      |     ✅      |         ❌          |              ❌              | 成就規則草稿發布與版本推進（0040/0045）                          |
+| **實體場地管理** (`/admin/venues`)                                  |     ✅      |     ✅      |    僅限授權地區     |              ❌              | 場地新增、停用、更新經緯度與簽到半徑（0051/0054）                |
+| **團練學員名冊／出席紀錄** (`/admin/venue/people`)                  |     ✅      |     ✅      |    僅限授權地區     |             唯讀             | 出席明細查詢；志工代簽與作廢仍保留於受限契約                     |
+| **出席報表與 CSV 匯出** (`/admin/venue/attendance-report`)          |     ✅      |     ✅      |    僅限授權地區     |         僅限全區唯讀         | 支援依日期、場地、簽到方式（NFC/QR）篩選                         |
+| **快速感受標籤管理** (`/admin/practice-feeling-tags`)               |     ✅      |     ❌      |         ❌          |              ❌              | 需 `taxonomy.manage` 權限；改名／停用不洗歷史名稱                |
+| **AI Agent 管理 MCP** (`/mcp/admin`)                                |     ✅      |     ❌      |         ❌          |              ❌              | **嚴格限定 Super Admin**；支援 Authgear OIDC 驗章（0064）        |
 
 ---
 
 ## 三、 新功能權限設計專題目錄
 
-### 1. 特定期間練功指引 (Practice Guidance Campaigns) — Schema 0063
+### 1. 特定期間練功指引與圖文卡 (Practice Guidance & Rich Cards) — Schema 0063 / 0069
 
 - **適用角色**：`super_admin`、`master_admin`。
 - **權限控制**：
-  - 由 `admin.manage_guidance_campaign` 於資料庫層檢驗 `r.code IN ('super_admin', 'master_admin')`。
-  - Web Admin 頁面由 CSRF 與 Session 雙重保護。
+  - 由 `admin.manage_guidance_campaign` 與 `admin.save_guidance_image` 於資料庫層檢驗 `r.code IN ('super_admin', 'master_admin')`。
+  - Web Admin 頁面由 CSRF 與 Session 雙重保護；上傳圖片（PNG/JPEG ≤ 2 MB）存於 `core.guidance_images` 並經 SHA-256 驗證後透過 `/guidance/images/:id/:sha256` 提供給 LINE／Telegram／WhatsApp 打卡回條。
   - 地區管理員無權建立全域練功指引。
 
-### 2. 實體場地管理與團練出席 (Venue Suite) — Schema 0051 ~ 0062
+### 2. 學員名單 CSV 匯入與自動核准 (Learner Roster Import) — Schema 0068 / 0070
+
+- **適用角色**（`learner.roster_import`）：
+  - `super_admin`、`master_admin`（老師）、`global_viewer`（白雁協會人員）：全域權限，可上傳／查詢／刪除「全部地區」或指定地區名單。
+  - `regional_admin`（地區管理員）：區域權限，僅可上傳／查詢／刪除自己被授權地區的名單（無國碼電話自動依所屬地區補齊 E.164）。
+  - `coach_admin`、`regional_viewer`：無此權限。
+- **自動核准與安全性**：
+  - 匯入欄位為 `name, phone, email, class`（`phone` 與 `email` 至少須填一項）。
+  - 學員透過 LINE／Telegram／WhatsApp 送出申請時，依「`name+phone+email` → `name+email`（名單無電話）→ `name+phone`（名單無 Email）」順序比對；命中即單次消耗（`consumed_at`）並自動核准開通，未命中則 fallback 至 `/admin/applications` 人工審核。Invite Code 流程維持不變。
+  - 資料表禁止 runtime role 直接讀寫，全數透過 `SECURITY DEFINER` 函式與 `audit.events` 稽核。
+
+### 3. 實體場地管理與團練出席 (Venue Suite) — Schema 0051 ~ 0062 / 0065
 
 - **適用角色**：
   - `super_admin`、`master_admin`：全區所有場地之新增、編輯、停用與出席審閱。
@@ -61,7 +74,7 @@
 - **志工代簽與作廢保護**：
   - 既有 UI (`/admin/venue/people`) 預留 `volunteer_manual` 按鈕，但後端寫入通道預設關閉，未具獨立稽核契約前禁止擅自代簽。
 
-### 3. AI Agent 管理 MCP (Admin MCP) — Schema 0064
+### 4. AI Agent 管理 MCP (Admin MCP) — Schema 0064
 
 - **適用角色**：**嚴格限 `super_admin`（首批）**。
 - **身分驗證與授權機制**：
