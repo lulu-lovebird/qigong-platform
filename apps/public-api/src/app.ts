@@ -617,6 +617,8 @@ export const buildApp = ({
 
   app.addHook('onSend', (request, reply, payload, done) => {
     void reply.header('x-request-id', request.id);
+    // Public legal documents select their language by URL, without reading or persisting preferences.
+    if (request.routeOptions.url === '/privacy-policy') return done(null, payload);
     const body = request.body;
     const requested =
       typeof body === 'object' && body !== null && 'locale' in body ? body.locale : undefined;
