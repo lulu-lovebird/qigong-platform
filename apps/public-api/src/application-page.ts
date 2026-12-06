@@ -187,6 +187,10 @@ export const renderApplicationPage = (channel: LearnerPageChannel) => {
     body { font-family: system-ui, sans-serif; max-width: 34rem; margin: 2rem auto; padding: 0 1rem; color: #203027; background: #f8faf8; }
     main { background: white; padding: 1.5rem; border-radius: .7rem; border: 1px solid #dae5db; }
     label { display: block; margin: 1rem 0; } input, select { display: block; box-sizing: border-box; width: 100%; padding: .65rem; margin-top: .35rem; }
+    .field-group { margin: 1rem 0; } .field-group > label { margin: 0; }
+    .phone-row { display: flex; gap: 6px; align-items: center; margin-top: .35rem; }
+    .phone-row select { width: auto; flex: 0 0 auto; max-width: 48%; min-height: 44px; padding: 6px; margin-top: 0; border: 1px solid #305888; border-radius: 6px; background: white; }
+    .phone-row input { flex: 1 1 0%; min-width: 0; width: auto; margin-top: 0; }
     button { padding: .7rem 1rem; background: #285c3b; border: 0; border-radius: .4rem; color: white; cursor: pointer; }
     button:disabled { opacity: .5; } #status { min-height: 2rem; }
     input[type="checkbox"] { display: inline; width: auto; margin-right: .5rem; }
@@ -201,18 +205,18 @@ ${channel.platform === 'line' ? '<script src="https://static.line-scdn.net/liff/
     <form id="application">
       <label><span id="applicationNameText">${t('name')}</span><input name="name" id="applicationNameInput" autocomplete="name" maxlength="150" required></label>
       <label><span id="applicationEmailText">${t('email')}</span><input name="email" id="applicationEmailInput" type="email" autocomplete="email" maxlength="254" required></label>
-      <label><span id="applicationPhoneText">${t('phone')}</span>
-        <div style="display:flex;gap:6px;align-items:center;">
-          <select id="applicationCountryCode" style="min-width:130px;min-height:44px;padding:6px;border:1px solid #305888;border-radius:6px;background:white;">
+      <div class="field-group"><label for="applicationPhoneInput"><span id="applicationPhoneText">${t('phone')}</span></label>
+        <div class="phone-row">
+          <select id="applicationCountryCode" aria-label="Country code">
             <option value="+886">🇹🇼 台灣 (+886)</option>
             <option value="+852">🇭🇰 香港 (+852)</option>
             <option value="+60">🇲🇾 馬來西亞 (+60)</option>
             <option value="+65">🇸🇬 新加坡 (+65)</option>
             <option value="other">🌐 其它</option>
           </select>
-          <input name="phone" id="applicationPhoneInput" type="tel" autocomplete="tel" placeholder="0912345678" style="flex:1;" required>
+          <input name="phone" id="applicationPhoneInput" type="tel" autocomplete="tel" placeholder="0912345678" required>
         </div>
-      </label>
+      </div>
       <label><span id="applicationRegionText">${t('region')}</span><select name="region" id="applicationRegionInput" required>
         <option value="" id="applicationRegionPlaceholder">${t('selectRegion')}</option><option value="tw-general" id="applicationRegionTw">${t('taiwan')}</option>
         <option value="my-general" id="applicationRegionMy">${t('malaysia')}</option><option value="sg-general" id="applicationRegionSg">${t('singapore')}</option>
