@@ -522,6 +522,9 @@ describe('shared learner pages without database or real LIFF SDK', () => {
   it('renders WhatsApp English applications with explicit consent and identity-bound payloads', async () => {
     const html = renderApplicationPage({ platform: 'whatsapp', locale: 'en' });
     expect(html).toContain('name="notificationConsent" type="checkbox" required');
+    expect(html).toContain('<label for="applicationPhoneInput"><span id="applicationPhoneText">');
+    expect(html).toContain('.phone-row select { width: auto; flex: 0 0 auto;');
+    expect(html).toContain('.phone-row input { flex: 1 1 0%; min-width: 0; width: auto;');
     expect(html).toContain('private Telegram cloud chats');
     expect(html).toContain('not end-to-end encrypted');
     expect(html).not.toContain('/telegram/onboarding/');
