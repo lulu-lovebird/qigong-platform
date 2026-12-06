@@ -22,6 +22,7 @@ import {
 } from './admin-auth.js';
 import { registerExternalJournalRoutes } from './journal-routes.js';
 import { registerGuidanceImageRoutes } from './guidance-images.js';
+import { registerPublicPrivacyPage } from './public-privacy-page.js';
 import { registerLearnerPrivacyRoutes, isLearnerPrivacyError } from './learner-privacy-routes.js';
 import {
   registerTelegramOnboarding,
@@ -685,6 +686,7 @@ export const buildApp = ({
     waVenue?.enabled === true
   );
   registerLearnerHelpPages(app);
+  registerPublicPrivacyPage(app);
   registerLearnerPrivacyRoutes(app, pool);
   registerExternalJournalRoutes(app, pool);
   registerGuidanceImageRoutes(app, pool);
