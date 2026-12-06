@@ -1,13 +1,17 @@
-import Fastify from 'fastify';
+import type { Pool } from '@qigong/database';
 import { expect, it } from 'vitest';
-import { registerPublicPrivacyPage } from '../src/public-privacy-page.js';
+import { buildApp } from '../src/app.js';
 
 it.each([
   ['/privacy-policy', 'zh-Hant', '帳戶刪除後 30 日內'],
   ['/privacy-policy?lang=en', 'en', 'within 30 days after account deletion']
 ])('serves %s anonymously without consent actions', async (url, lang, deadline) => {
-  const app = Fastify();
-  registerPublicPrivacyPage(app);
+  const pool = new Proxy({} as Pool, {
+    get() {
+      throw Error('Public policy must not access the database');
+    }
+  });
+  const app = buildApp({ pool, logger: false });
   try {
     const res = await app.inject(url);
     expect(res.statusCode).toBe(200);
