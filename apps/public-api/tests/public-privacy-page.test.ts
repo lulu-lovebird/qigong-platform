@@ -17,6 +17,7 @@ it.each([
     expect(res.statusCode).toBe(200);
     expect(res.headers['content-language']).toBe(lang);
     expect(res.headers['set-cookie']).toBeUndefined();
+    expect(res.headers['cache-control']).toContain('no-transform');
     expect(res.headers['content-security-policy']).toContain("default-src 'none'");
     for (const s of [
       deadline,
