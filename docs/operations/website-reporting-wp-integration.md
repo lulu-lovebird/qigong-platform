@@ -1,6 +1,7 @@
 # 白雁官網 WordPress（BigScoots / PHP 8.3）串接打卡報表 API Phase A 指南
 
 本文件對應 [website-reporting-access-design.md](../architecture/website-reporting-access-design.md)（方案一：獨立 Authgear M2M ＋ 會員單次 JWS）與 Phase A 端點：
+
 - `GET /api/website/v1/reports/overview`
 - `GET /api/website/v1/reports/methods`
 
@@ -17,12 +18,14 @@ openssl pkey -in wp-member-assertion.private.pem -pubout -out wp-member-assertio
 ```
 
 ### A. BigScoots（WordPress 主機端）
+
 - **私鑰**與 **Authgear `client_secret`** 必須放在 **`public_html` 之外的私有目錄**（例如 `~/private/baiyin-qigong/`），權限設 `0700`（目錄）與 `0600`（檔案），禁止放入 `wp-content/`、Git、或 WordPress 資料庫 `wp_options`：
   - `~/private/baiyin-qigong/wp-member-assertion.private.pem`
   - `~/private/baiyin-qigong/authgear-client-secret.txt`
 - **不要**把私鑰或 `client_secret` 寫入 `WP_DEBUG_LOG`，並確認 BigScoots / Cloudflare 頁面快取規則已排除所有會員報表頁面與 WP REST/AJAX 端點（回應標頭須帶 `Cache-Control: private, no-store`）。
 
 ### B. `qigong-platform`（Droplet 端 `/etc/qigong-platform/`）
+
 1. 建立公鑰註冊檔 `/etc/qigong-platform/website-member-keys.json`（權限 `0640`，`root:qigong-api`）：
    ```json
    [
@@ -187,6 +190,7 @@ function baiyin_fetch_checkin_report(string $endpointPath, array $queryParams): 
 ---
 
 ## 3. 安全檢查清單
+
 - [ ] 私鑰與 `authgear-client-secret.txt` 位於 `public_html` 之外，瀏覽器直接存取回 404/403。
 - [ ] WP 端點在呼叫 `baiyin_fetch_checkin_report()` 前強制檢查 `is_user_logged_in()` 與 Nonce，回應瀏覽器時送出 `nocache_headers()`（`Cache-Control: private, no-store`）。
 - [ ] 重試 API 請求時一律重新呼叫簽章流程（產生新 `jti`），絕不重送舊的 `X-Baiyin-Member-Assertion`。
