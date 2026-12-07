@@ -599,6 +599,35 @@ describe('shared learner pages without database or real LIFF SDK', () => {
     }
   );
 
+  it('opens a manual calling code for Other and sends a single combined phone number', async () => {
+    const page = fixture(renderApplicationPage({ platform: 'whatsapp' }));
+    const region = page.applicationFields.region,
+      custom = page.get('applicationCustomCode');
+    region.value = 'other-general';
+    await region.listeners.get('change')!({ preventDefault: vi.fn() });
+    expect(custom.disabled).toBe(false);
+    const picker = renderApplicationPage({ platform: 'whatsapp' }).match(
+      /<select id="applicationCountryCode"[^>]*>([\s\S]*?)<\/select>/
+    )?.[1];
+    expect(picker?.match(/>[^<]+<\/option>/g)).toEqual([
+      '>TW +886</option>',
+      '>HK +852</option>',
+      '>MY +60</option>',
+      '>SG +65</option>',
+      '>' + pageTexts({ platform: 'whatsapp' }).other + '</option>'
+    ]);
+    custom.value = '+1';
+    page.applicationFields.phone.value = '2025550123';
+    await submit(page.get('application'));
+    expect(requestPayload(page.fetchMock.mock.calls[0]?.[1]?.body)).toMatchObject({
+      phone: '+12025550123',
+      region: 'other-general'
+    });
+    region.value = 'tw-general';
+    await region.listeners.get('change')!({ preventDefault: vi.fn() });
+    expect(custom.disabled).toBe(true);
+  });
+
   it('keeps invalid WhatsApp application links hidden after presentation-only language changes', async () => {
     const page = fixture(renderApplicationPage({ platform: 'whatsapp' }), { hash: '#invalid' });
     page.get('languageSwitch').value = 'en';

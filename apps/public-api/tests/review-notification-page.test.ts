@@ -263,7 +263,12 @@ describe('Reviewer notification page runtime and checkbox layout', () => {
         expect(html.indexOf('id="applicationReviewDisclosureText"')).toBeLessThan(
           html.indexOf('<form id="application">')
         );
-        expect(html).toContain(disclosure.replaceAll('&', '&amp;'));
+        if (platform === 'whatsapp') {
+          const notice = html.match(/id="applicationReviewDisclosureText">([^<]+)/)?.[1];
+          expect(notice).toContain('WhatsApp');
+          expect(notice).toContain('Telegram');
+          expect(notice).not.toContain('LINE');
+        } else expect(html).toContain(disclosure.replaceAll('&', '&amp;'));
         expect(html.split('</main>')[0]).not.toContain('Badminton Tech Consulting');
         expect(html).toContain(
           `${{ zh_TW: '系統提供', zh_CN: '系统提供', en: 'System provider' }[locale]}</span>: Bean, Bird &amp; Badminton Tech Consulting`
