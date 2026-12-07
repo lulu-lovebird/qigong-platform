@@ -168,7 +168,8 @@ export const registerWhatsAppOnboarding = (
         .header('referrer-policy', 'no-referrer')
         .header(
           'content-security-policy',
-          "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+          "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" +
+            (kind === 'checkin' ? "; img-src 'self'" : '')
         )
         .type('text/html; charset=utf-8')
         .send(

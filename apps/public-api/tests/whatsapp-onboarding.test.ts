@@ -100,6 +100,9 @@ describe('WhatsApp verification without database or external requests', () => {
         const page = await app.inject({ method: 'GET', url: '/whatsapp/' + kind + '?lang=en' });
         expect(page.statusCode).toBe(200);
         expect(page.headers['cache-control']).toBe('no-store');
+        expect(String(page.headers['content-security-policy']).includes("img-src 'self'")).toBe(
+          kind === 'checkin'
+        );
         expect(page.body).toContain('<html lang="en">');
         expect(page.body).not.toContain('/telegram/onboarding/');
         if (kind === 'apply') {
