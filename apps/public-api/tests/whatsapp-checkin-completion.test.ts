@@ -16,7 +16,7 @@ interface Saved {
 interface CompletionApi {
   capture: (draft: { version: number; methods: string[] }) => Saved;
   validate: (result: unknown, saved: Saved) => void;
-  show: (saved: Saved, result: { action: string }) => void;
+  show: (saved: Saved, result: { action: string; guidance?: Record<string, unknown> }) => void;
   ready: () => void;
   refreshFailed: () => void;
   dismiss: () => void;
@@ -317,6 +317,49 @@ describe('WhatsApp committed check-in completion', () => {
     expect(f.get('wa-completion').hidden).toBe(true);
     expect(f.window.close).not.toHaveBeenCalled();
   });
+  it('pairs each image with its own caption, keeps the page open and clears stale cards', () => {
+    const f = fixture(),
+      path = '/guidance/images/11111111-1111-4111-8111-111111111111/',
+      first = path + 'a'.repeat(64),
+      second = path + 'b'.repeat(64);
+    const show = (guidance: Record<string, unknown>) =>
+      f.api.show(f.saved, { ...result, guidance });
+    show({
+      title: 'Daily theme',
+      content: 'Practice caption',
+      inspirationImageUrl: first,
+      groupGuideText: 'Discussion caption',
+      groupGuideImageUrl: second
+    });
+    const box = f.get('wa-completion-guidance');
+    expect(box.children).toMatchObject([
+      { textContent: 'Daily theme' },
+      { textContent: f.text.guidance },
+      { src: first },
+      { textContent: 'Practice caption' },
+      { textContent: f.text.discussion },
+      { src: second },
+      { textContent: 'Discussion caption' }
+    ]);
+    f.api.ready();
+    expect(f.timers.size).toBe(0);
+    show({
+      campaignTitle: 'Campaign',
+      groupGuideText: 'Group only',
+      inspirationImageUrl: 'https://example.invalid/image',
+      groupGuideImageUrl: second + '?tracking=1'
+    });
+    expect(box.children.map((x) => x.textContent)).toEqual([
+      'Campaign',
+      f.text.discussion,
+      'Group only'
+    ]);
+    f.show();
+    expect(box.hidden).toBe(true);
+    expect(box.children).toHaveLength(0);
+    f.api.ready();
+    expect(f.timers.size).toBe(1);
+  });
   it('renders guidance content when present in the completion result', () => {
     const f = fixture();
     const resultWithGuidance = {
@@ -330,8 +373,8 @@ describe('WhatsApp committed check-in completion', () => {
     f.api.show(f.saved, resultWithGuidance);
     const box = f.get('wa-completion-guidance');
     expect(box.hidden).toBe(false);
-    expect(box.children).toHaveLength(2);
+    expect(box.children).toHaveLength(3);
     expect(box.children[0]?.textContent).toContain('立冬節氣練功');
-    expect(box.children[1]?.textContent).toBe('今日立冬，練功時注意保暖，加練大雁初級前段。');
+    expect(box.children[2]?.textContent).toBe('今日立冬，練功時注意保暖，加練大雁初級前段。');
   });
 });

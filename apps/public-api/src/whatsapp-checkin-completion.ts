@@ -8,6 +8,8 @@ export const whatsappCompletionTexts = (locale: LearnerLocale) =>
         encouragement: 'Keep it up tomorrow!',
         record: 'This saved check-in',
         guidance: 'Practice guidance',
+        discussion: 'Group discussion',
+        readGuidance: 'Saved. Select Done when you have finished reading.',
         date: 'Practice date',
         zone: 'Practice time zone',
         methods: 'Practice methods',
@@ -31,6 +33,11 @@ export const whatsappCompletionTexts = (locale: LearnerLocale) =>
         encouragement: '明天繼續加油！',
         record: '本次已儲存的打卡紀錄',
         guidance: '練功指引',
+        discussion: locale === 'zh_CN' ? '群组讨论方向' : '群組討論方向',
+        readGuidance:
+          locale === 'zh_CN'
+            ? '已保存。阅读完指引后，请选择「完成／关闭」。'
+            : '已儲存。讀完指引後，請選「完成／關閉」。',
         date: '練習日期',
         zone: '練習時區',
         methods: '練習功法',
@@ -65,14 +72,23 @@ export const whatsappCompletionBootstrap = (locale: LearnerLocale) => `
       const record=$('wa-completion-record');record.replaceChildren();
       for(const text of [waCompletionText.date+': '+saved.date,waCompletionText.zone+': '+saved.timezone,waCompletionText[result.action],waCompletionText.methods+': '+saved.methods.join('、')])record.append(node('p',text));
       const guidanceBox=$('wa-completion-guidance');
-      if(result.guidance&&result.guidance.content){
-        guidanceBox.replaceChildren();
-        const headerText=result.guidance.title?waCompletionText.guidance+': '+result.guidance.title:waCompletionText.guidance;
-        guidanceBox.append(node('h4',headerText));
-        guidanceBox.append(node('p',result.guidance.content));
-        guidanceBox.hidden=false;
-      }else if(guidanceBox){guidanceBox.replaceChildren();guidanceBox.hidden=true;}
-      $('wa-completion-hint').textContent=waCompletionText.waiting;$('editor').hidden=true;$('wa-completion').hidden=false;
+      guidanceBox.replaceChildren();guidanceBox.hidden=true;
+      const guide=result.guidance;
+      if(guide){
+        const text=value=>typeof value==='string'?value.trim():'';
+        const image=(path,label)=>{
+          if(typeof path!=='string'||!/^\\/guidance\\/images\\/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\\/[a-f0-9]{64}$/.test(path)||path!==path.trim())return null;
+          const img=node('img');img.alt=label;img.referrerPolicy='no-referrer';img.onerror=()=>img.remove();img.src=path;return img;
+        };
+        const topic=text(guide.title)||text(guide.campaignTitle);
+        if(topic)guidanceBox.append(node('h4',topic));
+        for(const [label,body,path] of [[waCompletionText.guidance,guide.content,guide.inspirationImageUrl],[waCompletionText.discussion,guide.groupGuideText,guide.groupGuideImageUrl]]){
+          const picture=image(path,label),caption=text(body);if(!picture&&!caption)continue;
+          guidanceBox.append(node('h4',label));if(picture)guidanceBox.append(picture);if(caption)guidanceBox.append(node('p',caption));
+        }
+        guidanceBox.hidden=!guidanceBox.children.length;
+      }
+      $('wa-completion-hint').textContent=guidanceBox.hidden?waCompletionText.waiting:waCompletionText.readGuidance;$('editor').hidden=true;$('wa-completion').hidden=false;
       $('wa-completion').focus?.();$('wa-completion').scrollIntoView?.({behavior:'smooth',block:'start'});
     };
     const waCompletionRefreshFailed=()=>{waCompletionRefreshError=true;waCancelCompletionTimer();if(typeof whatsappAuthenticated!=='undefined'&&!whatsappAuthenticated){waDismissCompletion();return;}$('wa-completion-hint').textContent=waCompletionText.refresh;};
@@ -80,6 +96,7 @@ export const whatsappCompletionBootstrap = (locale: LearnerLocale) => `
       if(!waCompletionActive||waCompletionRefreshError)return;
       waCancelCompletionTimer();const generation=waCompletionGeneration;
       if(busy||writing||dirty()){$('wa-completion-hint').textContent=waCompletionText.unsaved;return;}
+      if(!$('wa-completion-guidance').hidden)return;
       waCompletionTimer=setTimeout(()=>{if(generation===waCompletionGeneration&&waCompletionActive)waAttemptCompletionClose();},3000);
     };
     $('wa-completion-close').onclick=waAttemptCompletionClose;
@@ -93,7 +110,7 @@ export const addWhatsAppCheckinCompletion = (html: string, locale: LearnerLocale
   const edits: ReadonlyArray<readonly [string, string]> = [
     [
       '</style>',
-      '.wa-completion{overflow-wrap:anywhere;border:3px solid #166534;background:#f0fdf4}.wa-completion>h2{margin:0 0 12px;color:#14532d;font-size:clamp(2rem,8vw,2.75rem);font-weight:800;line-height:1.3;text-align:center}.wa-completion>.success{margin:0 0 24px;color:#14532d;font-size:clamp(1.5rem,6vw,2rem);font-weight:800;line-height:1.4;text-align:center}.wa-completion button{min-height:44px;white-space:normal}.wa-completion-guidance{background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;padding:12px;margin:12px 0}.wa-completion-guidance>h4{margin:0 0 6px;color:#065f46;font-size:1.1rem}.wa-completion-guidance>p{margin:0;color:#047857;white-space:pre-wrap}</style>'
+      '.wa-completion{overflow-wrap:anywhere;border:3px solid #166534;background:#f0fdf4}.wa-completion>h2{margin:0 0 12px;color:#14532d;font-size:clamp(2rem,8vw,2.75rem);font-weight:800;line-height:1.3;text-align:center}.wa-completion>.success{margin:0 0 24px;color:#14532d;font-size:clamp(1.5rem,6vw,2rem);font-weight:800;line-height:1.4;text-align:center}.wa-completion button{min-height:44px;white-space:normal}.wa-completion-guidance{background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;padding:12px;margin:12px 0}.wa-completion-guidance>h4{margin:0 0 6px;color:#065f46;font-size:1.1rem}.wa-completion-guidance>img{display:block;max-width:100%;height:auto;margin:8px 0}.wa-completion-guidance>*+h4{margin-top:16px}.wa-completion-guidance>p{margin:0;color:#047857;white-space:pre-wrap}</style>'
     ],
     ['<fieldset id="editor"', panel + '<fieldset id="editor"'],
     [
