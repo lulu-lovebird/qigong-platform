@@ -49,7 +49,7 @@ const windowCapabilityPredicate = `EXISTS(
                     AND bool_or(version='0062_venue_attendance_badges.sql')
                     AND bool_or(version='0063_practice_guidance.sql')
                     AND bool_or(version='0064_admin_mcp_read_facade.sql') THEN 4
-                  WHEN ((count(*)=66 AND max(version)='0066_practice_badge_receipts.sql') OR (count(*)=67 AND max(version)='0067_line_profile_change_only.sql' AND bool_or(version='0066_practice_badge_receipts.sql')) OR (count(*)=68 AND max(version)='0068_learner_roster_import.sql' AND bool_or(version='0067_line_profile_change_only.sql')) OR (count(*)=69 AND max(version)='0069_practice_guidance_rich_cards.sql' AND bool_or(version='0068_learner_roster_import.sql')) OR (count(*)=70 AND max(version)='0070_learner_roster_flexible_match.sql' AND bool_or(version='0069_practice_guidance_rich_cards.sql')) OR (count(*)=71 AND max(version)='0071_whatsapp_author_names.sql' AND bool_or(version='0070_learner_roster_flexible_match.sql')) OR (count(*)=72 AND max(version)='0072_website_reporting_phase_a.sql' AND bool_or(version='0071_whatsapp_author_names.sql')))
+                  WHEN ((count(*)=66 AND max(version)='0066_practice_badge_receipts.sql') OR (count(*)=67 AND max(version)='0067_line_profile_change_only.sql' AND bool_or(version='0066_practice_badge_receipts.sql')) OR (count(*)=68 AND max(version)='0068_learner_roster_import.sql' AND bool_or(version='0067_line_profile_change_only.sql')) OR (count(*)=69 AND max(version)='0069_practice_guidance_rich_cards.sql' AND bool_or(version='0068_learner_roster_import.sql')) OR (count(*)=70 AND max(version)='0070_learner_roster_flexible_match.sql' AND bool_or(version='0069_practice_guidance_rich_cards.sql')) OR (count(*)=71 AND max(version)='0071_whatsapp_author_names.sql' AND bool_or(version='0070_learner_roster_flexible_match.sql')) OR (count(*)=72 AND max(version)='0072_website_reporting_phase_a.sql' AND bool_or(version='0071_whatsapp_author_names.sql')) OR (count(*)=73 AND max(version)='0073_practice_minutes_stats.sql' AND bool_or(version='0072_website_reporting_phase_a.sql')))
                     AND bool_or(version='0058_venue_early_checkin_window.sql')
                     AND bool_or(version='0059_telegram_learner_review.sql')
                     AND bool_or(version='0060_venue_entry_guidance.sql')
@@ -245,7 +245,8 @@ export const checkVenueEntryGuidanceReadiness = async (pool: Pool) => {
                 OR (count(*)=69 AND max(version)='0069_practice_guidance_rich_cards.sql' AND bool_or(version='0068_learner_roster_import.sql'))
                 OR (count(*)=70 AND max(version)='0070_learner_roster_flexible_match.sql' AND bool_or(version='0069_practice_guidance_rich_cards.sql'))
                 OR (count(*)=71 AND max(version)='0071_whatsapp_author_names.sql' AND bool_or(version='0070_learner_roster_flexible_match.sql'))
-                OR (count(*)=72 AND max(version)='0072_website_reporting_phase_a.sql' AND bool_or(version='0071_whatsapp_author_names.sql')))
+                OR (count(*)=72 AND max(version)='0072_website_reporting_phase_a.sql' AND bool_or(version='0071_whatsapp_author_names.sql'))
+                OR (count(*)=73 AND max(version)='0073_practice_minutes_stats.sql' AND bool_or(version='0072_website_reporting_phase_a.sql')))
             AND bool_or(version=$7) AND bool_or(version=$8) FROM public.schema_migrations)
           AND ${windowCapabilityPredicate}
           AND (SELECT count(*)=cardinality($2::text[]) AND bool_and(
@@ -410,7 +411,8 @@ export const checkVenueFeatureReadiness = async (
               OR (count(*)=69 AND max(version)='0069_practice_guidance_rich_cards.sql' AND bool_or(version='0068_learner_roster_import.sql'))
               OR (count(*)=70 AND max(version)='0070_learner_roster_flexible_match.sql' AND bool_or(version='0069_practice_guidance_rich_cards.sql'))
               OR (count(*)=71 AND max(version)='0071_whatsapp_author_names.sql' AND bool_or(version='0070_learner_roster_flexible_match.sql'))
-              OR (count(*)=72 AND max(version)='0072_website_reporting_phase_a.sql' AND bool_or(version='0071_whatsapp_author_names.sql')) FROM public.schema_migrations)
+              OR (count(*)=72 AND max(version)='0072_website_reporting_phase_a.sql' AND bool_or(version='0071_whatsapp_author_names.sql'))
+              OR (count(*)=73 AND max(version)='0073_practice_minutes_stats.sql' AND bool_or(version='0072_website_reporting_phase_a.sql')) FROM public.schema_migrations)
             AND (NOT EXISTS(SELECT 1 FROM public.schema_migrations WHERE version=$5) OR ${windowCapabilityPredicate})
             AND (NOT $6 OR EXISTS(SELECT 1 FROM pg_proc g
               WHERE g.oid=to_regprocedure('platform.venue_debug_region_active(uuid)')

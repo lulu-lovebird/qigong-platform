@@ -4,6 +4,7 @@
 
 - `GET /api/website/v1/reports/overview`
 - `GET /api/website/v1/reports/methods`
+- `GET /api/website/v1/reports/minutes-summary`
 
 ---
 

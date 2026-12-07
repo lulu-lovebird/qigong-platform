@@ -40,6 +40,7 @@ const reportPage = {
 export const websiteReportingInputs = {
   overview: z.object(scopedRange).strict().refine(inRange),
   methods: z.object(scopedRange).strict().refine(inRange),
+  minutesSummary: z.object({ region: region.optional() }).strict(),
   leaderboard: z
     .object({ ...scopedRange, ...reportPage })
     .strict()
@@ -74,6 +75,17 @@ const stats = z.discriminatedUnion('status', [
   z.object({ status: z.literal('available'), checkinCount: count, learnerCount: count }).strict(),
   z.object({ status: z.literal('suppressed') }).strict()
 ]);
+const minuteStats = z.discriminatedUnion('status', [
+  z
+    .object({
+      status: z.literal('available'),
+      checkinCount: count,
+      learnerCount: count,
+      minutes: count
+    })
+    .strict(),
+  z.object({ status: z.literal('suppressed') }).strict()
+]);
 const achievement = { code, version: count.min(1), title: label };
 const method = z.object({ code, title: label }).strict();
 const window = { ...range, timezone: z.literal(websiteReportingTimezone) };
@@ -95,6 +107,25 @@ const outputs = {
     .object({
       ...memberFrame,
       items: z.array(z.object({ ...method.shape, totals: stats }).strict()).max(200)
+    })
+    .strict(),
+  minutesSummary: z
+    .object({
+      asOfDate: date,
+      timezone: z.literal(websiteReportingTimezone),
+      region: region.nullable(),
+      week: z.object({ start: date, end: date, totals: minuteStats }).strict(),
+      year: z.object({ year: count.min(1), totals: minuteStats }).strict(),
+      methods: z
+        .array(
+          z
+            .object({
+              ...method.shape,
+              standardMinutes: count.min(1).max(240).nullable()
+            })
+            .strict()
+        )
+        .max(200)
     })
     .strict(),
   leaderboard: z
@@ -172,6 +203,7 @@ const response = <T extends z.ZodType>(data: T, nextCursor: typeof cursor | z.Zo
 export const websiteReportingResponses = {
   overview: response(outputs.overview, z.null()),
   methods: response(outputs.methods, z.null()),
+  minutesSummary: response(outputs.minutesSummary, z.null()),
   leaderboard: response(outputs.leaderboard, cursor),
   achievements: response(outputs.achievements, cursor),
   achievementLeaderboard: response(outputs.achievementLeaderboard, cursor),

@@ -92,7 +92,7 @@ suite('migrated WhatsApp venue writer (real isolated PostgreSQL)', () => {
       path.join(root, 'migrations'),
       'vitest-wa-writer'
     );
-    expect(migration.currentVersion).toBe('0072_website_reporting_phase_a.sql');
+    expect(migration.currentVersion).toBe('0073_practice_minutes_stats.sql');
     expect((await runMigrations(owner(), path.join(root, 'migrations'))).applied).toEqual([]);
     const password = randomBytes(24).toString('hex');
     await owner().query(
@@ -196,7 +196,7 @@ suite('migrated WhatsApp venue writer (real isolated PostgreSQL)', () => {
       expect(health.statusCode, health.body).toBe(200);
       expect(health.json()).toMatchObject({
         ready: true,
-        migration: { currentVersion: '0072_website_reporting_phase_a.sql' }
+        migration: { currentVersion: '0073_practice_minutes_stats.sql' }
       });
       expect(
         (await plain.inject({ method: 'POST', url: '/api/whatsapp/venue-checkin', payload: {} }))
