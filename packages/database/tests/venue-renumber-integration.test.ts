@@ -36,7 +36,8 @@ describe('unpublished venue renumber integration (static, not deployment evidenc
       '0068_learner_roster_import.sql',
       '0069_practice_guidance_rich_cards.sql',
       '0070_learner_roster_flexible_match.sql',
-      '0071_whatsapp_author_names.sql'
+      '0071_whatsapp_author_names.sql',
+      '0072_website_reporting_phase_a.sql'
     ]);
   });
 
