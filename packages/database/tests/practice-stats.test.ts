@@ -53,16 +53,22 @@ suite('Practice minutes and website_reporting minutes summary', () => {
         "INSERT INTO core.regions(code,region_type,name_zh_tw,name_en) VALUES('stats-global','global','全球','Global') RETURNING id"
       )
     ).rows[0]!.id;
+    const country = (
+      await pool.query<{ id: string }>(
+        "INSERT INTO core.regions(parent_region_id,code,region_type,name_zh_tw,name_en) VALUES($1,'stats-country','country','國家','Country') RETURNING id",
+        [global]
+      )
+    ).rows[0]!.id;
     regionA = (
       await pool.query<{ id: string }>(
         "INSERT INTO core.regions(parent_region_id,code,region_type,name_zh_tw,name_en) VALUES($1,'stats-region-a','operational','區域A','Region A') RETURNING id",
-        [global]
+        [country]
       )
     ).rows[0]!.id;
     regionB = (
       await pool.query<{ id: string }>(
         "INSERT INTO core.regions(parent_region_id,code,region_type,name_zh_tw,name_en) VALUES($1,'stats-region-b','operational','區域B','Region B') RETURNING id",
-        [global]
+        [country]
       )
     ).rows[0]!.id;
   });
