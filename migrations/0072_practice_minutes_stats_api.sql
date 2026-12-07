@@ -6,7 +6,17 @@ ALTER TABLE core.practice_methods ADD COLUMN standard_minutes SMALLINT
   CHECK (standard_minutes IS NULL OR standard_minutes BETWEEN 1 AND 240);
 COMMENT ON COLUMN core.practice_methods.standard_minutes IS
   'Fixed minutes credited once per checked-in day for this leaf method (length of its guided music). NULL = not configured yet.';
-UPDATE core.practice_methods SET standard_minutes=11 WHERE code='dayan_chu';
+-- Lengths of the guided music, rounded to whole minutes (confirmed by the teacher 2026-12-07).
+-- sanwo intentionally stays NULL (not credited).
+UPDATE core.practice_methods m SET standard_minutes=v.minutes
+FROM (VALUES
+  ('dayan_chu',11),('dayan_gao',7),('huichun_chu',18),('huichun_zhong',18),
+  ('zhengyang_morning',11),('zhengyang_night',12),
+  ('wuqinxi_xiong',4),('wuqinxi_he',4),('wuqinxi_yuan',4),('wuqinxi_hu',4),('wuqinxi_lu',5),
+  ('guishou_fengxiang_guishuo',8),('guishou_bagua',5),('guishou_qiankun',6),
+  ('jinggong_zhoutian',12),('jinggong_songjing',4),('jinggong_qixing',15),
+  ('huanghai',13),('liuyin',16),('lotus',11),('heqi',11)
+) v(code,minutes) WHERE m.code=v.code;
 
 -- Aggregate-only summary. A selected group method counts as all of its leaf children;
 -- each leaf counts once per check-in day. Only active people are counted.

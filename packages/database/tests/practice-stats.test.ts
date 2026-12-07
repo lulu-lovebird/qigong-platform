@@ -118,22 +118,23 @@ suite('Practice minutes and aggregate practice stats', () => {
     const a = await learner();
     await checkin(a, '2027-01-04', ['dayan_chu']);
     await checkin(a, '2027-01-05', ['dayan', 'dayan_chu']);
-    await checkin(a, '2027-01-06', ['huichun_chu']);
+    await checkin(a, '2027-01-06', ['sanwo']);
     let data = await summary('2027-01-06');
     expect(data.week).toMatchObject({
       start: '2027-01-04',
       end: '2027-01-10',
       practitioners: 1,
       checkins: 3,
-      minutes: 22
+      minutes: 11 + 18
     });
     expect(data.methods.find((m) => m.code === 'dayan_chu')?.standardMinutes).toBe(11);
-    expect(data.methods.find((m) => m.code === 'dayan_gao')?.standardMinutes).toBeNull();
-    await pool.query("UPDATE core.practice_methods SET standard_minutes=20 WHERE code='dayan_gao'");
+    expect(data.methods.find((m) => m.code === 'dayan_gao')?.standardMinutes).toBe(7);
+    expect(data.methods.find((m) => m.code === 'sanwo')?.standardMinutes).toBeNull();
+    await pool.query("UPDATE core.practice_methods SET standard_minutes=20 WHERE code='sanwo'");
     data = await summary('2027-01-06');
-    expect(data.week.minutes).toBe(11 + 31);
+    expect(data.week.minutes).toBe(11 + 18 + 20);
     await expect(
-      pool.query("UPDATE core.practice_methods SET standard_minutes=0 WHERE code='dayan_gao'")
+      pool.query("UPDATE core.practice_methods SET standard_minutes=0 WHERE code='sanwo'")
     ).rejects.toThrow();
   });
 
