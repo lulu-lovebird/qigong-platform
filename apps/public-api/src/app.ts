@@ -73,6 +73,10 @@ import { adminMcpRoutes } from './admin-mcp-routes.js';
 import type { AdminMcpAuthVerifier } from './admin-mcp-dispatch.js';
 import type { AdminMcpReadToolName } from './admin-mcp-contract.js';
 import type { AdminMcpCampaignStatusPolicy } from './admin-mcp-pg-read-adapter.js';
+import {
+  registerWebsiteReportingRoutes,
+  type WebsiteReportingRouteOptions
+} from './website-reporting-routes.js';
 
 // LIFF primary redirects can contain both SDK credentials and private application fragments in the query.
 export const apiLogRedaction = Object.freeze({
@@ -82,6 +86,7 @@ export const apiLogRedaction = Object.freeze({
     'req.headers.authorization',
     'req.headers.cookie',
     'req.headers.x-line-access-token',
+    'req.headers.x-baiyin-member-assertion',
     'req.headers.x-venue-debug-token',
     'req.headers.x-whatsapp-csrf-token',
     'req.headers.x-telegram-init-data',
@@ -102,13 +107,16 @@ export const lineProfileChangeOnlyMigrationVersion = '0067_line_profile_change_o
 export const learnerRosterImportMigrationVersion = '0068_learner_roster_import.sql';
 export const practiceGuidanceRichCardsMigrationVersion = '0069_practice_guidance_rich_cards.sql';
 export const learnerRosterFlexibleMatchMigrationVersion = '0070_learner_roster_flexible_match.sql';
-export const maximumMigrationVersion = '0071_whatsapp_author_names.sql';
+export const whatsappAuthorNamesMigrationVersion = '0071_whatsapp_author_names.sql';
+export const websiteReportingPhaseAMigrationVersion = '0072_website_reporting_phase_a.sql';
+export const maximumMigrationVersion = websiteReportingPhaseAMigrationVersion;
 const isBadgeOrProfileSchema = (version: string | null) =>
   version === practiceBadgeReceiptsMigrationVersion ||
   version === lineProfileChangeOnlyMigrationVersion ||
   version === learnerRosterImportMigrationVersion ||
   version === practiceGuidanceRichCardsMigrationVersion ||
   version === learnerRosterFlexibleMatchMigrationVersion ||
+  version === whatsappAuthorNamesMigrationVersion ||
   version === maximumMigrationVersion;
 const telegramLearnerReviewMigrationVersion = '0059_telegram_learner_review.sql';
 const defaultOffMigrationVersions = new Set([
@@ -136,6 +144,7 @@ const defaultOffMigrationVersions = new Set([
   learnerRosterImportMigrationVersion,
   practiceGuidanceRichCardsMigrationVersion,
   learnerRosterFlexibleMatchMigrationVersion,
+  whatsappAuthorNamesMigrationVersion,
   maximumMigrationVersion
 ]);
 // HTTP error classes can inherit status/message data (unlike log diagnostics,
@@ -292,6 +301,7 @@ interface AppDependencies {
   venueQr?: VenueQrConfig;
   venueSuite?: VenueSuiteConfig;
   inviteTransports?: InviteTransports;
+  websiteReporting?: WebsiteReportingRouteOptions;
 }
 
 const legacyVenueEntryMigrationVersions = new Set([
@@ -491,7 +501,8 @@ export const buildApp = ({
   whatsappVenue,
   venueQr,
   venueSuite = {},
-  inviteTransports = {}
+  inviteTransports = {},
+  websiteReporting
 }: AppDependencies) => {
   const qr = venueQr ? validateVenueQrConfig(venueQr) : undefined;
   const suite = validateVenueSuiteConfig(venueSuite);
@@ -756,6 +767,7 @@ export const buildApp = ({
       enabledInviteTransports.whatsapp,
       waVenue?.enabled === true
     );
+  if (websiteReporting) registerWebsiteReportingRoutes(app, websiteReporting);
 
   return app;
 };

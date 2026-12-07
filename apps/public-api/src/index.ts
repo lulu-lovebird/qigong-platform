@@ -184,6 +184,12 @@ export const runPublicApi = async (
     phase = 'api_invites_failed';
     const { loadInviteTransports } = await import('./channel-invites.js');
     const inviteTransports = loadInviteTransports(source);
+    const { loadWebsiteReportingConfig, createWebsiteReportingRouteOptions } =
+      await import('./website-reporting-routes.js');
+    const websiteReportingConfig = loadWebsiteReportingConfig(source);
+    const websiteReporting = websiteReportingConfig
+      ? createWebsiteReportingRouteOptions(pool, websiteReportingConfig)
+      : undefined;
     phase = 'api_build_failed';
     const { buildApp, checkStartupReadiness } = await import('./app.js');
     app = buildApp({
@@ -198,6 +204,7 @@ export const runPublicApi = async (
       ...(whatsapp ? { whatsapp } : {}),
       ...(whatsappVenue ? { whatsappVenue } : {}),
       inviteTransports,
+      ...(websiteReporting ? { websiteReporting } : {}),
       serviceVersion: source.SERVICE_VERSION || 'development'
     });
     process.on('SIGINT', interrupt);

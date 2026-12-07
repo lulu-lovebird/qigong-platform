@@ -13,7 +13,7 @@ const venueFiles = [
 describe('unpublished venue renumber integration (static, not deployment evidence)', () => {
   it('keeps one artifact per number, including the published invitation migration', () => {
     const files = readdirSync(directory).filter((file) => /^\d{4}_[a-z0-9_]+\.sql$/.test(file));
-    expect(files).toHaveLength(71);
+    expect(files).toHaveLength(72);
     expect(new Set(files.map((file) => file.slice(0, 4))).size).toBe(files.length);
     expect(files.sort().slice(46, 51)).toEqual(['0047_channel_invitations.sql', ...venueFiles]);
     expect(files.slice(51)).toEqual([
@@ -36,7 +36,8 @@ describe('unpublished venue renumber integration (static, not deployment evidenc
       '0068_learner_roster_import.sql',
       '0069_practice_guidance_rich_cards.sql',
       '0070_learner_roster_flexible_match.sql',
-      '0071_whatsapp_author_names.sql'
+      '0071_whatsapp_author_names.sql',
+      '0072_website_reporting_phase_a.sql'
     ]);
   });
 
