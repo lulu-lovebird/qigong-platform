@@ -156,6 +156,25 @@ const makeHarness = (overrides?: {
           };
       return { rows: [{ report }] };
     }
+    if (sql.includes('website_reporting.read_minutes_summary')) {
+      const report = {
+        asOfDate: '2026-12-07',
+        week: {
+          start: '2026-12-07',
+          end: '2026-12-13',
+          totals: { status: 'available', checkinCount: 10, learnerCount: 6, minutes: 110 }
+        },
+        year: {
+          year: 2026,
+          totals: { status: 'available', checkinCount: 50, learnerCount: 12, minutes: 550 }
+        },
+        methods: [
+          { code: 'dayan_chu', title: '大雁初級', standardMinutes: 11 },
+          { code: 'sanwo', title: '散步', standardMinutes: null }
+        ]
+      };
+      return { rows: [{ report }] };
+    }
     return { rows: [] };
   });
 
@@ -264,6 +283,32 @@ describe('Website reporting Phase A (Authgear M2M + Member JWS)', () => {
     expect(resMethods.statusCode).toBe(200);
     expect(resMethods.headers['cache-control']).toBe('private, no-store');
     expect(resMethods.json().data.items).toHaveLength(2);
+
+    const minutesUrl = '/api/website/v1/reports/minutes-summary';
+    const resMinutes = await app.inject({
+      method: 'GET',
+      url: minutesUrl,
+      headers: {
+        authorization: `Bearer ${signM2m()}`,
+        [websiteReportingMemberAssertionHeader]: signMemberEd(minutesUrl)
+      }
+    });
+    expect(resMinutes.statusCode).toBe(200);
+    expect(resMinutes.headers['cache-control']).toBe('private, no-store');
+    expect(resMinutes.json().data).toMatchObject({
+      asOfDate: '2026-12-07',
+      timezone: 'Asia/Taipei',
+      region: null,
+      week: {
+        start: '2026-12-07',
+        end: '2026-12-13',
+        totals: { status: 'available', checkinCount: 10, learnerCount: 6, minutes: 110 }
+      },
+      year: {
+        year: 2026,
+        totals: { status: 'available', checkinCount: 50, learnerCount: 12, minutes: 550 }
+      }
+    });
     await app.close();
   });
 

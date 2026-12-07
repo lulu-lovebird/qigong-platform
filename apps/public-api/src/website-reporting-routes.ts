@@ -331,6 +331,81 @@ export const registerWebsiteReportingRoutes = (
   app.get(`${websiteReportingBasePath}/reports/methods`, async (request, reply) =>
     handlePhaseAGet(request, reply, 'methods')
   );
+
+  app.get(`${websiteReportingBasePath}/reports/minutes-summary`, async (request, reply) => {
+    const reqId = requestUuid(request);
+    try {
+      const authHeader = singleHeaderValue(request.headers.authorization);
+      const assertionHeader = singleHeaderValue(
+        request.headers[websiteReportingMemberAssertionHeader]
+      );
+      const { auth, parsed } = await options.verifier.verifyPhaseARequest({
+        method: request.method,
+        rawUrl: request.raw.url ?? request.url,
+        authorizationHeader: authHeader,
+        memberAssertionHeader: assertionHeader,
+        requiredScope: 'reports:read'
+      });
+
+      const rate = checkRateLimit(auth.clientId);
+      if (!rate.allowed) {
+        return sendWebsiteError(reply, reqId, 429, 'rate_limited', rate.retryAfterSeconds);
+      }
+
+      const parsedInput = websiteReportingInputs.minutesSummary.safeParse(parsed.query);
+      if (!parsedInput.success) {
+        return sendWebsiteError(reply, reqId, 400, 'invalid_request');
+      }
+
+      const { region } = parsedInput.data;
+      let reportRow: Record<string, unknown> | undefined;
+      try {
+        const result = await options.pool.query<{ report: Record<string, unknown> }>(
+          'SELECT website_reporting.read_minutes_summary($1, $2::uuid[], $3::uuid, NULL, $4) AS report',
+          [auth.allowAllOperationalRegions, auth.allowedRegionIds, region ?? null, minLearners]
+        );
+        reportRow = result.rows[0]?.report;
+      } catch (dbErr) {
+        const code = pgErrorCode(dbErr);
+        if (code === '42501') return sendWebsiteError(reply, reqId, 403, 'forbidden');
+        if (code === '22023') return sendWebsiteError(reply, reqId, 400, 'invalid_request');
+        return sendWebsiteError(reply, reqId, 503, 'service_unavailable');
+      }
+
+      if (!reportRow || typeof reportRow !== 'object') {
+        return sendWebsiteError(reply, reqId, 503, 'service_unavailable');
+      }
+
+      const envelope = websiteReportingResponses.minutesSummary.parse({
+        schemaVersion: 1,
+        requestId: reqId,
+        asOf: new Date(nowMs()).toISOString(),
+        data: {
+          asOfDate: reportRow.asOfDate,
+          timezone: websiteReportingTimezone,
+          region: region ?? null,
+          week: reportRow.week,
+          year: reportRow.year,
+          methods: reportRow.methods
+        },
+        nextCursor: null
+      });
+
+      applySecurityHeaders(reply);
+      return reply.code(200).type('application/json; charset=utf-8').send(envelope);
+    } catch (error) {
+      if (error instanceof WebsiteReportingError) {
+        return sendWebsiteError(
+          reply,
+          reqId,
+          error.statusCode,
+          error.code,
+          error.retryAfterSeconds
+        );
+      }
+      return sendWebsiteError(reply, reqId, 503, 'service_unavailable');
+    }
+  });
 };
 
 export const createWebsiteReportingRouteOptions = (
