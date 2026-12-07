@@ -1,5 +1,7 @@
 -- Fixed practice minutes per method and a read-only aggregate practice-stats feed for the
--- organisation's website backend (same server-to-server credential as the shared journal).
+-- organisation's website backend. The website authenticates as an Authgear machine-to-machine
+-- (client credentials) client; the API verifies the JWT and SQL authorizes the matching
+-- admin.principals row through an explicit, non-delegable website_integration grant.
 -- Minutes are derived at read time: no check-in write path changes.
 
 ALTER TABLE core.practice_methods ADD COLUMN standard_minutes SMALLINT
@@ -66,20 +68,64 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
   )
 $$;
 
-CREATE FUNCTION platform.external_practice_stats(input_token TEXT) RETURNS JSONB
+-- Website integration identity: an Authgear M2M client provisioned as an admin principal by a
+-- controlled operator (docs/operations/website-integration.md). The role carries no admin
+-- permission other than reading practice statistics, and is not offered by the grant UI.
+INSERT INTO admin.roles(code,description) VALUES
+  ('website_integration','Server-to-server website backend (Authgear M2M client); practice statistics only');
+INSERT INTO admin.permissions(code,description) VALUES
+  ('practice.website_read','Read aggregate and linked-learner practice statistics for the website backend');
+INSERT INTO admin.role_permissions(role_id,permission_id)
+SELECT r.id,p.id FROM admin.roles r CROSS JOIN admin.permissions p
+WHERE r.code='website_integration' AND p.code='practice.website_read';
+
+CREATE TABLE platform.website_integration_usage (
+  principal_id UUID PRIMARY KEY REFERENCES admin.principals(id),
+  rate_window TIMESTAMPTZ NOT NULL,
+  rate_used INTEGER NOT NULL CHECK (rate_used>=0)
+);
+ALTER TABLE platform.website_integration_usage ENABLE ROW LEVEL SECURITY;
+ALTER TABLE platform.website_integration_usage FORCE ROW LEVEL SECURITY;
+REVOKE ALL ON platform.website_integration_usage FROM PUBLIC;
+
+-- Internal: issuer/subject come from an Authgear JWT the API has already verified (signature,
+-- issuer, audience = website API resource, allowed client, scope, expiry). SQL stays
+-- authoritative for principal status and grant validity; nothing is cached.
+CREATE FUNCTION platform.website_integration_principal(input_issuer TEXT,input_subject TEXT) RETURNS UUID
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
-DECLARE credential platform.journal_api_clients%ROWTYPE; now_time TIMESTAMPTZ;
+DECLARE principal UUID; now_time TIMESTAMPTZ:=clock_timestamp(); used INTEGER;
 BEGIN
-  SELECT * INTO credential FROM platform.journal_api_clients WHERE token_hash=public.digest(input_token,'sha256') FOR UPDATE;
-  now_time:=clock_timestamp();
-  IF NOT FOUND OR credential.revoked_at IS NOT NULL OR credential.expires_at<=now_time THEN RAISE EXCEPTION 'journal client unauthorized' USING ERRCODE='42501'; END IF;
-  IF credential.rate_window<=now_time-INTERVAL '1 minute' THEN credential.rate_used:=0;credential.rate_window:=now_time; END IF;
-  IF credential.rate_used>=60 THEN RAISE EXCEPTION 'journal rate limited'; END IF;
-  UPDATE platform.journal_api_clients SET rate_window=credential.rate_window,rate_used=credential.rate_used+1 WHERE id=credential.id;
-  INSERT INTO audit.events(request_id,action,target_type,target_id,outcome) VALUES(admin.request_id(),'practice_stats.external_read','journal_api_client',credential.id,'success');
-  RETURN core.practice_stats_summary((now_time AT TIME ZONE 'Asia/Taipei')::date);
+  SELECT p.id INTO principal FROM admin.principals p
+  WHERE p.oidc_issuer=input_issuer AND p.oidc_subject=input_subject AND p.status='active'
+    AND EXISTS(SELECT 1 FROM admin.role_grants g
+      JOIN admin.role_permissions rp ON rp.role_id=g.role_id
+      JOIN admin.permissions perm ON perm.id=rp.permission_id AND perm.code='practice.website_read'
+      WHERE g.principal_id=p.id AND g.scope_type='global'
+        AND g.valid_from<=now_time AND (g.valid_to IS NULL OR g.valid_to>now_time));
+  IF principal IS NULL THEN RAISE EXCEPTION 'website integration unauthorized' USING ERRCODE='42501'; END IF;
+  INSERT INTO platform.website_integration_usage AS u(principal_id,rate_window,rate_used)
+  VALUES(principal,now_time,1)
+  ON CONFLICT(principal_id) DO UPDATE SET
+    rate_window=CASE WHEN u.rate_window<=now_time-INTERVAL '1 minute' THEN now_time ELSE u.rate_window END,
+    rate_used=CASE WHEN u.rate_window<=now_time-INTERVAL '1 minute' THEN 1 ELSE u.rate_used+1 END
+  RETURNING rate_used INTO used;
+  IF used>120 THEN RAISE EXCEPTION 'website integration rate limited'; END IF;
+  RETURN principal;
 END;
 $$;
 
-REVOKE ALL ON FUNCTION core.practice_stats_summary(DATE),platform.external_practice_stats(TEXT) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION platform.external_practice_stats(TEXT) TO qigong_api_runtime;
+CREATE FUNCTION platform.website_practice_stats(input_issuer TEXT,input_subject TEXT) RETURNS JSONB
+LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
+DECLARE principal UUID;
+BEGIN
+  principal:=platform.website_integration_principal(input_issuer,input_subject);
+  INSERT INTO audit.events(request_id,actor_principal_id,action,target_type,outcome)
+  VALUES(admin.request_id(),principal,'practice_stats.website_read','practice_stats','success');
+  RETURN core.practice_stats_summary((clock_timestamp() AT TIME ZONE 'Asia/Taipei')::date);
+END;
+$$;
+
+REVOKE ALL ON FUNCTION core.practice_stats_summary(DATE),
+  platform.website_integration_principal(TEXT,TEXT),
+  platform.website_practice_stats(TEXT,TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform.website_practice_stats(TEXT,TEXT) TO qigong_api_runtime;

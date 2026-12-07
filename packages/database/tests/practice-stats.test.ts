@@ -109,9 +109,12 @@ suite('Practice minutes and aggregate practice stats', () => {
         date
       ])
     ).rows[0]!.data;
-  const external = (secret: string) =>
+  const website = (issuer: string, subject: string) =>
     withRequestContext(runtime, 'qigong_api_runtime', { requestId: randomUUID() }, (c) =>
-      c.query<{ data: Summary }>('SELECT platform.external_practice_stats($1) data', [secret])
+      c.query<{ data: Summary }>('SELECT platform.website_practice_stats($1,$2) data', [
+        issuer,
+        subject
+      ])
     );
 
   it('credits fixed minutes once per leaf per day and expands selected groups', async () => {
@@ -166,39 +169,64 @@ suite('Practice minutes and aggregate practice stats', () => {
     expect(JSON.stringify(data)).not.toContain('Private legal name');
   });
 
-  it('serves the summary only to valid partner credentials and audits each read', async () => {
-    await pool.query(
-      'INSERT INTO admin.role_grants(principal_id,role_id,scope_type,region_id,reason) SELECT $1,id,$2,NULL,$3 FROM admin.roles WHERE code=$4',
-      [principal, 'global', 'Isolated stats test', 'super_admin']
-    );
-    const secret = randomBytes(32).toString('base64url');
-    await withRequestContext(
-      runtime,
-      'qigong_api_runtime',
-      { requestId: randomUUID(), principalId: principal },
-      (c) =>
-        c.query("SELECT admin.issue_journal_client($1,$2,clock_timestamp()+INTERVAL '1 day',$3)", [
-          secret,
-          'Website',
-          'Practice stats test'
-        ])
-    );
-    await expect(external(randomBytes(32).toString('base64url'))).rejects.toThrow(
-      'journal client unauthorized'
-    );
-    const data = (await external(secret)).rows[0]!.data;
-    expect(data.week.practitioners).toBe(0);
-    expect(
-      (
-        await pool.query(
-          "SELECT count(*)::int count FROM audit.events WHERE action='practice_stats.external_read'"
-        )
-      ).rows[0]!.count
-    ).toBe(1);
-    await expect(
-      withRequestContext(runtime, 'qigong_api_runtime', { requestId: randomUUID() }, (c) =>
-        c.query("SELECT core.practice_stats_summary(DATE '2027-01-06')")
+  it('serves the summary only to an M2M principal with a live website_integration grant', async () => {
+    const issuer = 'https://stats.test';
+    const subject = 'client_id_website';
+    const m2m = (
+      await pool.query<{ id: string }>(
+        "INSERT INTO admin.principals(oidc_issuer,oidc_subject,display_name) VALUES($1,$2,'e-qi.org website') RETURNING id",
+        [issuer, subject]
       )
-    ).rejects.toThrow(/permission denied/);
+    ).rows[0]!.id;
+    // An unknown subject and a principal without the website grant are both refused.
+    await expect(website(issuer, 'client_id_other')).rejects.toThrow(
+      'website integration unauthorized'
+    );
+    await expect(website(issuer, subject)).rejects.toThrow('website integration unauthorized');
+    // A super admin principal does not implicitly get the website integration permission.
+    await pool.query(
+      "INSERT INTO admin.role_grants(principal_id,role_id,scope_type,reason) SELECT $1,id,'global','Isolated stats test' FROM admin.roles WHERE code='super_admin'",
+      [principal]
+    );
+    await expect(website(issuer, 'root')).rejects.toThrow('website integration unauthorized');
+    const grant = (
+      await pool.query<{ id: string }>(
+        "INSERT INTO admin.role_grants(principal_id,role_id,scope_type,reason) SELECT $1,id,'global','Website M2M test' FROM admin.roles WHERE code='website_integration' RETURNING id",
+        [m2m]
+      )
+    ).rows[0]!.id;
+    const data = (await website(issuer, subject)).rows[0]!.data;
+    expect(data.week.practitioners).toBe(0);
+    await expect(website('https://other.test', subject)).rejects.toThrow(
+      'website integration unauthorized'
+    );
+    const audit = await pool.query<{ count: number; actor: string }>(
+      "SELECT count(*)::int count,max(actor_principal_id::text) actor FROM audit.events WHERE action='practice_stats.website_read'"
+    );
+    expect(audit.rows[0]).toEqual({ count: 1, actor: m2m });
+    // Expired grant and suspended principal are refused (SQL is authoritative, nothing cached).
+    await pool.query('UPDATE admin.role_grants SET valid_to=clock_timestamp() WHERE id=$1', [
+      grant
+    ]);
+    await expect(website(issuer, subject)).rejects.toThrow('website integration unauthorized');
+    await pool.query('UPDATE admin.role_grants SET valid_to=NULL WHERE id=$1', [grant]);
+    await pool.query("UPDATE admin.principals SET status='suspended' WHERE id=$1", [m2m]);
+    await expect(website(issuer, subject)).rejects.toThrow('website integration unauthorized');
+    await pool.query("UPDATE admin.principals SET status='active' WHERE id=$1", [m2m]);
+    // 120 requests per minute per principal.
+    await pool.query(
+      'UPDATE platform.website_integration_usage SET rate_used=120,rate_window=clock_timestamp() WHERE principal_id=$1',
+      [m2m]
+    );
+    await expect(website(issuer, subject)).rejects.toThrow('website integration rate limited');
+    for (const sql of [
+      "SELECT core.practice_stats_summary(DATE '2027-01-06')",
+      "SELECT platform.website_integration_principal('https://stats.test','client_id_website')"
+    ])
+      await expect(
+        withRequestContext(runtime, 'qigong_api_runtime', { requestId: randomUUID() }, (c) =>
+          c.query(sql)
+        )
+      ).rejects.toThrow(/permission denied/);
   });
 });

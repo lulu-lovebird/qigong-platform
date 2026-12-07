@@ -181,6 +181,27 @@ export const runPublicApi = async (
         })
       };
     }
+    let websitePractice: Parameters<typeof buildApp>[0]['websitePractice'];
+    const websiteValues = [source.WEBSITE_API_RESOURCE, source.WEBSITE_OIDC_CLIENT_IDS];
+    if (websiteValues.some(Boolean) && !websiteValues.every(Boolean)) {
+      throw new Error('Website API resource and client IDs must be configured together');
+    }
+    if (websiteValues.every(Boolean)) {
+      const { loadAdminOidcEnvironment } = await import('@qigong/identity');
+      const { createWebsiteOidcVerifier } = await import('./website-oidc-verifier.js');
+      websitePractice = {
+        verifier: createWebsiteOidcVerifier({
+          issuer: loadAdminOidcEnvironment(source).ADMIN_OIDC_ISSUER_URL,
+          audience: z.string().parse(source.WEBSITE_API_RESOURCE),
+          clientIds: z
+            .string()
+            .parse(source.WEBSITE_OIDC_CLIENT_IDS)
+            .split(',')
+            .map((value) => value.trim())
+            .filter(Boolean)
+        })
+      };
+    }
     phase = 'api_invites_failed';
     const { loadInviteTransports } = await import('./channel-invites.js');
     const inviteTransports = loadInviteTransports(source);
@@ -191,6 +212,7 @@ export const runPublicApi = async (
       telegramLearnerReviewEnabled: directReviewEnabled,
       adminAuth,
       ...(adminMcp ? { adminMcp } : {}),
+      ...(websitePractice ? { websitePractice } : {}),
       ...(telegramOnboarding ? { telegramOnboarding } : {}),
       ...(line ? { line } : {}),
       ...(venueQr ? { venueQr } : {}),

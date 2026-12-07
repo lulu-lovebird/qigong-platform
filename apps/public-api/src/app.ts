@@ -21,6 +21,8 @@ import {
   registerNfcFeature
 } from './admin-auth.js';
 import { registerExternalJournalRoutes } from './journal-routes.js';
+import { registerWebsitePracticeRoutes } from './website-practice-routes.js';
+import type { WebsiteOidcVerifier } from './website-oidc-verifier.js';
 import { registerGuidanceImageRoutes } from './guidance-images.js';
 import { registerPublicPrivacyPage } from './public-privacy-page.js';
 import { registerLearnerPrivacyRoutes, isLearnerPrivacyError } from './learner-privacy-routes.js';
@@ -284,6 +286,8 @@ interface AppDependencies {
     enabledTools?: readonly AdminMcpReadToolName[];
     campaignStatus?: AdminMcpCampaignStatusPolicy;
   };
+  /** Website backend practice-statistics API (Authgear M2M); routes absent when not configured. */
+  websitePractice?: { verifier: WebsiteOidcVerifier };
   telegramOnboarding?: TelegramOnboardingConfig;
   telegramLearnerReviewEnabled?: boolean;
   line?: LineConfig;
@@ -484,6 +488,7 @@ export const buildApp = ({
   serviceVersion = 'development',
   adminAuth,
   adminMcp,
+  websitePractice,
   telegramOnboarding,
   telegramLearnerReviewEnabled = false,
   line,
@@ -691,6 +696,7 @@ export const buildApp = ({
   registerPublicPrivacyPage(app);
   registerLearnerPrivacyRoutes(app, pool);
   registerExternalJournalRoutes(app, pool);
+  if (websitePractice) registerWebsitePracticeRoutes(app, pool, websitePractice.verifier);
   registerGuidanceImageRoutes(app, pool);
   registerNfcFeature(app, pool, registerFieldCheckinRoutes);
   if (adminAuth)
