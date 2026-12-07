@@ -180,4 +180,29 @@ export const registerExternalJournalRoutes = (app: FastifyInstance, pool: Pool) 
       return reply.code(503).send({ error: 'journal_unavailable' });
     }
   });
+  // Aggregate practice statistics for the same partner backend; no per-learner identifiers.
+  app.get('/api/v1/practice-stats', async (request, reply) => {
+    reply
+      .header('cache-control', 'no-store')
+      .header('referrer-policy', 'no-referrer')
+      .header('x-content-type-options', 'nosniff');
+    if (request.headers.origin !== undefined)
+      return reply.code(403).send({ error: 'server_integration_required' });
+    const token = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.authorization ?? '')?.[1];
+    if (!token) return reply.code(401).send({ error: 'integration_unauthorized' });
+    try {
+      return await execute(pool, request.id, 'SELECT platform.external_practice_stats($1) data', [
+        token
+      ]);
+    } catch (e) {
+      if (e instanceof Error && e.message === 'journal client unauthorized')
+        return reply.code(401).send({ error: 'integration_unauthorized' });
+      if (e instanceof Error && e.message === 'journal rate limited')
+        return reply
+          .header('retry-after', '60')
+          .code(429)
+          .send({ error: 'integration_rate_limited' });
+      return reply.code(503).send({ error: 'practice_stats_unavailable' });
+    }
+  });
 };
