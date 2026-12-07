@@ -1,5 +1,5 @@
 -- Link check-in people to the organisation website's user accounts and expose per-person
--- practice statistics to the website backend (server-to-server, shared-journal credential).
+-- practice statistics to the website backend (server-to-server, Authgear M2M principal; see 0072).
 -- The website sends the signed-in user's own name/email/phone; they are compared with
 -- approved onboarding applications and never stored here. Rule (teacher decision
 -- 2026-12-07): any 2 of name/email/phone. Ties are never auto-linked; a strictly better
@@ -90,20 +90,17 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog AS $$
   )
 $$;
 
-CREATE FUNCTION platform.external_practice_person(input_token TEXT,input_website_user TEXT,
-  input_name TEXT,input_email TEXT,input_phone TEXT) RETURNS JSONB
+-- Website backend (Authgear M2M principal, see 0072) asks for ITS signed-in user's own record.
+CREATE FUNCTION platform.website_practice_person(input_issuer TEXT,input_subject TEXT,
+  input_website_user TEXT,input_name TEXT,input_email TEXT,input_phone TEXT) RETURNS JSONB
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$
-DECLARE credential platform.journal_api_clients%ROWTYPE; now_time TIMESTAMPTZ;
+DECLARE principal UUID; now_time TIMESTAMPTZ;
   key_name TEXT; key_email TEXT; key_phone TEXT;
   best_person UUID; best_fields TEXT[]; best_count INTEGER; best_tied BOOLEAN;
   current_link identity.website_links%ROWTYPE; match_status TEXT; linked_people UUID[];
 BEGIN
-  SELECT * INTO credential FROM platform.journal_api_clients WHERE token_hash=public.digest(input_token,'sha256') FOR UPDATE;
+  principal:=platform.website_integration_principal(input_issuer,input_subject);
   now_time:=clock_timestamp();
-  IF NOT FOUND OR credential.revoked_at IS NOT NULL OR credential.expires_at<=now_time THEN RAISE EXCEPTION 'journal client unauthorized' USING ERRCODE='42501'; END IF;
-  IF credential.rate_window<=now_time-INTERVAL '1 minute' THEN credential.rate_used:=0;credential.rate_window:=now_time; END IF;
-  IF credential.rate_used>=60 THEN RAISE EXCEPTION 'journal rate limited'; END IF;
-  UPDATE platform.journal_api_clients SET rate_window=credential.rate_window,rate_used=credential.rate_used+1 WHERE id=credential.id;
   IF input_website_user IS NULL OR input_website_user !~ '^[1-9][0-9]{0,19}$'
     OR length(coalesce(input_name,''))>200 OR length(coalesce(input_email,''))>320 OR length(coalesce(input_phone,''))>40
     THEN RAISE EXCEPTION 'invalid practice person query'; END IF;
@@ -157,8 +154,8 @@ BEGIN
   FROM identity.website_links l JOIN identity.people p ON p.id=l.person_id AND p.status='active'
   WHERE l.website_user_id=input_website_user;
 
-  INSERT INTO audit.events(request_id,action,target_type,target_id,outcome,metadata)
-  VALUES(admin.request_id(),'practice_person.external_read','journal_api_client',credential.id,'success',
+  INSERT INTO audit.events(request_id,actor_principal_id,action,target_type,target_id,outcome,metadata)
+  VALUES(admin.request_id(),principal,'practice_person.website_read','website_user',input_website_user,'success',
     jsonb_build_object('match',match_status,'linked',linked_people IS NOT NULL));
 
   RETURN jsonb_build_object(
@@ -171,5 +168,5 @@ $$;
 
 REVOKE ALL ON FUNCTION core.learner_name_key(TEXT),core.learner_phone_key(TEXT),
   core.practice_person_stats(UUID[],DATE),
-  platform.external_practice_person(TEXT,TEXT,TEXT,TEXT,TEXT) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION platform.external_practice_person(TEXT,TEXT,TEXT,TEXT,TEXT) TO qigong_api_runtime;
+  platform.website_practice_person(TEXT,TEXT,TEXT,TEXT,TEXT,TEXT) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform.website_practice_person(TEXT,TEXT,TEXT,TEXT,TEXT,TEXT) TO qigong_api_runtime;

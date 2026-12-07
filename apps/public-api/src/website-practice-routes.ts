@@ -4,6 +4,14 @@ import { withRequestContext, type Pool } from '@qigong/database';
 import { z } from 'zod';
 import type { WebsiteIntegrationIdentity, WebsiteOidcVerifier } from './website-oidc-verifier.js';
 
+const practicePersonInput = z
+  .object({
+    websiteUserId: z.string().regex(/^[1-9][0-9]{0,19}$/),
+    name: z.string().max(200).optional(),
+    email: z.string().max(320).optional(),
+    phone: z.string().max(40).optional()
+  })
+  .strict();
 const object = z.record(z.string(), z.unknown());
 const execute = async (pool: Pool, requestId: string, sql: string, values: unknown[]) =>
   object.parse(
@@ -70,6 +78,30 @@ export const registerWebsitePracticeRoutes = (
       ]);
     } catch (e) {
       return sqlFailure(reply, e, 'practice_stats_unavailable');
+    }
+  });
+  // The website backend sends only its signed-in user's own details; they are matched, not stored.
+  app.post('/api/v1/practice-person', { bodyLimit: 4096 }, async (request, reply) => {
+    const identity = await authenticate(verifier, request, reply);
+    if (!identity) return reply;
+    const parsed = practicePersonInput.safeParse(request.body);
+    if (!parsed.success) return reply.code(400).send({ error: 'invalid_practice_person_query' });
+    try {
+      return await execute(
+        pool,
+        request.id,
+        'SELECT platform.website_practice_person($1,$2,$3,$4,$5,$6) data',
+        [
+          identity.issuer,
+          identity.subject,
+          parsed.data.websiteUserId,
+          parsed.data.name ?? null,
+          parsed.data.email ?? null,
+          parsed.data.phone ?? null
+        ]
+      );
+    } catch (e) {
+      return sqlFailure(reply, e, 'practice_person_unavailable');
     }
   });
 };

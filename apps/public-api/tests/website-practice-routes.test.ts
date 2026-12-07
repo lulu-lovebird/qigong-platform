@@ -59,4 +59,23 @@ describe('website practice routes', () => {
     expect(response.statusCode).toBe(503);
     expect(response.json()).toEqual({ error: 'practice_stats_unavailable' });
   });
+
+  it('validates the personal query body after authentication', async () => {
+    const { app } = build(true);
+    const bad = await app.inject({
+      method: 'POST',
+      url: '/api/v1/practice-person',
+      headers: { authorization: 'Bearer a.b.c' },
+      payload: { websiteUserId: '0', extra: true }
+    });
+    expect(bad.statusCode).toBe(400);
+    const unauthenticated = build(false);
+    const denied = await unauthenticated.app.inject({
+      method: 'POST',
+      url: '/api/v1/practice-person',
+      headers: { authorization: 'Bearer a.b.c' },
+      payload: { websiteUserId: '12' }
+    });
+    expect(denied.statusCode).toBe(401);
+  });
 });

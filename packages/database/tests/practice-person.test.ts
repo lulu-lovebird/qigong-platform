@@ -37,8 +37,9 @@ suite('Website person links and personal practice stats', () => {
   let dispose: () => Promise<void>;
   let principal: string;
   let region: string;
-  let secret: string;
   let sequence = 400000;
+  const issuer = 'https://person.test';
+  const websiteSubject = 'client_id_website';
 
   beforeEach(async () => {
     const isolated = await createIsolatedTestDatabase(base!);
@@ -73,17 +74,14 @@ suite('Website person links and personal practice stats', () => {
       'INSERT INTO admin.role_grants(principal_id,role_id,scope_type,region_id,reason) SELECT $1,id,$2,NULL,$3 FROM admin.roles WHERE code=$4',
       [principal, 'global', 'Isolated person test', 'super_admin']
     );
-    secret = randomBytes(32).toString('base64url');
-    await withRequestContext(
-      runtime,
-      'qigong_api_runtime',
-      { requestId: randomUUID(), principalId: principal },
-      (c) =>
-        c.query("SELECT admin.issue_journal_client($1,$2,clock_timestamp()+INTERVAL '1 day',$3)", [
-          secret,
-          'Website',
-          'Practice person test'
-        ])
+    // The website backend: an Authgear M2M principal with the website_integration grant.
+    await pool.query(
+      `WITH m2m AS (INSERT INTO admin.principals(oidc_issuer,oidc_subject,display_name)
+         VALUES($1,$2,'Website M2M') RETURNING id)
+       INSERT INTO admin.role_grants(principal_id,role_id,scope_type,reason)
+       SELECT m2m.id,r.id,'global','Isolated person test' FROM m2m CROSS JOIN admin.roles r
+       WHERE r.code='website_integration'`,
+      [issuer, websiteSubject]
     );
   });
   afterEach(async () => {
@@ -138,13 +136,13 @@ suite('Website person links and personal practice stats', () => {
     name: string | null,
     email: string | null,
     phone: string | null,
-    token = secret
+    subject = websiteSubject
   ) =>
     (
       await withRequestContext(runtime, 'qigong_api_runtime', { requestId: randomUUID() }, (c) =>
         c.query<{ data: PersonResult }>(
-          'SELECT platform.external_practice_person($1,$2,$3,$4,$5) data',
-          [token, websiteUserId, name, email, phone]
+          'SELECT platform.website_practice_person($1,$2,$3,$4,$5,$6) data',
+          [issuer, subject, websiteUserId, name, email, phone]
         )
       )
     ).rows[0]!.data;
@@ -190,7 +188,7 @@ suite('Website person links and personal practice stats', () => {
     });
     expect((await ask('101', null, null, null)).linked).toBe(true);
     const audit = await pool.query<{ metadata: unknown }>(
-      "SELECT metadata FROM audit.events WHERE action='practice_person.external_read'"
+      "SELECT metadata FROM audit.events WHERE action='practice_person.website_read'"
     );
     expect(audit.rowCount).toBe(2);
     expect(JSON.stringify(audit.rows)).not.toMatch(/example|王|0912/);
@@ -265,10 +263,14 @@ suite('Website person links and personal practice stats', () => {
     expect(data.minutes.today).toBe(11);
   });
 
-  it('rejects bad credentials and malformed website user ids', async () => {
-    await expect(
-      ask('101', null, null, null, randomBytes(32).toString('base64url'))
-    ).rejects.toThrow('journal client unauthorized');
+  it('rejects unauthorized principals and malformed website user ids', async () => {
+    await expect(ask('101', null, null, null, 'client_id_other')).rejects.toThrow(
+      'website integration unauthorized'
+    );
+    // The super admin principal is not a website integration.
+    await expect(ask('101', null, null, null, 'root')).rejects.toThrow(
+      'website integration unauthorized'
+    );
     await expect(ask('0', null, null, null)).rejects.toThrow('invalid practice person query');
     await expect(ask('12a', null, null, null)).rejects.toThrow('invalid practice person query');
     await expect(
