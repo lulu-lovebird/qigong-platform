@@ -133,6 +133,7 @@ describe('WhatsApp committed check-in completion', () => {
       expect(Object.keys(f.saved).sort()).toEqual([
         'action',
         'date',
+        'hasReflection',
         'methods',
         'timezone',
         'version'

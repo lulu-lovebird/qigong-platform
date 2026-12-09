@@ -706,11 +706,27 @@ describeWithDatabase('WhatsApp restricted-role onboarding and practice', () => {
         version: profile.entries.find((e) => e.date === profile.today)?.version ?? 0,
         methods: ['dayan_chu'],
         practiceNote: 'Private WA journal must not be sent',
+        communityNotice: 'student-community-notes-v1',
         feelingTagIds: []
       };
       const saved = await request('workspace/save', payload);
-      expect(saved.statusCode).toBe(200);
+      expect(saved.statusCode, saved.body).toBe(200);
+      expect(saved.json()).toMatchObject({
+        communitySharing: 'automatic',
+        communityShared: true,
+        receiptQueued: false,
+        receiptDelivery: 'none'
+      });
       expect((await request('workspace/save', payload)).json()).toEqual(saved.json());
+      expect(
+        (await request('workspace/save', { ...payload, communityNotice: 'wrong' })).statusCode
+      ).toBe(400);
+      expect(
+        (await request('workspace/save', { ...payload, externalEnabled: true })).statusCode
+      ).toBe(400);
+      const feed = await request('journal/feed', { page: 1 });
+      expect(feed.statusCode, feed.body).toBe(200);
+      expect(feed.body).toContain('Private WA journal must not be sent');
       expect((await request('journal/own', { page: 1 })).statusCode).toBe(200);
       const sender = vi.fn(async (recipient: string, summary: string) => {
         expect(recipient).toBe(user);

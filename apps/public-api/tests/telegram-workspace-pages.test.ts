@@ -131,6 +131,7 @@ const fixture = (
   page: TelegramWorkspacePage = 'checkin',
   options: {
     entries?: Entry[];
+    methodMix?: Partial<Record<30 | 90, { name: string; days: number }[]>>;
     confirmed?: boolean;
     savedSharing?: 'automatic' | 'legacy_private' | 'manual';
     hash?: string;
@@ -210,14 +211,22 @@ const fixture = (
         version: 4,
         action: body.version ? 'corrected' : body.date === profile.today ? 'regular' : 'makeup',
         receiptQueued: options.channel !== 'whatsapp',
-        ...(options.savedSharing ? { communitySharing: options.savedSharing } : {})
+        ...(options.savedSharing || options.channel === 'whatsapp'
+          ? {
+              communitySharing: options.savedSharing ?? 'automatic',
+              communityShared:
+                (options.savedSharing ?? 'automatic') === 'automatic' && !!body.practiceNote
+            }
+          : {})
       };
     else if (body.view === 'methods')
       data = {
         days: 30,
         start: '2026-09-10',
         end: profile.today,
-        mix: [{ code: 'dayan', name: 'Dayan', days: 3 }],
+        mix: options.methodMix?.[body.days === 90 ? 90 : 30] ?? [
+          { code: 'dayan', name: 'Dayan', days: 3 }
+        ],
         entries: profile.entries
       };
     else if (body.view === 'leaderboard')
@@ -640,10 +649,118 @@ describe('Telegram workspace generated scripts and unsaved private drafts', () =
       );
     }
   );
-  it('does not change the WhatsApp writing notice or enable its community mode', () => {
+  it.each([undefined, 'line', 'whatsapp'] as const)(
+    'renders the method pie and clears it on period change (%s)',
+    async (channel) => {
+      const f = fixture('methods', {
+        ...(channel ? { channel } : {}),
+        locale: 'en',
+        methodMix: {
+          30: [
+            { name: 'Dayan', days: 3 },
+            { name: 'Other', days: 1 }
+          ],
+          90: []
+        }
+      });
+      await tick();
+      const mix = f.get('mix'),
+        pie = mix.children[0]!;
+      expect(pie.className).toBe('mix-pie');
+      expect(pie.getAttribute('aria-hidden')).toBe('true');
+      expect(pie.style.background).toMatch(/0% 75%.*75% 100%/);
+      expect(
+        mix.children.filter((row) => row.tagName === 'p').map((row) => row.textContent)
+      ).toEqual([expect.stringMatching(/Dayan.*75%/), expect.stringMatching(/Other.*25%/)]);
+      f.get('days').value = '90';
+      await f.get('days').onchange?.();
+      await tick();
+      expect(mix.children.map((row) => row.textContent)).toEqual([
+        telegramWorkspaceTexts('en').noData
+      ]);
+    }
+  );
+  it('shows WhatsApp informed disclosure and truthful author naming before submission', () => {
     const html = renderChannelWorkspacePage({ platform: 'whatsapp' }, 'checkin', 'zh_TW');
-    expect(html).not.toContain('id="community-note-disclosure"');
-    expect(html).toContain('workspaceCommunityNotes=false');
+    expect(html).toContain('id="community-note-disclosure"');
+    expect(html).toContain('workspaceCommunityNotes=true');
+    expect(html).toContain('<h2>練功心得（選填）</h2>');
+    expect(html).toContain('打卡心得供所有學員閱讀');
+    expect(html).toContain('WhatsApp 個人檔案名稱');
+    expect(html).toContain('外部分享維持關閉');
+    const journal = renderChannelWorkspacePage({ platform: 'whatsapp' }, 'journal', 'en');
+    expect(journal).toContain('"communityDefault":true');
+    expect(journal).toContain('id="whatsapp-author-disclosure"');
+    expect(journal).toContain('WhatsApp profile name');
+  });
+  it.each(['automatic', 'legacy_private', 'manual'] as const)(
+    'shows the actual WhatsApp reflection save outcome (%s)',
+    async (savedSharing) => {
+      const f = fixture('checkin', { channel: 'whatsapp', locale: 'zh_TW', savedSharing });
+      await tick();
+      const method = f.all('[data-method]')[0]!;
+      method.checked = true;
+      await method.onchange?.();
+      f.get('note').value = 'Synthetic reflection';
+      f.get('note').oninput?.();
+      await click(f.get('submit'));
+      expect(f.get('wa-completion').hidden).toBe(false);
+      expect(
+        f
+          .get('wa-completion-record')
+          .children.map((child) => child.textContent)
+          .join(' ')
+      ).toContain(
+        savedSharing === 'automatic'
+          ? '心得已分享到學員心得流'
+          : savedSharing === 'manual'
+            ? '保留原分享設定'
+            : '私人紀錄'
+      );
+      expect(
+        f
+          .get('wa-completion-record')
+          .children.map((child) => child.textContent)
+          .join(' ')
+      ).not.toContain('Synthetic reflection');
+      const saved = f.fetchMock.mock.calls.find(([input]) =>
+        (typeof input === 'string'
+          ? input
+          : input instanceof URL
+            ? input.href
+            : input.url
+        ).endsWith('/save')
+      );
+      expect(jsonBody(saved?.[1]?.body)).toMatchObject({
+        communityNotice: 'student-community-notes-v1'
+      });
+    }
+  );
+  it('does not claim a WhatsApp reflection was private or shared when its outcome is missing', async () => {
+    const f = fixture('checkin', { channel: 'whatsapp', locale: 'zh_TW' });
+    await tick();
+    const original = f.fetchMock.getMockImplementation()!;
+    f.fetchMock.mockImplementation(async (input, init) => {
+      const response = await original(input, init);
+      const path =
+        typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (path.endsWith('/save')) {
+        const body = (await response.json()) as Record<string, unknown>;
+        delete body.communitySharing;
+        delete body.communityShared;
+        return { ok: true, status: 200, json: async () => body } as Response;
+      }
+      return response;
+    });
+    const method = f.all('[data-method]')[0]!;
+    method.checked = true;
+    await method.onchange?.();
+    f.get('note').value = 'Synthetic pending reflection';
+    f.get('note').oninput?.();
+    await click(f.get('submit'));
+    expect(f.get('wa-completion').hidden).toBe(true);
+    expect(f.get('status').textContent).toContain('尚未確認儲存結果');
+    expect(f.get('note').value).toBe('Synthetic pending reflection');
   });
   it.each([
     ['line', 'zh_TW'],

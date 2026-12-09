@@ -20,7 +20,7 @@ const en = {
     'Choose the methods you practiced. Yesterday can be made up or corrected before noon in your practice time zone.',
   selectAll: 'Select all',
   expand: 'Expand / collapse',
-  note: 'Private practice note (optional)',
+  note: 'Practice reflection (optional)',
   feelings: 'Quick feelings (select any)',
   privateHelp:
     'Your notes and feelings are private: only you and authorized administrators can read them. They are not included in chat replies.',
@@ -134,7 +134,7 @@ const zh: Record<TextKey, string> = {
   intro: '勾選實際練習的功法。昨天可於練功時區中午前補登或修改。',
   selectAll: '全選',
   expand: '展開／收合',
-  note: '私密練功心得（選填）',
+  note: '練功心得（選填）',
   feelings: '快速感受（可複選）',
   privateHelp: '心得與感受僅供你本人及有權限的管理員閱讀，不會回傳到聊天訊息。',
   notePlaceholder: '記錄練功心得與身體感受；選取感受標籤不會修改這段文字。',
