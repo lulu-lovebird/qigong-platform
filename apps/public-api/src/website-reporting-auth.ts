@@ -4,12 +4,13 @@ import { Buffer } from 'node:buffer';
 import {
   createHash,
   createPublicKey,
+  randomUUID,
   timingSafeEqual,
   verify,
   type JsonWebKey,
   type KeyObject
 } from 'node:crypto';
-import type { Pool } from 'pg';
+import { withRequestContext, type Pool } from '@qigong/database';
 import { z } from 'zod';
 
 export const websiteReportingDefaultAudience = 'https://checkin.baiyinqigong.org/api/website/v1';
@@ -524,7 +525,8 @@ export const createWebsiteReportingAuthVerifier = (options: WebsiteReportingAuth
     assertionHeader: string | undefined,
     expectedClientId: string,
     expectedReqHash: string,
-    nowSec: number
+    nowSec: number,
+    requestId: string
   ): Promise<{ jti: string; kid: string }> => {
     if (!assertionHeader) {
       throw new WebsiteReportingError(401, 'unauthenticated');
@@ -584,9 +586,15 @@ export const createWebsiteReportingAuthVerifier = (options: WebsiteReportingAuth
 
     let consumed = false;
     try {
-      const result = await options.pool.query<{ consumed: boolean }>(
-        'SELECT website_reporting.consume_jti($1, $2, to_timestamp($3)) AS consumed',
-        [expectedClientId, claims.data.jti, claims.data.exp + clockSkew]
+      const result = await withRequestContext(
+        options.pool,
+        'qigong_api_runtime',
+        { requestId },
+        (client) =>
+          client.query<{ consumed: boolean }>(
+            'SELECT website_reporting.consume_jti($1, $2, to_timestamp($3)) AS consumed',
+            [expectedClientId, claims.data.jti, claims.data.exp + clockSkew]
+          )
       );
       consumed = result.rows[0]?.consumed === true;
     } catch {
@@ -604,6 +612,7 @@ export const createWebsiteReportingAuthVerifier = (options: WebsiteReportingAuth
     async verifyPhaseARequest(input: {
       method: string;
       rawUrl: string;
+      requestId?: string | undefined;
       rawBodyBytes?: Uint8Array | undefined;
       authorizationHeader?: string | undefined;
       memberAssertionHeader?: string | undefined;
@@ -629,7 +638,8 @@ export const createWebsiteReportingAuthVerifier = (options: WebsiteReportingAuth
         input.memberAssertionHeader,
         client.clientId,
         expectedReqHash,
-        nowSec
+        nowSec,
+        input.requestId ?? randomUUID()
       );
       return {
         parsed,
