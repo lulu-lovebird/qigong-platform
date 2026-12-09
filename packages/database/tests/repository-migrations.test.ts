@@ -55,7 +55,7 @@ describeWithDatabase('repository migrations', () => {
     const status = await getMigrationStatus(
       pool,
       '0001_platform_baseline.sql',
-      '0073_practice_minutes_stats.sql'
+      '0074_whatsapp_community_notes.sql'
     );
 
     expect(first.applied).toEqual([
@@ -131,13 +131,14 @@ describeWithDatabase('repository migrations', () => {
       '0070_learner_roster_flexible_match.sql',
       '0071_whatsapp_author_names.sql',
       '0072_website_reporting_phase_a.sql',
-      '0073_practice_minutes_stats.sql'
+      '0073_practice_minutes_stats.sql',
+      '0074_whatsapp_community_notes.sql'
     ]);
     expect(second.applied).toEqual([]);
     expect(status).toEqual({
-      currentVersion: '0073_practice_minutes_stats.sql',
+      currentVersion: '0074_whatsapp_community_notes.sql',
       minimumVersion: '0001_platform_baseline.sql',
-      maximumVersion: '0073_practice_minutes_stats.sql',
+      maximumVersion: '0074_whatsapp_community_notes.sql',
       ready: true
     });
   });
@@ -193,7 +194,8 @@ describeWithDatabase('repository migrations', () => {
         '0070_learner_roster_flexible_match.sql',
         '0071_whatsapp_author_names.sql',
         '0072_website_reporting_phase_a.sql',
-        '0073_practice_minutes_stats.sql'
+        '0073_practice_minutes_stats.sql',
+        '0074_whatsapp_community_notes.sql'
       ]);
       expect((await runMigrations(pool, currentMigrationsDirectory)).applied).toEqual([]);
       expect((await pool.query('SELECT * FROM identity.people ORDER BY id')).rows).toEqual(
@@ -223,7 +225,7 @@ describeWithDatabase('repository migrations', () => {
         await getMigrationStatus(
           pool,
           '0001_platform_baseline.sql',
-          '0073_practice_minutes_stats.sql'
+          '0074_whatsapp_community_notes.sql'
         )
       ).toMatchObject({ ready: true });
       expect(

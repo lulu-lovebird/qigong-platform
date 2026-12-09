@@ -13,7 +13,7 @@ interface Learner {
   person: string;
   identity: string;
   credential: string;
-  channel: 'line' | 'telegram';
+  channel: 'line' | 'telegram' | 'whatsapp';
 }
 interface Saved {
   checkinId: string;
@@ -21,7 +21,7 @@ interface Saved {
   communitySharing?: string;
   communityShared?: boolean;
 }
-suite.each(['line', 'telegram'] as const)('Disclosed %s community notes', (channel) => {
+suite.each(['line', 'telegram', 'whatsapp'] as const)('Disclosed %s community notes', (channel) => {
   let db: Awaited<ReturnType<typeof createIsolatedTestDatabase>>,
     runtime: Pool,
     role: string,
@@ -33,7 +33,7 @@ suite.each(['line', 'telegram'] as const)('Disclosed %s community notes', (chann
     withRequestContext(runtime, 'qigong_api_runtime', { requestId: randomUUID() }, (c) =>
       c.query<R>(sql, values)
     );
-  const learner = async (c: 'line' | 'telegram', region: string): Promise<Learner> => {
+  const learner = async (c: 'line' | 'telegram' | 'whatsapp', region: string): Promise<Learner> => {
     const subject =
       c === 'line'
         ? 'U' + randomBytes(16).toString('hex')
@@ -70,8 +70,19 @@ suite.each(['line', 'telegram'] as const)('Disclosed %s community notes', (chann
       );
       expect(opened.rows[0]!.status).toBe('ready');
       await query('SELECT platform.telegram_workspace_timezone($1,$2)', [credential, 'UTC']);
-    } else
+    } else {
+      if (c === 'whatsapp') {
+        const link = randomBytes(32).toString('base64url');
+        await query("SELECT platform.begin_whatsapp_link($1,$2,'checkin')", [subject, link]);
+        credential = randomBytes(32).toString('base64url');
+        await query('SELECT platform.create_whatsapp_browser_session($1,$2,$3,TRUE)', [
+          link,
+          credential,
+          randomBytes(32).toString('base64url')
+        ]);
+      }
       await query('SELECT platform.channel_workspace_timezone($1,$2,$3)', [c, credential, 'UTC']);
+    }
     return { person, identity, credential, channel: c };
   };
   const save = async (
@@ -93,7 +104,9 @@ suite.each(['line', 'telegram'] as const)('Disclosed %s community notes', (chann
       }>(
         who.channel === 'line'
           ? 'SELECT platform.line_journal_stream($1,NULL) data'
-          : "SELECT platform.journal_feed($1,'zh_TW',1) data",
+          : who.channel === 'whatsapp'
+            ? "SELECT platform.community_feed('whatsapp',$1,'zh_TW',1) data"
+            : "SELECT platform.journal_feed($1,'zh_TW',1) data",
         [who.credential]
       )
     ).rows[0]!.data;
@@ -104,8 +117,8 @@ suite.each(['line', 'telegram'] as const)('Disclosed %s community notes', (chann
           entries: Array<{ checkinId: string; sourceHash: string; version: number; alias: string }>;
         };
       }>(
-        channel === 'line'
-          ? "SELECT platform.channel_journal_own('line',$1,1,'zh_TW') data"
+        channel !== 'telegram'
+          ? `SELECT platform.channel_journal_own('${channel}',$1,1,'zh_TW') data`
           : "SELECT platform.journal_own($1,1,'zh_TW') data",
         [writer.credential]
       )
@@ -171,6 +184,97 @@ suite.each(['line', 'telegram'] as const)('Disclosed %s community notes', (chann
       query('SELECT core.publish_community_note($1)', [result.checkinId])
     ).rejects.toThrow();
   });
+  it.skipIf(channel !== 'whatsapp')(
+    'uses browser identity, never raw subjects, receipts or external distribution',
+    async () => {
+      const result = await save('Student-only synthetic note');
+      expect(result).toMatchObject({ receiptQueued: false, receiptDelivery: 'none' });
+      const waReader = await learner('whatsapp', regions[1]!);
+      expect((await feed(waReader)).entries).toHaveLength(1);
+      expect(
+        (
+          await db.pool.query(
+            "SELECT count(*)::int n FROM ops.channel_practice_receipts WHERE platform='whatsapp'"
+          )
+        ).rows[0]!.n
+      ).toBe(0);
+      expect(
+        (await db.pool.query("SELECT core.shared_journal_feed('zh_TW',1,TRUE) data")).rows[0]!.data
+          .entries
+      ).toEqual([]);
+      const subject = (
+        await db.pool.query<{ subject: string }>(
+          'SELECT external_subject_id subject FROM identity.platform_identities WHERE id=$1',
+          [writer.identity]
+        )
+      ).rows[0]!.subject;
+      for (const token of [subject, randomBytes(32).toString('base64url')])
+        await expect(
+          query('SELECT platform.community_workspace_save($1,$2,$3,CURRENT_DATE,0,$4,$5,$6,$7)', [
+            'whatsapp',
+            token,
+            randomUUID(),
+            ['dayan_chu'],
+            'Forbidden',
+            [],
+            notice
+          ])
+        ).rejects.toThrow();
+      await db.pool.query(
+        'UPDATE platform.whatsapp_browser_sessions SET revoked_at=clock_timestamp() WHERE person_id=$1',
+        [waReader.person]
+      );
+      await expect(feed(waReader)).rejects.toThrow();
+      await db.pool.query(
+        'UPDATE platform.whatsapp_browser_sessions SET revoked_at=clock_timestamp() WHERE person_id=$1',
+        [writer.person]
+      );
+      await expect(save('Forbidden', result.version)).rejects.toThrow();
+    }
+  );
+  it.skipIf(channel !== 'whatsapp')(
+    'denies a no-longer-approved WhatsApp reader and rejects conflicted retry payloads',
+    async () => {
+      const request = randomUUID();
+      await save('Shared once', 0, request);
+      await expect(save('Changed retry payload', 0, request)).rejects.toThrow(
+        'workspace request conflict'
+      );
+      expect((await feed()).entries[0]!.practiceNote).toBe('Shared once');
+      const waReader = await learner('whatsapp', regions[1]!);
+      await db.pool.query(
+        "UPDATE identity.onboarding_applications SET status='pending',decided_at=NULL,decided_by_principal_id=NULL,person_id=NULL WHERE person_id=$1",
+        [waReader.person]
+      );
+      await expect(feed(waReader)).rejects.toThrow();
+    }
+  );
+  it.skipIf(channel !== 'whatsapp')(
+    'does not adopt another linked identity record into automatic sharing',
+    async () => {
+      const empty = await save(null, 0, randomUUID(), null);
+      const linked = (
+        await db.pool.query<{ id: string }>(
+          "INSERT INTO identity.platform_identities(person_id,platform,external_subject_id) VALUES($1,'line',$2) RETURNING id",
+          [writer.person, 'U' + randomBytes(16).toString('hex')]
+        )
+      ).rows[0]!.id;
+      await db.pool.query('UPDATE core.checkins SET submitted_via_identity_id=$1 WHERE id=$2', [
+        linked,
+        empty.checkinId
+      ]);
+      const revision = (
+        await db.pool.query<{ revision: number }>(
+          'SELECT revision FROM platform.telegram_practice_versions WHERE checkin_id=$1',
+          [empty.checkinId]
+        )
+      ).rows[0]!.revision;
+      const changed = await save('Not a newly submitted WA record', revision);
+      expect(changed).toMatchObject({ communitySharing: 'manual', communityShared: false });
+      expect((await feed()).entries).toEqual([]);
+      expect((await db.pool.query('SELECT * FROM core.community_note_origins')).rowCount).toBe(0);
+    }
+  );
   it('leaves an empty/whitespace note unlisted, then shares a newly written note on that disclosed record', async () => {
     const first = await save('   ');
     expect(first.communityShared).toBe(false);
@@ -248,10 +352,10 @@ suite.each(['line', 'telegram'] as const)('Disclosed %s community notes', (chann
       entry.sourceHash
     ];
     await query(
-      channel === 'line'
+      channel !== 'telegram'
         ? 'SELECT platform.channel_journal_publish($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)'
         : 'SELECT platform.journal_publish($1,$2,$3,$4,$5,$6,$7,$8,$9)',
-      channel === 'line' ? ['line', ...args] : args
+      channel !== 'telegram' ? [channel, ...args] : args
     );
     const changed = await save('Do not resurrect', first.version);
     expect(changed.communitySharing).toBe('manual');

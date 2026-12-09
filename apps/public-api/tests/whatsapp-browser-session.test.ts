@@ -274,6 +274,56 @@ suite('WhatsApp cookie sessions at the HTTP boundary', () => {
     expect(sendText).not.toHaveBeenCalled();
     expect(sendWorkspaceMenu).not.toHaveBeenCalled();
   });
+  it('shares a newly disclosed browser reflection only after cookie and CSRF verification', async () => {
+    const browser = await login();
+    expect(
+      (await post('/whatsapp/preferences/timezone', { timezone: 'UTC' }, browser)).statusCode
+    ).toBe(200);
+    const profile = (await post('/whatsapp/workspace/profile', {}, browser)).json<{
+      today: string;
+    }>();
+    const payload = {
+      requestId: randomUUID(),
+      date: profile.today,
+      version: 0,
+      methods: ['dayan_chu'],
+      practiceNote: 'New synthetic student reflection',
+      feelingTagIds: [],
+      communityNotice: 'student-community-notes-v1'
+    };
+    expect((await post('/whatsapp/workspace/save', payload, browser, false)).statusCode).toBe(401);
+    expect((await db.pool.query('SELECT * FROM core.checkins')).rowCount).toBe(0);
+    const saved = await post('/whatsapp/workspace/save', payload, browser);
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect(saved.json()).toMatchObject({
+      communityShared: true,
+      communitySharing: 'automatic',
+      receiptQueued: false,
+      receiptDelivery: 'none'
+    });
+    expect((await post('/whatsapp/workspace/save', payload, browser)).json()).toEqual(saved.json());
+    const feed = await post('/whatsapp/journal/feed', { page: 1 }, browser);
+    expect(feed.statusCode, feed.body).toBe(200);
+    expect(feed.body).toContain('New synthetic student reflection');
+    expect(feed.body).not.toContain('demo@example.invalid');
+    expect((await post('/whatsapp/journal/feed', { page: 1 }, browser, false)).statusCode).toBe(
+      401
+    );
+    expect(
+      (await post('/whatsapp/workspace/save', { ...payload, communityNotice: 'wrong' }, browser))
+        .statusCode
+    ).toBe(400);
+    expect(
+      (await post('/whatsapp/workspace/save', { ...payload, externalEnabled: true }, browser))
+        .statusCode
+    ).toBe(400);
+    expect(
+      (await db.pool.query("SELECT * FROM ops.channel_practice_receipts WHERE platform='whatsapp'"))
+        .rowCount
+    ).toBe(0);
+    expect(sendText).not.toHaveBeenCalled();
+    expect(sendWorkspaceMenu).not.toHaveBeenCalled();
+  });
   it('rejects foreign origins, consumed proofs and changes of the current browser identity', async () => {
     expect(
       (

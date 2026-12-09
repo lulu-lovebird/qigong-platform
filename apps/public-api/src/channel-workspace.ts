@@ -48,7 +48,7 @@ export const registerChannelWorkspace = (
   const saveInput = credential
     .extend(practiceNoteSchema.shape)
     .extend({
-      communityNotice: provider === 'line' ? communityNoticeSchema : z.never().optional(),
+      communityNotice: communityNoticeSchema,
       lineReceiptMode:
         provider === 'line' ? z.literal('liff-summary-v1').optional() : z.never().optional(),
       requestId: z.uuid(),
@@ -311,7 +311,7 @@ export const registerChannelWorkspace = (
             }
             return await execute(
               request.id,
-              'SELECT platform.channel_workspace_save($1,$2,$3,$4,$5,$6,$7,$8) data',
+              'SELECT platform.community_workspace_save($1,$2,$3,$4,$5,$6,$7,$8,$9) data',
               [
                 provider,
                 cred,
@@ -320,7 +320,8 @@ export const registerChannelWorkspace = (
                 v.version,
                 v.methods,
                 v.practiceNote ?? null,
-                v.feelingTagIds ?? null
+                v.feelingTagIds ?? null,
+                v.communityNotice ?? null
               ]
             );
           }

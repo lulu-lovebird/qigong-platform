@@ -33,9 +33,9 @@ export const renderChannelWorkspacePage = (
     page === 'journal'
       ? renderLearnerJournalPage(lang, {
           lineStream: channel.platform === 'line',
-          communityNotes: channel.platform === 'line'
+          communityNotes: true
         })
-      : renderTelegramWorkspacePage(page, lang, { communityNotes: channel.platform === 'line' })
+      : renderTelegramWorkspacePage(page, lang, { communityNotes: true })
   )
     .replace(telegramWorkspaceBootstrap, 'CHANNEL_AUTH_BOOTSTRAP')
     .replaceAll('/telegram/', '/' + channel.platform + '/')
@@ -43,6 +43,25 @@ export const renderChannelWorkspacePage = (
       '<footer>Developed with ❤️ by Bean, Bird &amp; Badminton Tech Consulting</footer>',
       '<footer>' + lineUiText(lang, '白雁氣功｜氣功打卡小幫手') + '</footer>'
     );
+  if (channel.platform === 'whatsapp') {
+    const authorDisclosure =
+      lang === 'en'
+        ? 'Shared reflections may show your WhatsApp profile name; if unavailable, a sharing nickname or learner alias is used.'
+        : lang === 'zh_CN'
+          ? '分享心得时可能显示你的 WhatsApp 个人资料名称；无法取得时使用分享昵称或学员代称。'
+          : '分享心得時可能顯示你的 WhatsApp 個人檔案名稱；無法取得時使用分享暱稱或學員代稱。';
+    html = html
+      .replace(
+        '<p id="community-note-disclosure"',
+        '<p class="hint">' + authorDisclosure + '</p><p id="community-note-disclosure"'
+      )
+      .replace(
+        '<p id="mine-help"',
+        '<p class="muted" id="whatsapp-author-disclosure">' +
+          authorDisclosure +
+          '</p><p id="mine-help"'
+      );
+  }
   html = html
     .replace('<script src="https://telegram.org/js/telegram-web-app.js"></script>', '')
     .replaceAll('window.Telegram?.WebApp', 'undefined')

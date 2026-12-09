@@ -58,8 +58,8 @@ export const whatsappCompletionBootstrap = (locale: LearnerLocale) => `
     let waCompletionActive=false,waCompletionRefreshError=false,waCompletionTimer=null,waCompletionGeneration=0;
     const waCancelCompletionTimer=()=>{waCompletionGeneration++;if(waCompletionTimer!==null)clearTimeout(waCompletionTimer);waCompletionTimer=null;};
     const waDismissCompletion=()=>{waCancelCompletionTimer();waCompletionActive=false;$('wa-completion').hidden=true;$('editor').hidden=false;};
-    const waCaptureSaved=draft=>({date:selectedDate,timezone:profile.timezone,version:draft.version,action:entryFor(selectedDate)?'corrected':selectedDate===profile.today?'regular':'makeup',methods:draft.methods.map(code=>profile.methods.find(method=>method.code===code)?.name||code)});
-    const waValidateSaved=(result,saved)=>{if(!result||typeof result.checkinId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(result.checkinId)||!Number.isSafeInteger(result.version)||result.version<=saved.version||result.action!==saved.action||result.receiptQueued!==false)throw Error('unconfirmed_whatsapp_save');};
+    const waCaptureSaved=draft=>({date:selectedDate,timezone:profile.timezone,version:draft.version,hasReflection:typeof draft.practiceNote==='string'&&!!draft.practiceNote.trim(),action:entryFor(selectedDate)?'corrected':selectedDate===profile.today?'regular':'makeup',methods:draft.methods.map(code=>profile.methods.find(method=>method.code===code)?.name||code)});
+    const waValidateSaved=(result,saved)=>{if(!result||typeof result.checkinId!=='string'||!/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(result.checkinId)||!Number.isSafeInteger(result.version)||result.version<=saved.version||result.action!==saved.action||result.receiptQueued!==false||(saved.hasReflection&&typeof workspaceCommunityNotes!=='undefined'&&workspaceCommunityNotes&&(!['automatic','legacy_private','manual'].includes(result.communitySharing)||typeof result.communityShared!=='boolean')))throw Error('unconfirmed_whatsapp_save');};
     const waAttemptCompletionClose=()=>{
       waCancelCompletionTimer();if(!waCompletionActive||leaving)return;
       if(busy||writing||dirty()){$('wa-completion-hint').textContent=waCompletionText.unsaved;return;}
@@ -71,6 +71,10 @@ export const whatsappCompletionBootstrap = (locale: LearnerLocale) => `
       waCancelCompletionTimer();waCompletionActive=true;waCompletionRefreshError=false;
       const record=$('wa-completion-record');record.replaceChildren();
       for(const text of [waCompletionText.date+': '+saved.date,waCompletionText.zone+': '+saved.timezone,waCompletionText[result.action],waCompletionText.methods+': '+saved.methods.join('、')])record.append(node('p',text));
+      if(saved.hasReflection&&typeof workspaceCommunityText!=='undefined'){
+        const outcome=result.communitySharing==='manual'?workspaceCommunityText.manualSaved:result.communitySharing==='automatic'&&result.communityShared===true?workspaceCommunityText.sharedSaved:workspaceCommunityText.privateSaved;
+        record.append(node('p',outcome));
+      }
       const guidanceBox=$('wa-completion-guidance');
       guidanceBox.replaceChildren();guidanceBox.hidden=true;
       const guide=result.guidance;
