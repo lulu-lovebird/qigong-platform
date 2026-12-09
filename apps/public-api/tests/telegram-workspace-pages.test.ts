@@ -131,7 +131,7 @@ const fixture = (
   page: TelegramWorkspacePage = 'checkin',
   options: {
     entries?: Entry[];
-    methodMix?: Partial<Record<30 | 90, { name: string; days: number }[]>>;
+    methodMix?: Partial<Record<30 | 90, { code: string; name: string; days: number }[]>>;
     confirmed?: boolean;
     savedSharing?: 'automatic' | 'legacy_private' | 'manual';
     hash?: string;
@@ -657,8 +657,8 @@ describe('Telegram workspace generated scripts and unsaved private drafts', () =
         locale: 'en',
         methodMix: {
           30: [
-            { name: 'Dayan', days: 3 },
-            { name: 'Other', days: 1 }
+            { code: 'dayan', name: 'Dayan', days: 3 },
+            { code: 'zhengyang', name: 'Zhengyang', days: 1 }
           ],
           90: []
         }
@@ -668,10 +668,23 @@ describe('Telegram workspace generated scripts and unsaved private drafts', () =
         pie = mix.children[0]!;
       expect(pie.className).toBe('mix-pie');
       expect(pie.getAttribute('aria-hidden')).toBe('true');
-      expect(pie.style.background).toMatch(/0% 75%.*75% 100%/);
+      expect(pie.style.background).toMatch(/#0d6efd 0% .*#fff .* 75%,#198754 75% .* 100%/);
+      const legend = mix.children[1]!,
+        details = mix.children[2]!;
+      expect(legend.children.map((label) => label.children[0]!.style.backgroundColor)).toEqual([
+        '#0d6efd',
+        '#198754'
+      ]);
+      expect(details.tagName).toBe('ol');
       expect(
-        mix.children.filter((row) => row.tagName === 'p').map((row) => row.textContent)
-      ).toEqual([expect.stringMatching(/Dayan.*75%/), expect.stringMatching(/Other.*25%/)]);
+        details.children.map((row) => [
+          row.children[0]!.textContent,
+          ...row.children[1]!.children.map((part) => part.textContent)
+        ])
+      ).toEqual([
+        ['1. Dayan', '3', expect.stringContaining('75.0%')],
+        ['2. Zhengyang', '1', expect.stringContaining('25.0%')]
+      ]);
       f.get('days').value = '90';
       await f.get('days').onchange?.();
       await tick();
@@ -680,6 +693,26 @@ describe('Telegram workspace generated scripts and unsaved private drafts', () =
       ]);
     }
   );
+  it('retains method colors when their order changes and does not split a full ring', async () => {
+    const f = fixture('methods', {
+      methodMix: {
+        30: [
+          { code: 'huichun', name: 'Huichun', days: 4 },
+          { code: 'guishou', name: 'Guishou', days: 3 },
+          { code: 'wuqinxi', name: 'Wuqinxi', days: 1 }
+        ],
+        90: [{ code: 'wuqinxi', name: 'Wuqinxi', days: 9 }]
+      }
+    });
+    await tick();
+    expect(
+      f.get('mix').children[1]!.children.map((label) => label.children[0]!.style.backgroundColor)
+    ).toEqual(['#ffc107', '#fd7e14', '#dc3545']);
+    f.get('days').value = '90';
+    await f.get('days').onchange?.();
+    await tick();
+    expect(f.get('mix').children[0]!.style.background).toBe('conic-gradient(#dc3545 0% 100%)');
+  });
   it('shows WhatsApp informed disclosure and truthful author naming before submission', () => {
     const html = renderChannelWorkspacePage({ platform: 'whatsapp' }, 'checkin', 'zh_TW');
     expect(html).toContain('id="community-note-disclosure"');
