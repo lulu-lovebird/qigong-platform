@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
-import type { Pool } from 'pg';
+import { withRequestContext, type Pool } from '@qigong/database';
 import { z } from 'zod';
 import {
   websiteReportingBasePath,
@@ -231,6 +231,7 @@ export const registerWebsiteReportingRoutes = (
       const { auth, parsed } = await options.verifier.verifyPhaseARequest({
         method: request.method,
         rawUrl: request.raw.url ?? request.url,
+        requestId: reqId,
         authorizationHeader: authHeader,
         memberAssertionHeader: assertionHeader,
         requiredScope: 'reports:read'
@@ -256,14 +257,20 @@ export const registerWebsiteReportingRoutes = (
 
       let reportRow: Record<string, unknown> | undefined;
       try {
-        const result = await options.pool.query<{ report: Record<string, unknown> }>(sql, [
-          auth.allowAllOperationalRegions,
-          auth.allowedRegionIds,
-          region ?? null,
-          from,
-          until,
-          minLearners
-        ]);
+        const result = await withRequestContext(
+          options.pool,
+          'qigong_api_runtime',
+          { requestId: reqId },
+          (client) =>
+            client.query<{ report: Record<string, unknown> }>(sql, [
+              auth.allowAllOperationalRegions,
+              auth.allowedRegionIds,
+              region ?? null,
+              from,
+              until,
+              minLearners
+            ])
+        );
         reportRow = result.rows[0]?.report;
       } catch (dbErr) {
         const code = pgErrorCode(dbErr);
@@ -342,6 +349,7 @@ export const registerWebsiteReportingRoutes = (
       const { auth, parsed } = await options.verifier.verifyPhaseARequest({
         method: request.method,
         rawUrl: request.raw.url ?? request.url,
+        requestId: reqId,
         authorizationHeader: authHeader,
         memberAssertionHeader: assertionHeader,
         requiredScope: 'reports:read'
@@ -360,9 +368,15 @@ export const registerWebsiteReportingRoutes = (
       const { region } = parsedInput.data;
       let reportRow: Record<string, unknown> | undefined;
       try {
-        const result = await options.pool.query<{ report: Record<string, unknown> }>(
-          'SELECT website_reporting.read_minutes_summary($1, $2::uuid[], $3::uuid, NULL, $4) AS report',
-          [auth.allowAllOperationalRegions, auth.allowedRegionIds, region ?? null, minLearners]
+        const result = await withRequestContext(
+          options.pool,
+          'qigong_api_runtime',
+          { requestId: reqId },
+          (client) =>
+            client.query<{ report: Record<string, unknown> }>(
+              'SELECT website_reporting.read_minutes_summary($1, $2::uuid[], $3::uuid, NULL, $4) AS report',
+              [auth.allowAllOperationalRegions, auth.allowedRegionIds, region ?? null, minLearners]
+            )
         );
         reportRow = result.rows[0]?.report;
       } catch (dbErr) {

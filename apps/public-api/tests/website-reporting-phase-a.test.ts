@@ -114,7 +114,28 @@ const makeHarness = (overrides?: {
 }) => {
   const usedJtis = new Set<string>();
   const nowSec = overrides?.nowSec ?? 1_796_600_000;
+  let activeRole: string | null = null;
   const queryMock = vi.fn(async (sql: string, params?: unknown[]) => {
+    if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
+      if (sql !== 'BEGIN') activeRole = null;
+      return { rows: [] };
+    }
+    if (sql === 'SET LOCAL ROLE qigong_api_runtime') {
+      activeRole = 'qigong_api_runtime';
+      return { rows: [] };
+    }
+    if (sql.startsWith('SELECT set_config(')) {
+      return { rows: [] };
+    }
+    if (sql.includes('website_reporting.')) {
+      if (activeRole !== 'qigong_api_runtime') {
+        const err = new Error('permission denied for schema website_reporting') as Error & {
+          code: string;
+        };
+        err.code = '42501';
+        throw err;
+      }
+    }
     if (sql.includes('website_reporting.consume_jti')) {
       if (overrides?.jtiBehavior === 'fail') throw new Error('db down');
       const key = `${String(params?.[0])}:${String(params?.[1])}`;
@@ -178,7 +199,12 @@ const makeHarness = (overrides?: {
     return { rows: [] };
   });
 
-  const pool = { query: queryMock } as unknown as Pool;
+  const pool = {
+    connect: vi.fn(async () => ({
+      query: queryMock,
+      release: vi.fn()
+    }))
+  } as unknown as Pool;
   const fetchJson =
     overrides?.fetchJson ??
     vi.fn(async (url: string) => {
