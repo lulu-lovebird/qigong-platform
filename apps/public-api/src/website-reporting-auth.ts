@@ -79,6 +79,10 @@ export interface VerifiedWebsiteReportingRequest {
   readonly memberKeyId: string;
 }
 
+export interface VerifiedWebsiteLearnerSelfRequest extends VerifiedWebsiteReportingRequest {
+  readonly memberEmail: string;
+}
+
 export interface ParsedCanonicalRequest {
   readonly path: string;
   readonly canonicalQuery: string;
@@ -153,19 +157,34 @@ const memberHeaderSchema = z
   .strict();
 
 // Phase A strictly forbids email, sub, or privilege claims in the member assertion.
-const phaseAMemberClaimsSchema = z
+const baseMemberClaimsShape = {
+  iss: tokenText,
+  aud: z.union([tokenText, z.array(tokenText).length(1)]),
+  azp: z
+    .string()
+    .min(1)
+    .max(128)
+    .regex(/^[A-Za-z0-9._-]+$/),
+  iat: epochSec,
+  exp: epochSec,
+  jti: z.uuid(),
+  req_hash: z.string().regex(/^[0-9a-f]{64}$/)
+};
+
+const phaseAMemberClaimsSchema = z.object(baseMemberClaimsShape).strict();
+
+const learnerSelfMemberClaimsSchema = z
   .object({
-    iss: tokenText,
-    aud: z.union([tokenText, z.array(tokenText).length(1)]),
-    azp: z
+    ...baseMemberClaimsShape,
+    email: z
       .string()
-      .min(1)
-      .max(128)
-      .regex(/^[A-Za-z0-9._-]+$/),
-    iat: epochSec,
-    exp: epochSec,
-    jti: z.uuid(),
-    req_hash: z.string().regex(/^[0-9a-f]{64}$/)
+      .trim()
+      .max(254)
+      .pipe(z.email())
+      .transform((value) => value.toLowerCase()),
+    email_verified: z.literal(true).optional(),
+    email_verified_at: z.iso.datetime({ offset: true }).optional(),
+    wp_member_ref: z.string().min(1).max(128).optional()
   })
   .strict();
 
@@ -526,8 +545,9 @@ export const createWebsiteReportingAuthVerifier = (options: WebsiteReportingAuth
     expectedClientId: string,
     expectedReqHash: string,
     nowSec: number,
-    requestId: string
-  ): Promise<{ jti: string; kid: string }> => {
+    requestId: string,
+    mode: 'phaseA' | 'learnerSelf'
+  ): Promise<{ jti: string; kid: string; memberEmail?: string }> => {
     if (!assertionHeader) {
       throw new WebsiteReportingError(401, 'unauthenticated');
     }
@@ -541,7 +561,11 @@ export const createWebsiteReportingAuthVerifier = (options: WebsiteReportingAuth
       throw new WebsiteReportingError(401, 'unauthenticated');
     }
 
-    const claims = phaseAMemberClaimsSchema.safeParse(parseJsonBuffer(decodeBase64Url(rawPayload)));
+    const rawClaimsPayload = parseJsonBuffer(decodeBase64Url(rawPayload));
+    const claims =
+      mode === 'learnerSelf'
+        ? learnerSelfMemberClaimsSchema.safeParse(rawClaimsPayload)
+        : phaseAMemberClaimsSchema.safeParse(rawClaimsPayload);
     if (!claims.success) {
       throw new WebsiteReportingError(401, 'unauthenticated');
     }
@@ -605,7 +629,62 @@ export const createWebsiteReportingAuthVerifier = (options: WebsiteReportingAuth
       throw new WebsiteReportingError(401, 'unauthenticated');
     }
 
-    return { jti: claims.data.jti, kid: header.data.kid };
+    const memberEmail =
+      'email' in claims.data && typeof claims.data.email === 'string'
+        ? claims.data.email
+        : undefined;
+    return {
+      jti: claims.data.jti,
+      kid: header.data.kid,
+      ...(memberEmail !== undefined ? { memberEmail } : {})
+    };
+  };
+
+  const verifyRequestCore = async (
+    input: {
+      method: string;
+      rawUrl: string;
+      requestId?: string | undefined;
+      rawBodyBytes?: Uint8Array | undefined;
+      authorizationHeader?: string | undefined;
+      memberAssertionHeader?: string | undefined;
+      requiredScope: WebsiteReportingScope;
+    },
+    mode: 'phaseA' | 'learnerSelf'
+  ) => {
+    const parsed = parseCanonicalRequestUrl(input.rawUrl);
+    const nowSec = now();
+    const { client, scopes } = await verifyAuthgearM2m(
+      input.authorizationHeader,
+      input.requiredScope,
+      nowSec
+    );
+    const expectedReqHash = computeWebsiteReportingRequestHash(
+      input.method,
+      parsed.path,
+      parsed.canonicalQuery,
+      input.rawBodyBytes
+    );
+    const { jti, kid, memberEmail } = await verifyMemberAssertion(
+      input.memberAssertionHeader,
+      client.clientId,
+      expectedReqHash,
+      nowSec,
+      input.requestId ?? randomUUID(),
+      mode
+    );
+    return {
+      parsed,
+      memberEmail,
+      auth: {
+        clientId: client.clientId,
+        scopes,
+        allowAllOperationalRegions: client.allowAllOperationalRegions,
+        allowedRegionIds: client.allowedRegionIds,
+        jti,
+        memberKeyId: kid
+      }
+    };
   };
 
   return {
@@ -621,35 +700,33 @@ export const createWebsiteReportingAuthVerifier = (options: WebsiteReportingAuth
       auth: VerifiedWebsiteReportingRequest;
       parsed: ParsedCanonicalRequest;
     }> {
-      const parsed = parseCanonicalRequestUrl(input.rawUrl);
-      const nowSec = now();
-      const { client, scopes } = await verifyAuthgearM2m(
-        input.authorizationHeader,
-        input.requiredScope,
-        nowSec
+      const result = await verifyRequestCore(input, 'phaseA');
+      return { parsed: result.parsed, auth: result.auth };
+    },
+
+    async verifyLearnerSelfRequest(input: {
+      method: string;
+      rawUrl: string;
+      requestId?: string | undefined;
+      rawBodyBytes?: Uint8Array | undefined;
+      authorizationHeader?: string | undefined;
+      memberAssertionHeader?: string | undefined;
+    }): Promise<{
+      auth: VerifiedWebsiteLearnerSelfRequest;
+      parsed: ParsedCanonicalRequest;
+    }> {
+      const result = await verifyRequestCore(
+        { ...input, requiredScope: 'learner:self:read' },
+        'learnerSelf'
       );
-      const expectedReqHash = computeWebsiteReportingRequestHash(
-        input.method,
-        parsed.path,
-        parsed.canonicalQuery,
-        input.rawBodyBytes
-      );
-      const { jti, kid } = await verifyMemberAssertion(
-        input.memberAssertionHeader,
-        client.clientId,
-        expectedReqHash,
-        nowSec,
-        input.requestId ?? randomUUID()
-      );
+      if (!result.memberEmail) {
+        throw new WebsiteReportingError(401, 'unauthenticated');
+      }
       return {
-        parsed,
+        parsed: result.parsed,
         auth: {
-          clientId: client.clientId,
-          scopes,
-          allowAllOperationalRegions: client.allowAllOperationalRegions,
-          allowedRegionIds: client.allowedRegionIds,
-          jti,
-          memberKeyId: kid
+          ...result.auth,
+          memberEmail: result.memberEmail
         }
       };
     }

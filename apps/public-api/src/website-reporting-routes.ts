@@ -2,6 +2,7 @@
  * Copyright (c) 2026 Bean, Bird & Badminton Tech Consulting. All rights reserved. */
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { withRequestContext, type Pool } from '@qigong/database';
 import { z } from 'zod';
@@ -20,7 +21,8 @@ import {
   type WebsiteReportingAuthVerifier,
   type WebsiteReportingClientPolicy,
   type WebsiteReportingErrorCode,
-  type WebsiteReportingMemberPublicKey
+  type WebsiteReportingMemberPublicKey,
+  type WebsiteReportingScope
 } from './website-reporting-auth.js';
 
 export interface WebsiteReportingConfig {
@@ -64,6 +66,28 @@ const memberKeyEntrySchema = z
   .strict();
 
 const memberKeyListSchema = z.array(memberKeyEntrySchema).min(1).max(16);
+const allowedScopeSchema = z.enum([
+  'reports:read',
+  'leaderboard:read',
+  'achievements:read',
+  'learner:self:read'
+]);
+const defaultWebsiteReportingScopes: readonly WebsiteReportingScope[] = [
+  'reports:read',
+  'learner:self:read'
+];
+
+const parseAllowedScopes = (rawValue: string | undefined): readonly WebsiteReportingScope[] => {
+  if (rawValue === undefined || rawValue.trim() === '') {
+    return defaultWebsiteReportingScopes;
+  }
+  const scopes = rawValue
+    .split(',')
+    .map((item) => item.trim())
+    .filter(Boolean);
+  const parsed = z.array(allowedScopeSchema).min(1).parse(scopes);
+  return [...new Set(parsed)];
+};
 
 export const loadWebsiteReportingConfig = (
   source: NodeJS.ProcessEnv = process.env
@@ -122,6 +146,8 @@ export const loadWebsiteReportingConfig = (
     .default(5)
     .parse(source.WEBSITE_REPORTING_MIN_LEARNERS);
 
+  const allowedScopes = parseAllowedScopes(source.WEBSITE_REPORTING_ALLOWED_SCOPES);
+
   return {
     enabled: true,
     authgearIssuer,
@@ -134,8 +160,7 @@ export const loadWebsiteReportingConfig = (
         enabled: true,
         allowAllOperationalRegions,
         allowedRegionIds,
-        // Phase A strictly grants only reports:read.
-        allowedScopes: ['reports:read']
+        allowedScopes
       }
     ],
     memberPublicKeys,
@@ -205,6 +230,48 @@ const createClientRateLimiter = (maxRequests: number, windowMs: number, nowMs: (
     hits.set(clientId, existing);
     return { allowed: true };
   };
+};
+
+const taipeiDateFormatter = new Intl.DateTimeFormat('en-CA', {
+  timeZone: websiteReportingTimezone,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit'
+});
+
+const todayInTaipei = (ms: number): string => taipeiDateFormatter.format(new Date(ms));
+
+const addDaysIso = (dateStr: string, days: number): string => {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(Date.UTC(y!, m! - 1, d! + days)).toISOString().slice(0, 10);
+};
+
+const learnerCursorSchema = z
+  .object({
+    v: z.literal(1),
+    b: z.iso.date().refine((value) => value >= '0001-01-01'),
+    f: z.iso.date(),
+    u: z.iso.date()
+  })
+  .strict();
+
+const encodeLearnerCursor = (beforeDate: string, from: string, until: string): string =>
+  Buffer.from(JSON.stringify({ v: 1, b: beforeDate, f: from, u: until }), 'utf8').toString(
+    'base64url'
+  );
+
+const decodeLearnerCursor = (cursor: string, from: string, until: string): string => {
+  try {
+    const raw = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown;
+    const parsed = learnerCursorSchema.parse(raw);
+    if (parsed.f !== from || parsed.u !== until) {
+      throw new WebsiteReportingError(400, 'invalid_request');
+    }
+    return parsed.b;
+  } catch (err) {
+    if (err instanceof WebsiteReportingError) throw err;
+    throw new WebsiteReportingError(400, 'invalid_request');
+  }
 };
 
 export const registerWebsiteReportingRoutes = (
@@ -420,6 +487,181 @@ export const registerWebsiteReportingRoutes = (
       return sendWebsiteError(reply, reqId, 503, 'service_unavailable');
     }
   });
+
+  app.post(
+    `${websiteReportingBasePath}/learners/me/records`,
+    {
+      bodyLimit: 16_384,
+      preParsing: async (request, _reply, payload) => {
+        const chunks: Buffer[] = [];
+        let total = 0;
+        for await (const chunk of payload) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+          total += buf.length;
+          if (total > 16_384) {
+            throw new WebsiteReportingError(400, 'invalid_request');
+          }
+          chunks.push(buf);
+        }
+        const rawBodyBytes = Buffer.concat(chunks);
+        (request as FastifyRequest & { rawBodyBytes?: Buffer }).rawBodyBytes = rawBodyBytes;
+        return Readable.from(rawBodyBytes.length > 0 ? [rawBodyBytes] : []);
+      }
+    },
+    async (request, reply) => {
+      const reqId = requestUuid(request);
+      try {
+        const rawBodyBytes =
+          (request as FastifyRequest & { rawBodyBytes?: Buffer }).rawBodyBytes ?? Buffer.alloc(0);
+        const authHeader = singleHeaderValue(request.headers.authorization);
+        const assertionHeader = singleHeaderValue(
+          request.headers[websiteReportingMemberAssertionHeader]
+        );
+
+        const { auth, parsed } = await options.verifier.verifyLearnerSelfRequest({
+          method: request.method,
+          rawUrl: request.raw.url ?? request.url,
+          requestId: reqId,
+          rawBodyBytes,
+          authorizationHeader: authHeader,
+          memberAssertionHeader: assertionHeader
+        });
+
+        const rate = checkRateLimit(auth.clientId);
+        if (!rate.allowed) {
+          return sendWebsiteError(reply, reqId, 429, 'rate_limited', rate.retryAfterSeconds);
+        }
+
+        if (Object.keys(parsed.query).length > 0) {
+          return sendWebsiteError(reply, reqId, 400, 'invalid_request');
+        }
+
+        let rawJsonBody: unknown = {};
+        if (rawBodyBytes.length > 0) {
+          const textBody = rawBodyBytes.toString('utf8');
+          if (textBody.trim().length > 0) {
+            try {
+              rawJsonBody = JSON.parse(textBody) as unknown;
+            } catch {
+              return sendWebsiteError(reply, reqId, 400, 'invalid_request');
+            }
+          }
+        }
+
+        const parsedInput = websiteReportingInputs.learnerRecords.safeParse(rawJsonBody);
+        if (!parsedInput.success) {
+          return sendWebsiteError(reply, reqId, 400, 'invalid_request');
+        }
+
+        if (parsedInput.data.email !== undefined && parsedInput.data.email !== auth.memberEmail) {
+          return sendWebsiteError(reply, reqId, 401, 'unauthenticated');
+        }
+
+        const today = todayInTaipei(nowMs());
+        const from = parsedInput.data.from ?? addDaysIso(today, -29);
+        const until = parsedInput.data.until ?? addDaysIso(today, 1);
+        const beforeDate = parsedInput.data.cursor
+          ? decodeLearnerCursor(parsedInput.data.cursor, from, until)
+          : null;
+
+        let reportRow: Record<string, unknown> | undefined;
+        try {
+          const result = await withRequestContext(
+            options.pool,
+            'qigong_api_runtime',
+            { requestId: reqId },
+            (client) =>
+              client.query<{ report: Record<string, unknown> }>(
+                'SELECT website_reporting.read_learner_records($1, $2::uuid[], $3::text, $4::date, $5::date, $6, $7::date, NULL) AS report',
+                [
+                  auth.allowAllOperationalRegions,
+                  auth.allowedRegionIds,
+                  auth.memberEmail,
+                  from,
+                  until,
+                  parsedInput.data.limit,
+                  beforeDate
+                ]
+              )
+          );
+          reportRow = result.rows[0]?.report;
+        } catch (dbErr) {
+          const code = pgErrorCode(dbErr);
+          if (code === '42501') return sendWebsiteError(reply, reqId, 403, 'forbidden');
+          if (code === '22023') return sendWebsiteError(reply, reqId, 400, 'invalid_request');
+          return sendWebsiteError(reply, reqId, 503, 'service_unavailable');
+        }
+
+        if (!reportRow || typeof reportRow !== 'object') {
+          return sendWebsiteError(reply, reqId, 503, 'service_unavailable');
+        }
+
+        const matchStatus =
+          typeof reportRow.matchStatus === 'string' ? reportRow.matchStatus : 'unknown';
+        request.log.info(
+          {
+            requestId: reqId,
+            clientId: auth.clientId,
+            matchStatus
+          },
+          'website_reporting.learner_records'
+        );
+
+        const asOf = new Date(nowMs()).toISOString();
+        if (reportRow.matched !== true) {
+          const unmatchedEnvelope = websiteReportingResponses.learnerRecords.parse({
+            schemaVersion: 1,
+            requestId: reqId,
+            asOf,
+            data: { matched: false },
+            nextCursor: null
+          });
+          applySecurityHeaders(reply);
+          return reply.code(200).type('application/json; charset=utf-8').send(unmatchedEnvelope);
+        }
+
+        const nextCursor =
+          reportRow.hasMore === true && typeof reportRow.nextBeforeDate === 'string'
+            ? encodeLearnerCursor(reportRow.nextBeforeDate, from, until)
+            : null;
+
+        const matchedEnvelope = websiteReportingResponses.learnerRecords.parse({
+          schemaVersion: 1,
+          requestId: reqId,
+          asOf,
+          data: {
+            matched: true,
+            window: { from, until, timezone: websiteReportingTimezone },
+            today: reportRow.today,
+            week: reportRow.week,
+            streaks: reportRow.streaks,
+            cumulative: reportRow.cumulative,
+            frequentMethods: reportRow.frequentMethods,
+            achievements: reportRow.achievements,
+            achievementsTruncated: reportRow.achievementsTruncated,
+            annualReview: reportRow.annualReview,
+            summary: reportRow.summary,
+            records: reportRow.records
+          },
+          nextCursor
+        });
+
+        applySecurityHeaders(reply);
+        return reply.code(200).type('application/json; charset=utf-8').send(matchedEnvelope);
+      } catch (error) {
+        if (error instanceof WebsiteReportingError) {
+          return sendWebsiteError(
+            reply,
+            reqId,
+            error.statusCode,
+            error.code,
+            error.retryAfterSeconds
+          );
+        }
+        return sendWebsiteError(reply, reqId, 503, 'service_unavailable');
+      }
+    }
+  );
 };
 
 export const createWebsiteReportingRouteOptions = (
