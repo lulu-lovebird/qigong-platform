@@ -625,4 +625,282 @@ suite('Learner consent and scoped suspension', () => {
         .data.active
     ).toBe(true);
   });
+  it('returns scoped learner directory rows with email, privacy status, check-in stats, and attention notices', async () => {
+    await grant('coach_admin');
+    await expect(adminQuery('SELECT admin.learner_directory() data')).rejects.toThrow(
+      'learner access management denied'
+    );
+
+    await grant();
+    const policy = (
+      await query<{ data: { version: string; hash: string } }>(
+        'SELECT platform.privacy_notice() data'
+      )
+    ).rows[0]!.data;
+    await adminQuery('SELECT admin.publish_privacy_policy($1,$2,$3)', [
+      policy.version,
+      policy.hash,
+      'Publish for directory test'
+    ]);
+
+    const other = await learner(otherRegion, 'Other Region Learner');
+    await seed(-20, ['dayan_chu'], { person, identity, assignment });
+
+    await grant('regional_admin', region);
+    const dir = (
+      await adminQuery<{
+        data: {
+          total: number;
+          summary: {
+            totalLearners: number;
+            activeCount: number;
+            suspendedCount: number;
+            attentionCount: number;
+          };
+          entries: Array<{
+            id: string;
+            name: string;
+            email: string | null;
+            privacyStatus: string;
+            totalCheckins: number;
+            notices: string[];
+          }>;
+        };
+      }>('SELECT admin.learner_directory(1,50,$1,$2,$3,$4,$5,$6,$7) data', [
+        'private@example.test',
+        'all',
+        'all',
+        '',
+        null,
+        'attention',
+        'zh_TW'
+      ])
+    ).rows[0]!.data;
+    expect(dir.total).toBe(1);
+    expect(dir.summary).toMatchObject({
+      totalLearners: 1,
+      activeCount: 1,
+      suspendedCount: 0,
+      attentionCount: 1
+    });
+    expect(dir.entries[0]).toMatchObject({
+      id: person,
+      name: 'Secret legal learner name',
+      email: 'private@example.test',
+      privacyStatus: 'pending',
+      totalCheckins: 1,
+      notices: ['privacy_pending', 'inactive_14d']
+    });
+    expect(dir.entries.some((e) => e.id === other.person)).toBe(false);
+
+    await adminQuery('SELECT admin.suspend_learner($1,1,$2)', [person, 'Paused by admin']);
+    const afterSuspend = (
+      await adminQuery<{
+        data: {
+          summary: { activeCount: number; suspendedCount: number };
+          entries: Array<{ status: string; suspensionReason: string | null; notices: string[] }>;
+        };
+      }>('SELECT admin.learner_directory(1,50,$1,$2,$3) data', ['', 'suspended', 'suspended'])
+    ).rows[0]!.data;
+    expect(afterSuspend.summary).toMatchObject({ activeCount: 0, suspendedCount: 1 });
+    expect(afterSuspend.entries[0]).toMatchObject({
+      status: 'suspended',
+      suspensionReason: 'Paused by admin',
+      notices: ['suspended']
+    });
+  });
+  it('stores editable bilingual policy content, enforces super_admin and optimistic lock, and updates acceptance hash', async () => {
+    const initial = (
+      await query<{
+        data: {
+          version: string;
+          hash: string;
+          active: boolean;
+          contentZhTw: string;
+          contentEn: string;
+        };
+      }>('SELECT platform.privacy_document() data')
+    ).rows[0]!.data;
+    expect(initial.contentZhTw).toContain('白雁氣功打卡小幫手隱私政策');
+    expect(initial.contentEn).toContain('Baiyin Qigong Check-in Helper Privacy Policy');
+
+    await grant('coach_admin');
+    await expect(
+      adminQuery('SELECT admin.save_privacy_policy($1,$2,$3,$4,$5,$6) data', [
+        initial.version,
+        initial.hash,
+        'a'.repeat(64),
+        '# ZH',
+        '# EN',
+        'Unauthorized'
+      ])
+    ).rejects.toThrow('privacy publication denied');
+
+    await grant();
+    await expect(
+      adminQuery('SELECT admin.save_privacy_policy($1,$2,$3,$4,$5,$6) data', [
+        initial.version,
+        'f'.repeat(64),
+        'a'.repeat(64),
+        '# ZH',
+        '# EN',
+        'Conflict'
+      ])
+    ).rejects.toThrow('privacy policy conflict');
+
+    const newHash = 'b'.repeat(64);
+    const saved = (
+      await adminQuery<{ data: { hash: string; contentZhTw: string; contentEn: string } }>(
+        'SELECT admin.save_privacy_policy($1,$2,$3,$4,$5,$6) data',
+        [initial.version, initial.hash, newHash, '# 新版條款', '# Updated Policy', 'Reviewed edit']
+      )
+    ).rows[0]!.data;
+    expect(saved.hash).toBe(newHash);
+    expect(saved.contentZhTw).toBe('# 新版條款');
+    expect(saved.contentEn).toBe('# Updated Policy');
+
+    await adminQuery('SELECT admin.publish_privacy_policy($1,$2,$3)', [
+      initial.version,
+      newHash,
+      'Publish updated content'
+    ]);
+    const learnerSubject = await subject();
+    await accept('telegram', learnerSubject);
+    const checkinId = await seed(0);
+    await query('SELECT platform.save_practice_note($1,$2,$3,$4,$5)', [
+      'telegram',
+      token,
+      checkinId,
+      'Note shared under revision B',
+      []
+    ]);
+    expect(
+      (
+        await pool.query<{ note_snapshot: string }>(
+          'SELECT note_snapshot FROM core.journal_publications WHERE checkin_id=$1',
+          [checkinId]
+        )
+      ).rows[0]!.note_snapshot
+    ).toBe('Note shared under revision B');
+
+    const editedHash = 'c'.repeat(64);
+    await adminQuery('SELECT admin.save_privacy_policy($1,$2,$3,$4,$5,$6) data', [
+      initial.version,
+      newHash,
+      editedHash,
+      '# 第二次編修條款',
+      '# Second Edit Policy',
+      'Second edit'
+    ]);
+    const statusAfterEdit = (
+      await pool.query<{ data: { required: boolean } }>(
+        'SELECT platform.privacy_status($1,$2) data',
+        ['telegram', learnerSubject]
+      )
+    ).rows[0]!.data;
+    expect(statusAfterEdit.required).toBe(true);
+
+    // Re-accept under revision C with reflectionConsent = false (consent withdrawal).
+    const gateRes = randomBytes(32).toString('base64url');
+    await query('SELECT platform.begin_privacy_gate($1,$2,$3)', [
+      'telegram',
+      learnerSubject,
+      gateRes
+    ]);
+    await query('SELECT platform.accept_privacy($1,$2,$3,$4,$5,TRUE,FALSE)', [
+      'telegram',
+      gateRes,
+      initial.version,
+      editedHash,
+      'zh_TW'
+    ]);
+    const statusAfterReaccept = (
+      await pool.query<{ data: { required: boolean; reflectionConsent: boolean } }>(
+        'SELECT platform.privacy_status($1,$2) data',
+        ['telegram', learnerSubject]
+      )
+    ).rows[0]!.data;
+    expect(statusAfterReaccept.required).toBe(false);
+    expect(statusAfterReaccept.reflectionConsent).toBe(false);
+
+    // Historical acceptance provenance remains intact while revision C records withdrawal.
+    const historyRows = (
+      await pool.query<{ document_hash: string; reflection_consent: boolean }>(
+        'SELECT document_hash, reflection_consent FROM platform.learner_privacy_acceptances WHERE platform=$1 ORDER BY accepted_at ASC',
+        ['telegram']
+      )
+    ).rows;
+    expect(historyRows).toEqual([
+      { document_hash: newHash, reflection_consent: true },
+      { document_hash: editedHash, reflection_consent: false }
+    ]);
+
+    // Later method edit on the older check-in must NOT republish scrubbed notes.
+    await query('SELECT platform.correct_telegram_checkin($1,$2,$3)', [
+      token,
+      checkinId,
+      ['dayan_gao']
+    ]);
+    expect(
+      (
+        await pool.query<{ note_snapshot: string; method_snapshot: string[] }>(
+          'SELECT note_snapshot, method_snapshot FROM core.journal_publications WHERE checkin_id=$1',
+          [checkinId]
+        )
+      ).rows[0]
+    ).toMatchObject({
+      note_snapshot: '',
+      method_snapshot: [{ en: 'Dayan Form 2', zh_TW: '大雁高' }]
+    });
+
+    // Immutable bilingual revision history retains A, B, and C texts even after subsequent overwrites.
+    const revisions = (
+      await pool.query<{ document_hash: string; content_zh_tw: string; content_en: string }>(
+        'SELECT document_hash, content_zh_tw, content_en FROM platform.learner_privacy_policy_revisions WHERE policy_version=$1',
+        [initial.version]
+      )
+    ).rows;
+    expect(revisions.find((r) => r.document_hash === initial.hash)?.content_zh_tw).toContain(
+      '白雁氣功打卡小幫手隱私政策'
+    );
+    expect(revisions.find((r) => r.document_hash === newHash)).toMatchObject({
+      content_zh_tw: '# 新版條款',
+      content_en: '# Updated Policy'
+    });
+    expect(revisions.find((r) => r.document_hash === editedHash)).toMatchObject({
+      content_zh_tw: '# 第二次編修條款',
+      content_en: '# Second Edit Policy'
+    });
+    await expect(
+      pool.query("UPDATE platform.learner_privacy_policy_revisions SET content_en='tampered'")
+    ).rejects.toThrow('privacy policy revisions are immutable');
+
+    // Editing a legacy extra policy row with NULL inline content must NOT fabricate an H1 archive row.
+    const legacyHash = 'd'.repeat(64);
+    const nextLegacyHash = 'e'.repeat(64);
+    await pool.query(
+      "INSERT INTO platform.learner_privacy_policies(version, document_hash, state, content_zh_tw, content_en) VALUES('legacy-extra-v0', $1, 'draft', NULL, NULL)",
+      [legacyHash]
+    );
+    await adminQuery('SELECT admin.save_privacy_policy($1,$2,$3,$4,$5,$6) data', [
+      'legacy-extra-v0',
+      legacyHash,
+      nextLegacyHash,
+      '# 補齊遺留版本繁中',
+      '# Backfilled legacy policy',
+      'Populate legacy draft'
+    ]);
+    const legacyRevisions = (
+      await pool.query<{ document_hash: string; content_zh_tw: string; content_en: string }>(
+        "SELECT document_hash, content_zh_tw, content_en FROM platform.learner_privacy_policy_revisions WHERE policy_version='legacy-extra-v0'"
+      )
+    ).rows;
+    expect(legacyRevisions).toEqual([
+      {
+        document_hash: nextLegacyHash,
+        content_zh_tw: '# 補齊遺留版本繁中',
+        content_en: '# Backfilled legacy policy'
+      }
+    ]);
+  });
 });

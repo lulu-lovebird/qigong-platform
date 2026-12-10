@@ -49,7 +49,7 @@ describe('Three-locale UI boundary', () => {
     expect(learnerPrivacyDocument('zh_CN')).toBe(learnerPrivacyDocument('zh_TW'));
     expect(learnerPrivacyVersion).toBe('baiyin-checkin-supplement-v1');
     expect(learnerPrivacyHash).toBe(
-      '4a16db1e9eb64f957bf1966be45fbc471c0795a42ec4700c08fa46e8640b1184'
+      '1170bb34752f2b2484d0715f3fefa1474bd8fbb2345f82f575f358d6f7f65e82'
     );
   });
   it('accepts only the canonical three codes, never treating a locale as a region or SQL identifier', () => {

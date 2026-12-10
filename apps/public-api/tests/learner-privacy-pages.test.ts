@@ -146,7 +146,8 @@ describe('Consent pages', () => {
       const f = fixture(true, locale);
       expect(f.html).toContain('eqibaiyin@gmail.com');
       expect(f.html).toContain('https://app.getterms.io/view/4ZncR/privacy/en-us');
-      expect(f.html).not.toContain('Bean, Bird');
+      expect(f.html).toContain('id="data-deletion"');
+      expect(f.html).toContain('href="#data-deletion"');
       expect(f.html).not.toContain(' checked');
       expect(f.get('privacy-submit').disabled).toBe(true);
       expect(f.history.replaceState).toHaveBeenCalled();

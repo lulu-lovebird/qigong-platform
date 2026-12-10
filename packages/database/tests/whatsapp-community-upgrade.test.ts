@@ -33,12 +33,16 @@ suite('WhatsApp community notes schema73 to74', () => {
     async ({ active, privacyOrigin }) => {
       const db = await createIsolatedTestDatabase(base!);
       const historical = await mkdtemp(path.join(tmpdir(), 'walegacy-schema73-'));
+      const target = await mkdtemp(path.join(tmpdir(), 'walegacy-schema74-'));
       const role = 'qigong_walegacy_' + randomUUID().replaceAll('-', '');
       let runtime: pg.Pool | undefined;
       try {
-        for (const name of await readdir(migrations))
+        for (const name of await readdir(migrations)) {
           if (name.endsWith('.sql') && name < '0074_')
             await copyFile(path.join(migrations, name), path.join(historical, name));
+          if (name.endsWith('.sql') && name < '0075_')
+            await copyFile(path.join(migrations, name), path.join(target, name));
+        }
         await runMigrations(db.pool, historical, 'walegacy-history');
         const password = randomBytes(24).toString('hex');
         await db.pool.query(
@@ -178,7 +182,7 @@ suite('WhatsApp community notes schema73 to74', () => {
         const feedBefore = await feed();
         if (!active) expect(feedBefore).toEqual([]);
         else expect(feedBefore).toHaveLength(1);
-        expect((await runMigrations(db.pool, migrations, 'walegacy-upgrade')).applied).toEqual([
+        expect((await runMigrations(db.pool, target, 'walegacy-upgrade')).applied).toEqual([
           '0074_whatsapp_community_notes.sql'
         ]);
         const save = async (
@@ -268,16 +272,21 @@ suite('WhatsApp community notes schema73 to74', () => {
         }
         await db.dispose();
         await rm(historical, { recursive: true, force: true });
+        await rm(target, { recursive: true, force: true });
       }
     }
   );
   it('preserves existing private data, publication choices and credentials without a backfill', async () => {
     const db = await createIsolatedTestDatabase(base!);
     const historical = await mkdtemp(path.join(tmpdir(), 'washare-schema73-'));
+    const target = await mkdtemp(path.join(tmpdir(), 'washare-schema74-'));
     try {
-      for (const name of await readdir(migrations))
+      for (const name of await readdir(migrations)) {
         if (name.endsWith('.sql') && name < '0074_')
           await copyFile(path.join(migrations, name), path.join(historical, name));
+        if (name.endsWith('.sql') && name < '0075_')
+          await copyFile(path.join(migrations, name), path.join(target, name));
+      }
       await runMigrations(db.pool, historical, 'washare-history');
       const person = randomUUID(),
         identity = randomUUID(),
@@ -332,11 +341,11 @@ suite('WhatsApp community notes schema73 to74', () => {
           )
         );
       const before = await snapshot();
-      expect((await runMigrations(db.pool, migrations, 'washare-upgrade')).applied).toEqual([
+      expect((await runMigrations(db.pool, target, 'washare-upgrade')).applied).toEqual([
         '0074_whatsapp_community_notes.sql'
       ]);
       expect(await snapshot()).toEqual(before);
-      expect((await runMigrations(db.pool, migrations)).applied).toEqual([]);
+      expect((await runMigrations(db.pool, target)).applied).toEqual([]);
       expect(
         (
           await db.pool.query(
@@ -354,6 +363,7 @@ suite('WhatsApp community notes schema73 to74', () => {
     } finally {
       await db.dispose();
       await rm(historical, { recursive: true, force: true });
+      await rm(target, { recursive: true, force: true });
     }
   });
 });

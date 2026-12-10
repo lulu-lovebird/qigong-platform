@@ -248,7 +248,7 @@ suite('Privacy notice and verified chatbot entry', () => {
       expect(response.statusCode).toBe(200);
       expect(response.headers['cache-control']).toBe('no-store');
       expect(response.body).toContain('eqibaiyin@gmail.com');
-      expect(response.body).not.toContain('Bean, Bird');
+      expect(response.body).toContain('id="data-deletion"');
       expect(response.body).toContain('privacy-fields" disabled');
     }
     expect((await app.inject('/learner/privacy/notice')).json()).toMatchObject({
@@ -417,5 +417,179 @@ suite('Privacy notice and verified chatbot entry', () => {
       '0'.repeat(64)
     ]);
     expect((await app.inject('/privacy')).statusCode).toBe(503);
+  });
+  it('lists scoped learners with email, privacy status, and admin attention notices on /admin/api/learners', async () => {
+    await activate();
+    const otherRegion = (
+      await root.query<{ id: string }>(
+        "WITH c AS (SELECT id FROM core.regions WHERE code='country-workspace-http') INSERT INTO core.regions(parent_region_id,code,region_type,name_zh_tw,name_en) SELECT id,'privacy-other','operational','他區','Other Region' FROM c RETURNING id"
+      )
+    ).rows[0]!.id;
+    await root.query(
+      "UPDATE identity.onboarding_applications SET website_email='dir-target@example.test' WHERE person_id=$1",
+      [person]
+    );
+    await root.query(
+      "INSERT INTO identity.people(preferred_name,practice_timezone) VALUES('Outside Learner','UTC')"
+    );
+    const outPerson = (
+      await root.query<{ id: string }>(
+        "SELECT id FROM identity.people WHERE preferred_name='Outside Learner'"
+      )
+    ).rows[0]!.id;
+    await root.query(
+      "INSERT INTO core.person_region_assignments(person_id,region_id,assignment_type,valid_from) VALUES($1,$2,'primary',CURRENT_DATE-1)",
+      [outPerson, otherRegion]
+    );
+    await root.query(
+      "INSERT INTO identity.onboarding_applications(platform,external_subject_id,display_name,learner_name,website_email,phone_e164,requested_region_id,status,person_id,decided_at,decided_by_principal_id) VALUES('telegram','999888','Outside Learner','Outside Learner','outside@example.test','+886900000999',$1,'approved',$2,CURRENT_TIMESTAMP,$3)",
+      [otherRegion, outPerson, principal]
+    );
+
+    const coach = await login('coach_admin');
+    expect((await app.inject({ url: '/admin/api/learners', headers: coach })).statusCode).toBe(403);
+
+    const auth = await login('regional_admin', true);
+    const listRes = await app.inject({
+      url: '/admin/api/learners?lang=zh_TW&q=dir-target%40example.test',
+      headers: auth
+    });
+    expect(listRes.statusCode).toBe(200);
+    const body = listRes.json<{
+      total: number;
+      summary: { totalLearners: number; attentionCount: number };
+      entries: Array<{
+        id: string;
+        name: string;
+        email: string | null;
+        privacyStatus: string;
+        notices: string[];
+      }>;
+    }>();
+    expect(body.total).toBe(1);
+    expect(body.summary.totalLearners).toBeGreaterThanOrEqual(1);
+    expect(body.summary.attentionCount).toBeGreaterThanOrEqual(1);
+    expect(body.entries[0]).toMatchObject({
+      id: person,
+      name: 'Confidential learner',
+      email: 'dir-target@example.test',
+      privacyStatus: 'pending',
+      notices: expect.arrayContaining(['privacy_pending'])
+    });
+    expect(body.entries.some((e) => e.id === outPerson)).toBe(false);
+
+    const secret = await gate();
+    await privacyPost({ token: secret, reflectionConsent: false });
+    const afterConsent = (
+      await app.inject({
+        url: '/admin/api/learners?attention=reflection_declined&q=dir-target%40example.test',
+        headers: auth
+      })
+    ).json<{ total: number; entries: Array<{ privacyStatus: string; notices: string[] }> }>();
+    expect(afterConsent.total).toBe(1);
+    expect(afterConsent.entries[0]).toMatchObject({
+      privacyStatus: 'accepted',
+      notices: expect.arrayContaining(['reflection_declined'])
+    });
+  });
+  it('lets super admin edit privacy policy content, syncs /privacy and /privacy-policy, and preserves optimistic lock', async () => {
+    const coach = await login('coach_admin');
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/admin/api/privacy-policy',
+          headers: coach,
+          payload: {
+            version: learnerPrivacyVersion,
+            expectedHash: learnerPrivacyHash,
+            contentZhTw: '# Unauthorized',
+            contentEn: '# Unauthorized',
+            reason: 'Blocked'
+          }
+        })
+      ).statusCode
+    ).toBe(403);
+
+    await root.query('DELETE FROM admin.role_grants WHERE principal_id=$1', [principal]);
+    const superAuth = await login();
+    const initialDoc = (
+      await app.inject({ url: '/admin/api/privacy-policy', headers: superAuth })
+    ).json<{ version: string; hash: string; contentZhTw: string; contentEn: string }>();
+    expect(initialDoc.contentZhTw).toContain('白雁氣功打卡小幫手隱私政策');
+
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/admin/api/privacy-policy',
+          headers: superAuth,
+          payload: {
+            version: initialDoc.version,
+            expectedHash: 'f'.repeat(64),
+            contentZhTw: '# Stale',
+            contentEn: '# Stale',
+            reason: 'Stale edit'
+          }
+        })
+      ).statusCode
+    ).toBe(409);
+
+    const updatedZh = '# 更新後白雁氣功隱私政策\n\n請查看最新條款說明。';
+    const updatedEn = '# Updated Baiyin Privacy Policy\n\nPlease review the updated terms.';
+    const saveRes = await app.inject({
+      method: 'POST',
+      url: '/admin/api/privacy-policy',
+      headers: superAuth,
+      payload: {
+        version: initialDoc.version,
+        expectedHash: initialDoc.hash,
+        contentZhTw: updatedZh,
+        contentEn: updatedEn,
+        reason: 'Update published policy text'
+      }
+    });
+    expect(saveRes.statusCode).toBe(200);
+    const savedDoc = saveRes.json<{ version: string; hash: string; active: boolean }>();
+    expect(savedDoc.hash).not.toBe(initialDoc.hash);
+
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: '/admin/api/privacy-policy/publish',
+          headers: superAuth,
+          payload: {
+            version: savedDoc.version,
+            hash: savedDoc.hash,
+            reason: 'Publish updated policy'
+          }
+        })
+      ).statusCode
+    ).toBe(200);
+
+    const publicZh = await app.inject('/privacy-policy');
+    expect(publicZh.statusCode).toBe(200);
+    expect(publicZh.body).toContain('更新後白雁氣功隱私政策');
+
+    const publicEn = await app.inject('/privacy-policy?lang=en');
+    expect(publicEn.statusCode).toBe(200);
+    expect(publicEn.body).toContain('Updated Baiyin Privacy Policy');
+
+    const learnerPage = await app.inject('/privacy?platform=telegram&lang=zh_TW');
+    expect(learnerPage.statusCode).toBe(200);
+    expect(learnerPage.body).toContain('更新後白雁氣功隱私政策');
+
+    const secret = await gate();
+    const acceptRes = await post('/learner/privacy/accept', {
+      platform: 'telegram',
+      token: secret,
+      version: savedDoc.version,
+      hash: savedDoc.hash,
+      locale: 'zh_TW',
+      accepted: true,
+      reflectionConsent: true
+    });
+    expect(acceptRes.statusCode).toBe(200);
   });
 });
