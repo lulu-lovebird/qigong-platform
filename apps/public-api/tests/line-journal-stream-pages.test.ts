@@ -341,7 +341,13 @@ describe('LINE portrait journal stream interaction', () => {
       '.line-feed-time{display:flex;align-items:center;flex-wrap:wrap;'
     );
     expect(card.children.some((n) => n.tag === 'details')).toBe(true);
-    expect(flatten(card)).toContain(data.entries[0]!.practiceNote);
+    const note = [...data.entries[0]!.practiceNote];
+    expect(card.children.find((n) => n.className === 'line-feed-note')?.textContent).toBe(
+      note.slice(0, 160).join('') + '…'
+    );
+    expect(card.children.find((n) => n.tag === 'details')?.children[1]?.textContent).toBe(
+      note.slice(160).join('')
+    );
     expect(card.children.some((n) => n.tag === 'img')).toBe(false);
   });
   it('shows empty and rejects a non-advancing cursor without endlessly polling', async () => {
