@@ -42,7 +42,9 @@ const nfcNavLabels: Record<AdminLocale, Record<string, string>> = {
     fieldSchedule: '團練場出席管理',
     attendance: '團練場出席管理',
     venueWeekendAttendance: '團練場出席管理 · 週末出席報表',
-    venueLearnerAttendance: '團練場出席管理 · 學員出席歷程'
+    venueLearnerAttendance: '團練場出席管理 · 學員出席歷程',
+    navGuidance: '練功指引管理',
+    guidance: '練功指引管理'
   },
   zh_CN: {
     navFieldSchedule: '团练场出席管理 · 场地设置',
@@ -52,7 +54,9 @@ const nfcNavLabels: Record<AdminLocale, Record<string, string>> = {
     fieldSchedule: '团练场出席管理',
     attendance: '团练场出席管理',
     venueWeekendAttendance: '团练场出席管理 · 周末出席报表',
-    venueLearnerAttendance: '团练场出席管理 · 学员出席历程'
+    venueLearnerAttendance: '团练场出席管理 · 学员出席历程',
+    navGuidance: '练功指引管理',
+    guidance: '练功指引管理'
   },
   en: {
     navFieldSchedule: 'Group Practice Attendance · Venues',
@@ -215,7 +219,7 @@ export const renderAdminShell = (
 <style>
 ${adminBrandStyles}
 ${adminLayoutStyles}
-</style></head><body><a class="skip" href="#main">${text.skip}</a><div class="shell"><aside class="sidebar"><div class="brand"><div class="brand-title">${renderAdminLogo(locale)}<span class="brand-title-text">${text.brand}</span></div><small>${text.brandSubtitle}</small></div>${languageSwitcher}<details id="admin-nav-disclosure" class="nav-disclosure" open><summary>${text.navigation}<span>${pageLabel}</span></summary><nav id="admin-navigation" aria-label="${text.navigation}">${navigationMarkup}${suiteNavigation}</nav></details><button id="logout" type="button">${text.logout}</button></aside>
+</style></head><body><a class="skip" href="#main">${text.skip}</a><div class="shell"><aside class="sidebar"><div class="brand"><div class="brand-title">${renderAdminLogo(locale)}<span class="brand-title-text">${text.brand}</span></div><small>${text.brandSubtitle}</small></div><details id="admin-nav-disclosure" class="nav-disclosure" open><summary>${text.navigation}<span>${pageLabel}</span></summary><nav id="admin-navigation" aria-label="${text.navigation}">${navigationMarkup}${suiteNavigation}</nav></details>${languageSwitcher}<button id="logout" type="button">${text.logout}</button></aside>
 <div class="workspace"><header><div><h1>${pageLabel}</h1><span class="muted">${text.scope}</span></div></header><div id="main">${content}</div><footer>Developed with ❤️ by Bean, Bird &amp; Badminton Tech Consulting</footer></div></div>
 <script>
 (() => {

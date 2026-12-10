@@ -251,25 +251,37 @@ describe('administrator language navigation placement', () => {
     ['methods', 'en'],
     ['review', 'zh_TW'],
     ['review', 'en']
-  ] as const)('places %s language controls above the navigation in %s', (page, locale) => {
-    const html = page === 'review' ? renderReviewPage(locale) : renderAdminDashboard(page, locale);
-    const sidebar = html.match(/<aside class="sidebar">([\s\S]*?)<\/aside>/)?.[1];
-    const header = html.match(/<header>([\s\S]*?)<\/header>/)?.[1];
-    if (!sidebar || !header) throw new Error('Missing sidebar or workspace header');
-    const languages = sidebar.indexOf('class="languages"');
-    expect(languages).toBeGreaterThan(sidebar.indexOf('class="brand"'));
-    expect(languages).toBeLessThan(sidebar.indexOf('<nav'));
-    expect(sidebar.indexOf('</div>', languages)).toBeLessThan(sidebar.indexOf('<nav'));
-    expect(sidebar).toContain('id="admin-language"');
-    expect(sidebar).toContain(
-      'value="' + locale + '" lang="' + (locale === 'en' ? 'en' : 'zh-Hant') + '" selected'
-    );
-    expect(html.match(/id="admin-language"/g)).toHaveLength(1);
-    expect(sidebar.indexOf('id="logout"')).toBeGreaterThan(sidebar.indexOf('</nav>'));
-    expect(header).not.toContain('class="languages"');
-    expect(header).not.toContain('id="logout"');
-    expect(html).toContain('@media(max-width:760px)');
-    expect(html).toContain('.sidebar .languages select:focus-visible');
+  ] as const)(
+    'places %s language controls below the navigation and above logout in %s',
+    (page, locale) => {
+      const html =
+        page === 'review' ? renderReviewPage(locale) : renderAdminDashboard(page, locale);
+      const sidebar = html.match(/<aside class="sidebar">([\s\S]*?)<\/aside>/)?.[1];
+      const header = html.match(/<header>([\s\S]*?)<\/header>/)?.[1];
+      if (!sidebar || !header) throw new Error('Missing sidebar or workspace header');
+      const languages = sidebar.indexOf('class="languages"');
+      expect(languages).toBeGreaterThan(sidebar.indexOf('</nav>'));
+      expect(languages).toBeLessThan(sidebar.indexOf('id="logout"'));
+      expect(sidebar.indexOf('</div>', languages)).toBeLessThan(sidebar.indexOf('id="logout"'));
+      expect(sidebar).toContain('id="admin-language"');
+      expect(sidebar).toContain(
+        'value="' + locale + '" lang="' + (locale === 'en' ? 'en' : 'zh-Hant') + '" selected'
+      );
+      expect(html.match(/id="admin-language"/g)).toHaveLength(1);
+      expect(sidebar.indexOf('id="logout"')).toBeGreaterThan(sidebar.indexOf('</nav>'));
+      expect(header).not.toContain('class="languages"');
+      expect(header).not.toContain('id="logout"');
+      expect(html).toContain('@media(max-width:760px)');
+      expect(html).toContain('.sidebar .languages select:focus-visible');
+    }
+  );
+  it.each([
+    ['zh_TW', '練功指引管理'],
+    ['zh_CN', '练功指引管理'],
+    ['en', 'Practice Guidance Management']
+  ] as const)('renders localized practice guidance nav label in %s', (locale, expected) => {
+    const html = renderAdminDashboard('overview', locale);
+    expect(html).toContain('>' + expected + '</a>');
   });
 });
 

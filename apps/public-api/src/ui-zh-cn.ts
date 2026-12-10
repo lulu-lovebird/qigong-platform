@@ -1391,6 +1391,7 @@ export const simplifiedUiPhrases: Readonly<Record<string, string>> = Object.free
   陽和充盈: '阳和充盈',
   隱私: '隐私',
   隱私政策: '隐私政策',
+  隱私權政策管理: '隐私权政策管理',
   隱私聯絡窗口: '隐私联络窗口',
   隱私與同意說明: '隐私与同意说明',
   隱藏學員端分享: '隐藏学员端分享',

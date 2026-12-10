@@ -3,11 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { withRequestContext, type Pool, type PoolClient } from '@qigong/database';
 import { z } from 'zod';
 import { learnerLocale, type LearnerLocale } from './learner-locale.js';
-import {
-  learnerPrivacyHash,
-  learnerPrivacyVersion,
-  learnerPrivacyContact
-} from './learner-privacy-policy.js';
+import { learnerPrivacyHashFor, learnerPrivacyContact } from './learner-privacy-policy.js';
 import { learnerPrivacyTexts } from './learner-privacy-locale.js';
 import { renderLearnerPrivacyPage } from './learner-privacy-pages.js';
 export const privacyPlatform = z.enum(['telegram', 'line', 'whatsapp']);
@@ -16,6 +12,11 @@ export const privacyNoticeSchema = z.object({
   version: z.string(),
   hash: z.string().regex(/^[0-9a-f]{64}$/),
   active: z.boolean()
+});
+export const privacyDocumentSchema = privacyNoticeSchema.extend({
+  contentZhTw: z.string().min(1),
+  contentEn: z.string().min(1),
+  updatedAt: z.string().nullable().optional()
 });
 const privacyGateSchema = z.object({
   active: z.boolean(),
@@ -77,6 +78,14 @@ export const registerLearnerPrivacyRoutes = (app: FastifyInstance, pool: Pool) =
         )
       ).rows[0]?.data
     );
+  const document = async (requestId: string) =>
+    privacyDocumentSchema.parse(
+      (
+        await withRequestContext(pool, 'qigong_api_runtime', { requestId }, (c) =>
+          c.query<{ data: unknown }>('SELECT platform.privacy_document() data')
+        )
+      ).rows[0]?.data
+    );
   app.get('/learner/privacy/notice', async (request, reply) => {
     reply.header('cache-control', 'no-store');
     try {
@@ -99,8 +108,13 @@ export const registerLearnerPrivacyRoutes = (app: FastifyInstance, pool: Pool) =
       .safeParse(request.query);
     if (!input.success) return reply.code(400).send({ error: 'invalid_privacy_query' });
     try {
-      const current = await notice(request.id);
-      if (current.hash !== learnerPrivacyHash || current.version !== learnerPrivacyVersion)
+      const current = await document(request.id);
+      const expectedHash = learnerPrivacyHashFor(
+        current.version,
+        current.contentZhTw,
+        current.contentEn
+      );
+      if (current.hash !== expectedHash)
         return reply.code(503).send({ error: 'privacy_document_mismatch' });
       return reply
         .header(
@@ -112,7 +126,8 @@ export const registerLearnerPrivacyRoutes = (app: FastifyInstance, pool: Pool) =
           renderLearnerPrivacyPage(
             learnerLocale(input.data.lang),
             input.data.platform,
-            current.active
+            current.active,
+            current
           )
         );
     } catch {
@@ -140,8 +155,6 @@ export const registerLearnerPrivacyRoutes = (app: FastifyInstance, pool: Pool) =
       .safeParse(request.body);
     if (!input.success) return reply.code(400).send({ error: 'invalid_privacy_acceptance' });
     const v = input.data;
-    if (v.version !== learnerPrivacyVersion || v.hash !== learnerPrivacyHash)
-      return reply.code(409).send({ error: 'privacy_policy_conflict' });
     try {
       return z
         .object({ accepted: z.literal(true), version: z.string(), reflectionConsent: z.boolean() })

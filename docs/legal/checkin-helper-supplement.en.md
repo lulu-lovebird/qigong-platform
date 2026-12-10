@@ -1,58 +1,56 @@
-# Baiyin Qigong Check-in Helper: Supplemental Use and Sharing Notice
+# Baiyin Qigong Check-in Helper Privacy Policy
 
-Version: baiyin-checkin-supplement-v1
-The policy reading page states whether this notice is published. Before publication it is for review only and does not activate new production rules.
+Operator: 白雁時尚氣功. Service brand: Baiyin Qigong (白雁氣功).
+Document updated: December 6, 2026.
 
-## Relationship to existing policies
+This policy covers our LINE chatbot, Telegram bot, WhatsApp helper, and the application, practice, reflection and history pages they open. Baiyin Qigong is your contact for learner applications, reviews and privacy requests. [How to request data deletion](#data-deletion).
 
-This supplement covers the Check-in Helper's data processing and community use. It supplements the Baiyin website privacy policy and the terms applicable to course enrollment. It does not replace those policies, applicable law, or learner data rights.
+## 1. Who the service is for
 
-Website privacy policy: https://app.getterms.io/view/4ZncR/privacy/en-us
-The referenced page states that it was last updated on May 16, 2025. The operator is determined by that policy and the actual Baiyin operating arrangements, not automatically by the source-code developer.
+The helper is for people enrolled in Baiyin Qigong courses whose eligibility has been verified. It lets learners record practice, view progress, receive guidance and choose whether to share reflections. Before approval, you may still read this policy, apply for access or exercise your privacy rights. Applying does not grant access to learner content.
 
-## Purpose and eligibility
+This policy supplements the [Baiyin website privacy policy](https://app.getterms.io/view/4ZncR/privacy/en-us). It does not replace that policy, applicable law or your rights. Signing a course agreement does not, by itself, authorize publication of reflections, location access, proactive WhatsApp notifications or external access to your data. Features that require a separate notice or choice use the notice and choices presented when you use them.
 
-Check-ins, reflection sharing, achievement boards and honorary badges encourage sustained practice among Baiyin learners. This is a community service, not a private diary or a medical diagnosis or treatment service.
+## 2. Information we process and why
 
-Read and explicitly accept this notice before using ordinary learner features, including after material updates. Acceptance does not approve learner eligibility; authorized Baiyin staff must still verify it. You may read policies and contact the privacy representative without accepting or while ineligible, and retain applicable data rights.
+- **Application and verification:** We use the name, website registration email, phone number and region you provide, along with your source-platform identifier and nickname, to verify eligibility, review your application and communicate the result.
+- **Practice records:** Practice dates, time zone, methods, late entries and corrections let us maintain records and provide receipts, calendars, totals, streaks, rankings, badges and daily guidance.
+- **Reflections and feelings:** Both are optional. You can record methods without a reflection. Do not enter medical records, diagnoses, another person’s information or unnecessary contact details. The helper does not provide medical diagnosis or treatment.
+- **Messages and service operation:** We may process messages or commands, platform message identifiers, notification status, necessary session cookies, and security, consent and audit records to respond, provide private links or receipts, maintain sessions, prevent misuse and troubleshoot problems.
+- **Venue attendance:** Only where a platform and venue support it, and only if you choose on-site check-in, the page requests your location for that check-in to check the venue boundary and record attendance. Ordinary daily practice check-in does not require GPS.
 
-## Data and default sharing
+A platform identifier is not necessarily your chosen handle. We do not merge accounts across platforms solely because names, nicknames, emails or phone numbers match.
 
-Necessary information may include platform identification, enrollment and region information, practice dates, timezones, methods, consent versions, and security and audit records. Enrollment and contact details are not included in the learner feed.
+## 3. Who can see your information
 
-New check-ins created after acceptance share their date, methods, reflection and feeling selections by default with eligible Check-in Helper learners and authorized staff across regions. This is not publication to the general internet. Derived totals, streaks, rankings and badges appear within the scope stated by each feature.
+Application and contact details do not appear on learner leaderboards or reflection cards. Staff access depends on role, region and authorization. Bean, Bird & Badminton Tech Consulting provides the technology; Baiyin Qigong, not the system provider, is the primary contact for learners and privacy requests.
 
-Use nicknames or masked labels rather than automatically publishing legal names, email addresses, phone numbers or platform identity IDs. Familiar readers may nevertheless recognize an author from content or practice information; complete anonymity is not guaranteed. Do not disclose another person's data without appropriate permission or impersonate someone else.
+**Application review:** Solely to review your application, the system may send your name, phone, email, source-platform nickname, verified platform identifier and requested region to authorized reviewers who explicitly opted in, using their private Telegram cloud chats. These are not end-to-end encrypted Secret Chats. Reviewers must not forward or reuse the information. We cannot guarantee recall of copies already delivered or forwarded.
 
-Reflections and feelings are optional. Avoid medical records, diagnoses, contact details or unnecessary sensitive information. If voluntarily providing health-related reflections or feelings, separately and explicitly consent to processing and sharing such information for these service purposes; ordinary acceptance alone is not sensitive-information consent.
+**Learner sharing:** Where a field says that reflections are shared with learners, submitting a new reflection can make it visible to other eligible learners without a separate Publish step. Depending on the feature, they may also see your nickname, practice date and region, methods, selected feelings and practice statistics. Leave that field blank if you do not wish to share. Publishing this policy does not make older private reflections visible.
 
-Corrections to new shared entries update their learner-visible content. The check-in page must continue to show the sharing scope. Editing a withdrawn entry does not automatically republish it; republishing requires confirmation.
+Rankings, badges and statistics are shown within the scope stated on the page. Chat receipts may include a summary, achievements and guidance, but not the text of a private reflection. Sharing within the learner community is not publication on the open internet. Someone who knows you may nevertheless recognize you. You may manage or withdraw shares on supported pages, but cannot recall screenshots or copies others already hold. This policy does not authorize selling learner data, using it for advertising or AI model training, or allowing arbitrary external systems to read it.
 
-Acceptance does not publish previously private entries, and editing an old private entry does not publish it. Sharing old content requires separate preview and confirmation.
+## 4. Differences between chat platforms
 
-Acceptance does not authorize general public access, advertising, sale of personal data, LLM/AI training or arbitrary partner-system access. External sharing requires separate permission and credentials. WhatsApp decision-notification consent and STOP withdrawal remain separate.
+- **LINE:** The helper uses LINE identity verification, an official account and LIFF web pages. In supported chat contexts, a receipt can be sent back to the original chat. Saving a check-in and delivering its receipt are separate events.
+- **Telegram:** The bot or Mini App uses account verification information supplied by Telegram to respond to commands, open check-in pages and send receipts. Do not forward your private links.
+- **WhatsApp:** We use Meta WhatsApp Cloud API to receive commands and provide private links and service replies. With your separate agreement we may send application decisions using notification templates. Reply **STOP** or 停止通知 to opt out. This does not delete data. Do not remember your login on shared devices; sign out when finished.
 
-## Suspension and removal of eligibility
+Chat platforms also process accounts and messages under their own policies. Deleting a chat, blocking a bot or opting out of notifications does not automatically delete application or check-in records held by the helper.
 
-Appropriately scoped administrators may suspend eligibility following a course pause, withdrawal or loss of qualification. Suspension is not deletion of the account or all historical data, and must not automatically affect independent applications on other platforms or administrator grants.
+## 5. Service providers, international processing, security and retention
 
-Suspended learners cannot read others' content, check in or publish new content. Existing links and direct API calls are also restricted. Their historical shares are hidden from other learners; previously viewed, copied or captured content cannot be recalled.
+We use cloud hosting and network security services. The helper’s main service host is in Singapore. Depending on the chat platform you choose and the operations of relevant service providers, your data may also be processed outside your place of residence. We use identity verification, access controls and audit measures. No service is entirely free of risk.
 
-Authorized staff may retain access to history within their permissions, necessary purposes and retention rules. Staff access to shared history does not turn old private reflections into globally readable content; existing role and regional restrictions still apply to private entries.
+We retain information only as needed to provide the service, handle applications and disputes, maintain security and audit records, or comply with legal obligations. When these purposes end and there is no other lawful reason to retain it, we delete or anonymize it as applicable. Suspension, withdrawal from a course or loss of eligibility restricts access; it is not the same as deleting historical records.
 
-## Rights, retention and security
+## 6. Access, correction, withdrawal and deletion requests {#data-deletion}
 
-Retention follows the website policy, necessary service purposes and applicable law. This supplement does not permit indefinite retention or remove applicable correction, withdrawal, restriction or deletion rights. Suspending eligibility differs from requesting account/data deletion. Deletion requests follow the original policy's applicable deadlines and exceptions, including its 30-day deletion provision where applicable.
+1. No login is required. Email the privacy contact, **邱伶婷**, at [eqibaiyin@gmail.com](mailto:eqibaiyin@gmail.com) with the subject “Check-in Helper data request”.
+2. Tell us which platform you used (LINE, Telegram or WhatsApp) and what you want us to do, such as delete your account and practice records, provide access, correct information, withdraw a share or restrict processing. Do not send passwords, verification codes, private login links or access tokens.
+3. We will take reasonable steps necessary to verify your identity and explain how the request affects check-ins, history, rankings or badges. Under the website policy, where the account-deletion provision applies, we delete personal information **within 30 days after account deletion**. If a specific legal retention exception applies, we will explain it. Copies in third-party chats, screenshots or forwarded messages may be outside our ability to delete.
 
-Contact the privacy representative for requests; identity verification may be required. Explain necessary record, audit or backup exceptions and their handling. Staff access to history is not a blanket reason to refuse deletion requests.
+## 7. Policy changes
 
-This deployment uses a DigitalOcean server in Singapore and Cloudflare proxy services. Enabled chatbot platforms also process relevant information. Describe backup and other processor arrangements according to actual operations rather than importing unrelated website analytics or advertising purposes.
-
-Identity verification, scoped access and appropriate safeguards are used, but zero risk or prevention of copying by authorized readers cannot be guaranteed. Use community content only for the stated purposes; do not redistribute it externally without appropriate author permission.
-
-## Contact and changes
-
-Privacy contact: 邱伶婷
-Email: eqibaiyin@gmail.com
-
-Material changes to audiences, fields or purposes require notice and appropriate renewed consent. Record version, document hash, time, language and verified platform identity; do not claim to prove that a user read every word.
+This page shows its update date. We will notify learners of material changes to purposes, audiences or processing, and seek fresh consent where needed. Reading this page does not create a consent record. Earlier course agreements and applications will not be marked as acceptance of a new policy.

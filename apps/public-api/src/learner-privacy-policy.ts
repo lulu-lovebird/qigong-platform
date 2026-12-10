@@ -15,8 +15,12 @@ const documents = {
     'utf8'
   )
 };
-export const learnerPrivacyHash = createHash('sha256')
-  .update(JSON.stringify({ version: learnerPrivacyVersion, ...documents }))
-  .digest('hex');
+export const learnerPrivacyHashFor = (version: string, zh: string, en: string): string =>
+  createHash('sha256').update(JSON.stringify({ version, zh, en })).digest('hex');
+export const learnerPrivacyHash = learnerPrivacyHashFor(
+  learnerPrivacyVersion,
+  documents.zh,
+  documents.en
+);
 export const learnerPrivacyDocument = (locale: LearnerLocale): string =>
   locale === 'en' ? documents.en : documents.zh;

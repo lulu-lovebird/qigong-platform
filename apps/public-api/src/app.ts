@@ -111,7 +111,9 @@ export const whatsappAuthorNamesMigrationVersion = '0071_whatsapp_author_names.s
 export const websiteReportingPhaseAMigrationVersion = '0072_website_reporting_phase_a.sql';
 export const practiceMinutesStatsMigrationVersion = '0073_practice_minutes_stats.sql';
 export const whatsappCommunityNotesMigrationVersion = '0074_whatsapp_community_notes.sql';
-export const maximumMigrationVersion = whatsappCommunityNotesMigrationVersion;
+export const adminLearnerDirectoryMigrationVersion = '0075_admin_learner_directory.sql';
+export const editablePrivacyPolicyMigrationVersion = '0076_editable_privacy_policy.sql';
+export const maximumMigrationVersion = editablePrivacyPolicyMigrationVersion;
 const isBadgeOrProfileSchema = (version: string | null) =>
   version === practiceBadgeReceiptsMigrationVersion ||
   version === lineProfileChangeOnlyMigrationVersion ||
@@ -121,6 +123,8 @@ const isBadgeOrProfileSchema = (version: string | null) =>
   version === whatsappAuthorNamesMigrationVersion ||
   version === websiteReportingPhaseAMigrationVersion ||
   version === practiceMinutesStatsMigrationVersion ||
+  version === whatsappCommunityNotesMigrationVersion ||
+  version === adminLearnerDirectoryMigrationVersion ||
   version === maximumMigrationVersion;
 const telegramLearnerReviewMigrationVersion = '0059_telegram_learner_review.sql';
 const defaultOffMigrationVersions = new Set([
@@ -151,6 +155,8 @@ const defaultOffMigrationVersions = new Set([
   whatsappAuthorNamesMigrationVersion,
   websiteReportingPhaseAMigrationVersion,
   practiceMinutesStatsMigrationVersion,
+  whatsappCommunityNotesMigrationVersion,
+  adminLearnerDirectoryMigrationVersion,
   maximumMigrationVersion
 ]);
 // HTTP error classes can inherit status/message data (unlike log diagnostics,
@@ -705,7 +711,7 @@ export const buildApp = ({
     waVenue?.enabled === true
   );
   registerLearnerHelpPages(app);
-  registerPublicPrivacyPage(app);
+  registerPublicPrivacyPage(app, pool);
   registerLearnerPrivacyRoutes(app, pool);
   registerExternalJournalRoutes(app, pool);
   registerGuidanceImageRoutes(app, pool);
