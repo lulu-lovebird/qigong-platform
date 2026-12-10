@@ -1,11 +1,5 @@
 import { lineLoginScript } from './application-page.js';
-import {
-  htmlLocale,
-  isLocale,
-  languageOptions,
-  resolveLocale,
-  type Locale
-} from './ui-localization.js';
+import { htmlLocale, isLocale, resolveLocale, type Locale } from './ui-localization.js';
 
 export interface VenueHistoryEntry {
   readonly lang: Locale;
@@ -101,12 +95,6 @@ export const venueHistoryUrl = (entry: VenueHistoryEntry): string => {
   if (entry.explicitLang !== false) query.set('lang', entry.lang);
   return path + (query.size ? '?' + query.toString() : '');
 };
-const escapeHtml = (value: string) =>
-  value.replace(
-    /[&<>"']/g,
-    (char) =>
-      ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char
-  );
 const scriptJson = (value: unknown) =>
   JSON.stringify(value)
     .replaceAll('<', '\\u003c')
@@ -117,11 +105,8 @@ const scriptJson = (value: unknown) =>
 const texts = {
   zh_TW: {
     title: '我的團練紀錄',
-    settings: '篩選與設定',
     about: '紀錄說明',
-    view: '紀錄類別',
     formal: '正式出席',
-    test: '異地測試，未計入正式出席',
     unit: '次',
     shortDays: '出席日數',
     shortMonth: '月份次數・所有場地',
@@ -129,20 +114,12 @@ const texts = {
     allVenues: '所有場地',
     recent: '最近 {n} 筆',
     filtered: '此篩選已載入 {n} 筆',
-    testLoaded: '本頁 {n} 筆測試，不計正式',
     sheet: '貼紙第 {n} 頁',
     pageLoaded: '本頁 {n} 筆',
     stamp: '出席貼紙',
-    testStamp: '測試貼紙',
     stampHelp:
       '每筆出席一枚貼紙，同日不同場地分別計次；點選貼紙可展開完整明細。每頁最多 20 筆，由新到舊，並非生涯第一張卡，沒有配額或獎勵。',
     intro: '登入後僅查詢本人出席紀錄，不需要定位；團練出席與日課分開計算。',
-    language: '介面語言',
-    languageFailed: '語言設定失敗，請稍後再試。',
-    month: '月份（選填）',
-    venue: '場地代碼（選填）',
-    filters: '留白查詢所有月份／場地。場地請輸入完整代碼；這不是全部場地清單，可向老師確認代碼。',
-    apply: '套用篩選',
     total: '累計正式出席（所有場地）',
     welcome: '尚無正式出席，歡迎到場團練。',
     days: '累計出席日數（場地當地日期去重）',
@@ -165,11 +142,8 @@ const texts = {
   },
   zh_CN: {
     title: '我的团练记录',
-    settings: '筛选与设置',
     about: '记录说明',
-    view: '记录类别',
     formal: '正式出席',
-    test: '异地测试，未计入正式出席',
     unit: '次',
     shortDays: '出席日数',
     shortMonth: '月份次数・所有场地',
@@ -177,20 +151,12 @@ const texts = {
     allVenues: '所有场地',
     recent: '最近 {n} 笔',
     filtered: '此筛选已加载 {n} 笔',
-    testLoaded: '本页 {n} 笔测试，不计正式',
     sheet: '贴纸第 {n} 页',
     pageLoaded: '本页 {n} 笔',
     stamp: '出席贴纸',
-    testStamp: '测试贴纸',
     stampHelp:
       '每笔出席一枚贴纸，同日不同场地分别计次；点选贴纸可展开完整明细。每页最多 20 笔，由新到旧，并非生涯第一张卡，没有配额或奖励。',
     intro: '登录后仅查询本人出席记录，不需要定位；团练出席与日课分开计算。',
-    language: '界面语言',
-    languageFailed: '语言设置失败，请稍后重试。',
-    month: '月份（选填）',
-    venue: '场地代码（选填）',
-    filters: '留白查询所有月份／场地。场地请输入完整代码；这不是全部场地清单，可向老师确认代码。',
-    apply: '应用筛选',
     total: '累计正式出席（所有场地）',
     welcome: '尚无正式出席，欢迎到场团练。',
     days: '累计出席日数（场地当地日期去重）',
@@ -213,11 +179,8 @@ const texts = {
   },
   en: {
     title: 'My group practice history',
-    settings: 'Filters & settings',
     about: 'About these records',
-    view: 'Record type',
     formal: 'Formal attendance',
-    test: 'Distance test, not formal attendance',
     unit: 'visits',
     shortDays: 'Attendance days',
     shortMonth: 'Month visits · all venues',
@@ -225,22 +188,13 @@ const texts = {
     allVenues: 'All venues',
     recent: 'Latest {n} records',
     filtered: '{n} records loaded for these filters',
-    testLoaded: '{n} tests on this page, not formal attendance',
     sheet: 'Sticker page {n}',
     pageLoaded: '{n} records on this page',
     stamp: 'Attendance sticker',
-    testStamp: 'Test sticker',
     stampHelp:
       'One sticker per attendance, including separate visits to different venues on the same day. Select a sticker for full details. Up to 20 records per page, newest first, not your first lifetime card. No quota or rewards.',
     intro:
       'Sign in to view only your own attendance. No location is requested. Attendance is separate from daily practice.',
-    language: 'Language',
-    languageFailed: 'Language could not be saved. Please retry.',
-    month: 'Month (optional)',
-    venue: 'Venue code (optional)',
-    filters:
-      'Leave blank for all months / venues. Enter the full venue code; this is not a complete venue list. Ask your teacher for the code.',
-    apply: 'Apply filters',
     total: 'Lifetime formal attendance (all venues)',
     welcome: 'No formal attendance yet. Welcome to group practice.',
     days: 'Lifetime attendance days (unique venue-local dates)',
@@ -283,16 +237,11 @@ ${
   entry
     ? `<section id="history-card" class="venue-card" hidden aria-label="${t.title}">
 <section id="history-totals" hidden aria-label="${t.total}"><dl class="hero"><dt>${t.total}</dt><dd><span id="history-count" class="count"></span> <span class="count-unit">${t.unit}</span></dd></dl><dl class="metrics"><div><dt aria-label="${t.days}">${t.shortDays}</dt><dd id="history-days"></dd></div><div><dt aria-label="${t.monthCount}">${t.shortMonth}<br><span id="history-month-period"></span></dt><dd id="history-month-count"></dd></div></dl></section>
-<p id="history-test-label" hidden>${t.test}</p><p id="history-scope"></p><p id="history-sheet"></p><p id="history-empty" hidden>${t.empty}</p>
+<p id="history-scope"></p><p id="history-sheet"></p><p id="history-empty" hidden>${t.empty}</p>
 <div id="history-blank-slots" class="stamp-grid empty-stamps" aria-hidden="true" hidden></div>
 <ul id="history-entries" class="stamp-grid" aria-label="${t.stamp}"></ul><p id="history-page"></p><nav class="card-nav" aria-label="${t.page}"><button id="history-previous" type="button" disabled>${t.previous}</button><button id="history-next" type="button" disabled>${t.next}</button></nav>
 <details><summary>${t.about}</summary><p>${t.intro}</p><p>${t.stampHelp}</p><p>${t.monthNote}</p></details></section>
-<button id="history-retry" type="button" hidden disabled>${t.retry}</button>
-<details class="filters-panel" id="history-settings"><summary>${t.settings}</summary><label for="history-language">${t.language}</label><select id="history-language" disabled>${languageOptions(lang)}</select>
-<label for="history-view">${t.view}</label><select id="history-view" disabled><option value="formal">${t.formal}</option><option value="test">${t.test}</option></select>
-<form id="history-filters"><label for="history-month">${t.month}</label><input id="history-month" type="month" min="0001-01" max="9999-12" value="${escapeHtml(entry.month ?? '')}" disabled>
-<label for="history-venue">${t.venue}</label><input id="history-venue" type="text" maxlength="64" value="${escapeHtml(entry.venue ?? '')}" autocapitalize="none" spellcheck="false" aria-describedby="history-filter-help" disabled>
-<p id="history-filter-help">${t.filters}</p><button id="history-apply" type="submit" disabled>${t.apply}</button></form></details>`
+<button id="history-retry" type="button" hidden disabled>${t.retry}</button>`
     : ''
 }
 <a href="/line/checkin?lang=${lang}" referrerpolicy="no-referrer">${t.daily}</a>
@@ -303,34 +252,33 @@ ${
 ${lineLoginScript(liffId, lang, canonical, { explicitLocale: entry.explicitLang === false ? null : lang })}
 const historyText=${scriptJson(t)},historyInitial=${scriptJson(entry)},historyCanonical=${scriptJson(canonical)},historyLocale=${scriptJson(htmlLocale(lang))};
 const get=id=>document.getElementById('history-'+id);
-const main=get('main'),status=get('status'),language=get('language'),form=get('filters'),month=get('month'),venue=get('venue'),apply=get('apply'),totals=get('totals'),entries=get('entries'),previous=get('previous'),next=get('next'),retry=get('retry');
-let ready=false,busy=false,hasMore=false,page=historyInitial.page||1,activeMonth=historyInitial.month||'',activeVenue=historyInitial.venue||'';
-const canonicalUrl=selectedLocale=>{const target=new URL(historyCanonical,location.href);target.search='';if(activeMonth)target.searchParams.set('month',activeMonth);if(activeVenue)target.searchParams.set('venue',activeVenue);if(page!==1)target.searchParams.set('page',String(page));if(selectedLocale||historyInitial.explicitLang!==false)target.searchParams.set('lang',selectedLocale||historyInitial.lang);return target.pathname+target.search;};
-const view=get('view');
-const controls=()=>{for(const node of [language,month,venue,apply,view])node.disabled=busy||!ready;previous.disabled=busy||!ready||page<=1;next.disabled=busy||!ready||!hasMore;retry.disabled=busy;main.setAttribute('aria-busy',String(busy));};
-const clear=()=>{entries.replaceChildren();get('blank-slots').replaceChildren();get('blank-slots').hidden=true;status.setAttribute('data-state','visible');get('card').hidden=true;totals.hidden=true;get('test-label').hidden=true;get('empty').hidden=true;status.hidden=false;for(const id of ['count','days','month-count','month-period','page','scope','sheet'])get(id).textContent='';hasMore=false;};
+const main=get('main'),status=get('status'),totals=get('totals'),entries=get('entries'),previous=get('previous'),next=get('next'),retry=get('retry');
+let ready=false,busy=false,hasMore=false,page=historyInitial.page||1;
+const activeMonth=historyInitial.month||'',activeVenue=historyInitial.venue||'';
+const canonicalUrl=()=>{const target=new URL(historyCanonical,location.href);target.search='';if(activeMonth)target.searchParams.set('month',activeMonth);if(activeVenue)target.searchParams.set('venue',activeVenue);if(page!==1)target.searchParams.set('page',String(page));if(historyInitial.explicitLang!==false)target.searchParams.set('lang',historyInitial.lang);return target.pathname+target.search;};
+const controls=()=>{previous.disabled=busy||!ready||page<=1;next.disabled=busy||!ready||!hasMore;retry.disabled=busy;main.setAttribute('aria-busy',String(busy));};
+const clear=()=>{entries.replaceChildren();get('blank-slots').replaceChildren();get('blank-slots').hidden=true;status.setAttribute('data-state','visible');get('card').hidden=true;totals.hidden=true;get('empty').hidden=true;status.hidden=false;for(const id of ['count','days','month-count','month-period','page','scope','sheet'])get(id).textContent='';hasMore=false;};
 const fail=message=>{clear();status.textContent=message;retry.hidden=false;retry.textContent=ready?historyText.retry:historyText.reopen;};
 const integer=value=>Number.isSafeInteger(value)&&value>=0;
 const text=(value,max)=>typeof value==='string'&&value.length>0&&value.length<=max;
 const validDate=value=>text(value,10)&&/^(?!0000)[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))&&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;
 const validResult=data=>{
   if(!data||data.ok!==true||data.timezone!=='Asia/Taipei'||data.page!==page||data.pageSize!==20||typeof data.hasMore!=='boolean'||!data.totals||!['attendanceCount','attendanceDays','monthCount'].every(key=>integer(data.totals[key]))||!Array.isArray(data.entries)||data.entries.length>20)return false;
-  if(data.totals.attendanceDays>data.totals.attendanceCount||data.totals.monthCount>data.totals.attendanceCount||(view.value==='test'?Object.values(data.totals).some(n=>n!==0):data.entries.length>data.totals.attendanceCount)||new Set(data.entries.map(row=>row?.id)).size!==data.entries.length)return false;
+  if(data.totals.attendanceDays>data.totals.attendanceCount||data.totals.monthCount>data.totals.attendanceCount||data.entries.length>data.totals.attendanceCount||new Set(data.entries.map(row=>row?.id)).size!==data.entries.length)return false;
   return data.entries.every(row=>{
-    if((view.value==='test'?(row?.isTest!==true||row?.verificationMode!=='distance_debug'):(row?.isTest!==undefined||row?.verificationMode!==undefined)))return false;
+    if(row?.isTest!==undefined||row?.verificationMode!==undefined)return false;
     if(!row||!text(row.id,128)||!text(row.venueCode,64)||!text(row.venueName,300)||!text(row.checkedInAt,64)||!/^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\\.[0-9]{1,9})?(?:Z|[+-][0-9]{2}:[0-9]{2})$/.test(row.checkedInAt)||!Number.isFinite(Date.parse(row.checkedInAt))||!validDate(row.venueLocalDate)||!text(row.venueTimezone,100)||!/^[A-Za-z][A-Za-z0-9._+-]*(?:\\/[A-Za-z0-9._+-]+)*$/.test(row.venueTimezone))return false;
     try{new Intl.DateTimeFormat(historyLocale,{timeZone:row.venueTimezone}).format(new Date(row.checkedInAt));return true;}catch{return false;}
   });
 };
 const load=async()=>{
   if(!ready||busy)return;
-  if(!['formal','test'].includes(view.value)){fail(historyText.invalid);controls();return;}
   busy=true;clear();retry.hidden=true;status.textContent=historyText.loading;controls();
   history.replaceState(null,'',canonicalUrl());
   try{
     const currentToken=liff.getIDToken()||'';
     if(!liff.isLoggedIn()||!currentToken){ready=false;idToken='';fail(historyText.loginError);return;}
-    const body={idToken:currentToken,page};if(view.value==='test')body.view='test';if(activeMonth)body.month=activeMonth;if(activeVenue)body.venue=activeVenue;
+    const body={idToken:currentToken,page};if(activeMonth)body.month=activeMonth;if(activeVenue)body.venue=activeVenue;
     const response=await fetch('/api/line/venue-history',{method:'POST',cache:'no-store',credentials:'omit',redirect:'error',signal:AbortSignal.timeout(15000),headers:{'content-type':'application/json','x-venue-history':'1'},body:JSON.stringify(body)});
     if(!response.ok){
       if(response.status===401){ready=false;idToken='';fail(historyText.loginError);}
@@ -339,54 +287,34 @@ const load=async()=>{
     }
     const data=await response.json();if(!validResult(data))throw new Error('invalid history result');
     const rows=[...data.entries].sort((a,b)=>Date.parse(b.checkedInAt)-Date.parse(a.checkedInAt));
-    const testing=view.value==='test';
     const items=rows.map(row=>{
       const item=document.createElement('li'),detail=document.createElement('details'),summary=document.createElement('summary'),seal=document.createElement('span'),description=document.createElement('p');
       const time=new Intl.DateTimeFormat(historyLocale,{timeZone:row.venueTimezone,hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(new Date(row.checkedInAt));
-      const full=(testing?historyText.test+' — ':'')+row.venueLocalDate+' '+time+' ('+row.venueTimezone+') — '+row.venueName+' ['+row.venueCode+']';
-      item.setAttribute('data-entry-id',row.id);detail.setAttribute('class','stamp');summary.setAttribute('aria-label',(testing?historyText.testStamp:historyText.stamp)+' — '+full);
-      summary.textContent=row.venueLocalDate.slice(5).replace('-','/');seal.setAttribute('class','seal');seal.setAttribute('aria-hidden','true');seal.textContent=testing?'⚠':'✿';summary.appendChild(seal);description.textContent=full;
+      const full=row.venueLocalDate+' '+time+' ('+row.venueTimezone+') — '+row.venueName+' ['+row.venueCode+']';
+      item.setAttribute('data-entry-id',row.id);detail.setAttribute('class','stamp');summary.setAttribute('aria-label',historyText.stamp+' — '+full);
+      summary.textContent=row.venueLocalDate.slice(5).replace('-','/');seal.setAttribute('class','seal');seal.setAttribute('aria-hidden','true');seal.textContent='✿';summary.appendChild(seal);description.textContent=full;
       detail.replaceChildren(summary,description);item.replaceChildren(detail);return item;
     });
     const blankCount=rows.length>0&&rows.length<20?20-rows.length:0;
     const blanks=Array.from({length:blankCount},()=>{const slot=document.createElement('li');slot.setAttribute('class','empty-slot');slot.setAttribute('aria-hidden','true');return slot;});
     entries.replaceChildren(...items,...blanks);
-    if(!testing){
-      get('count').textContent=String(data.totals.attendanceCount);get('days').textContent=String(data.totals.attendanceDays);get('month-count').textContent=String(data.totals.monthCount);
-      const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).formatToParts(new Date());
-      get('month-period').textContent=activeMonth||parts.find(p=>p.type==='year').value+'-'+parts.find(p=>p.type==='month').value;
-    }
+    get('count').textContent=String(data.totals.attendanceCount);get('days').textContent=String(data.totals.attendanceDays);get('month-count').textContent=String(data.totals.monthCount);
+    const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Taipei',year:'numeric',month:'2-digit'}).formatToParts(new Date());
+    get('month-period').textContent=activeMonth||parts.find(p=>p.type==='year').value+'-'+parts.find(p=>p.type==='month').value;
     const numbered=(label,n)=>label.replace('{n}',String(n));
-    get('card').setAttribute('data-view',view.value);get('test-label').hidden=!testing;totals.hidden=testing;
-    get('scope').textContent=(testing?historyText.test:historyText.formal)+' · '+(activeMonth||historyText.allMonths)+' · '+(activeVenue||historyText.allVenues);
-    get('sheet').textContent=numbered(testing?historyText.testLoaded:activeMonth||activeVenue?historyText.filtered:page===1?historyText.recent:historyText.pageLoaded,rows.length)+' / '+numbered(historyText.sheet,page);
-    const welcoming=!testing&&data.totals.attendanceCount===0&&!activeMonth&&!activeVenue&&page===1;
+    totals.hidden=false;
+    get('scope').textContent=historyText.formal+' · '+(activeMonth||historyText.allMonths)+' · '+(activeVenue||historyText.allVenues);
+    get('sheet').textContent=numbered(activeMonth||activeVenue?historyText.filtered:page===1?historyText.recent:historyText.pageLoaded,rows.length)+' / '+numbered(historyText.sheet,page);
+    const welcoming=data.totals.attendanceCount===0&&!activeMonth&&!activeVenue&&page===1;
     get('blank-slots').replaceChildren(...(welcoming?Array.from({length:20},()=>document.createElement('span')):[]));get('blank-slots').hidden=!welcoming;
     get('empty').textContent=welcoming?historyText.welcome:historyText.empty;
-    get('empty').hidden=rows.length!==0;entries.setAttribute('aria-label',testing?historyText.testStamp:historyText.stamp);
+    get('empty').hidden=rows.length!==0;entries.setAttribute('aria-label',historyText.stamp);
     get('card').hidden=false;hasMore=data.hasMore;get('page').textContent=historyText.page+' '+page;status.textContent=rows.length?historyText.loaded:historyText.empty;status.setAttribute('data-state','loaded');
   }catch{fail(historyText.unavailable);}finally{busy=false;controls();}
 };
-form.onsubmit=event=>{event.preventDefault();if(!ready||busy)return;const m=month.value,v=venue.value.trim();if((m&&!/^(?!0000)[0-9]{4}-(?:0[1-9]|1[0-2])$/.test(m))||(v&&(v.length>64||!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)+$/.test(v)))){clear();status.textContent=historyText.invalid;controls();return;}activeMonth=m;activeVenue=v;page=1;void load();};
-view.onchange=()=>{if(!ready||busy)return;page=1;void load();};
 previous.onclick=()=>{if(!previous.disabled){page-=1;void load();}};
 next.onclick=()=>{if(!next.disabled&&Number.isSafeInteger(page+1)){page+=1;void load();}};
 retry.onclick=()=>{if(busy)return;if(ready)void load();else location.replace('https://liff.line.me/'+encodeURIComponent(liffId)+canonicalUrl().slice('/line'.length));};
-language.onchange=async()=>{
-  const selectedLocale=language.value;
-  if(!ready||busy||!['zh_TW','zh_CN','en'].includes(selectedLocale)||selectedLocale===historyInitial.lang){language.value=historyInitial.lang;return;}
-  busy=true;controls();
-  let navigating=false;
-  try{
-    const currentToken=liff.getIDToken()||'';
-    if(!liff.isLoggedIn()||!currentToken){ready=false;idToken='';language.value=historyInitial.lang;fail(historyText.loginError);return;}
-    const response=await fetch('/line/preferences/language',{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({idToken:currentToken,locale:selectedLocale})});
-    if(!response.ok)throw new Error('language');
-    document.cookie='__Host-qigong-learner-locale='+selectedLocale+'; Path=/; Max-Age=31536000; Secure; SameSite=Lax';
-    location.replace(canonicalUrl(selectedLocale));
-    navigating=true;
-  }catch{language.value=historyInitial.lang;status.setAttribute('data-state','visible');status.hidden=false;status.textContent=historyText.languageFailed;}finally{if(!navigating){busy=false;controls();}}
-};
 lineReady.then(()=>{ready=true;void load();}).catch(error=>{if(error?.message===lineLoginText.switching){busy=true;retry.hidden=true;status.textContent=lineLoginText.switching;controls();return;}fail(linePrimaryRedirect?lineLoginText.primary:historyText.loginError);main.setAttribute('aria-busy','false');controls();});
 </script>`
     : ''
