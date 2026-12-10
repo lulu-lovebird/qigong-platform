@@ -152,7 +152,6 @@ const fixture = (
     if (!nodes.has(id)) nodes.set(id, element());
     return nodes.get(id)!;
   };
-  get('period').value = 'month';
   get('days').value = '30';
   get('language').value = options.locale ?? 'en';
   get('monthly').hidden = true;
@@ -1401,12 +1400,12 @@ describe('Telegram workspace generated scripts and unsaved private drafts', () =
           rejectOld = reject;
         })
     );
-    f.get('period').value = 'week';
-    void f.get('period').onchange?.();
+    void f.get('period-week').onclick?.();
     await tick();
-    f.get('period').value = 'year';
-    void f.get('period').onchange?.();
+    void f.get('period-year').onclick?.();
     await tick();
+    expect(f.get('period-year').getAttribute('aria-pressed')).toBe('true');
+    expect(f.get('period-week').getAttribute('aria-pressed')).toBe('false');
     rejectOld?.(new Error('Stale failure'));
     await tick();
     expect(f.get('status').textContent).toBe('');
@@ -1749,12 +1748,12 @@ describe('Telegram workspace generated scripts and unsaved private drafts', () =
           resolveOld = resolve;
         })
     );
-    f.get('period').value = 'week';
-    void f.get('period').onchange?.();
+    void f.get('period-week').onclick?.();
     await tick();
-    f.get('period').value = 'year';
-    void f.get('period').onchange?.();
+    void f.get('period-year').onclick?.();
     await tick();
+    expect(f.get('period-year').getAttribute('aria-pressed')).toBe('true');
+    expect(f.get('period-week').getAttribute('aria-pressed')).toBe('false');
     resolveOld?.(
       new Response(
         JSON.stringify({
