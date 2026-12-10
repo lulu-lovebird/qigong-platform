@@ -198,7 +198,7 @@ suite('website_reporting.read_learner_records', () => {
     from?: string;
     until?: string;
     limit?: number;
-    beforeDate?: string | null;
+    beforeDate?: string | null | undefined;
     today?: string;
   }) {
     return withRequestContext(
