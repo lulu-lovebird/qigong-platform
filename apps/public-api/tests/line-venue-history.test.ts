@@ -184,12 +184,6 @@ const browser = (
     console: { log: forbidden, warn: forbidden, error: forbidden },
     navigator: { geolocation: { getCurrentPosition: forbidden }, vibrate: forbidden }
   });
-  const submit = async () => {
-    const preventDefault = vi.fn();
-    get('filters').onsubmit?.({ preventDefault });
-    expect(preventDefault).toHaveBeenCalledOnce();
-    await settle();
-  };
   return {
     get,
     liff,
@@ -199,7 +193,6 @@ const browser = (
     history,
     location,
     forbidden,
-    submit,
     timeout
   };
 };
@@ -258,12 +251,9 @@ describe('history language preference contract (real bootstrap, mocked SDK and n
         expect(vm.location.replace).toHaveBeenCalledWith(base + '?lang=' + locale);
         expect(vm.get('status').textContent).toBe('正在切換介面語言，請稍候。');
         expect(vm.get('retry').hidden).toBe(true);
-        expect(vm.get('language').disabled).toBe(true);
-        expect(vm.get('apply').disabled).toBe(true);
         expect(vm.fetch).not.toHaveBeenCalled();
         const next = browser(base + '?lang=' + locale);
         await settle();
-        expect(next.get('language').value).toBe(locale);
         expect(next.preferences).not.toHaveBeenCalled();
         expect(next.location.replace).not.toHaveBeenCalled();
         expect(next.cookieWrites).not.toHaveBeenCalled();
@@ -286,7 +276,13 @@ describe('history language preference contract (real bootstrap, mocked SDK and n
         preferences: async () => response({ locale: 'zh_TW' })
       });
       await settle();
-      expect(vm.get('language').value).toBe(expected);
+      expect(
+        htmlFor(base + query, 'existing-liff', '__Host-qigong-learner-locale=' + cookie)
+      ).toContain(
+        'lang="' +
+          (expected === 'zh_CN' ? 'zh-Hans' : expected === 'zh_TW' ? 'zh-Hant' : 'en') +
+          '"'
+      );
       expect(vm.preferences).not.toHaveBeenCalled();
       expect(vm.cookieWrites).not.toHaveBeenCalled();
       expect(vm.location.replace).not.toHaveBeenCalled();
@@ -358,7 +354,6 @@ describe('history language preference contract (real bootstrap, mocked SDK and n
         page: 1
       });
       expect(vm.get('totals').hidden).toBe(true);
-      expect(vm.get('apply').disabled).toBe(true);
       expect(vm.get('status').textContent).not.toMatch(/private|script/);
       expect(vm.location.replace).not.toHaveBeenCalled();
       expect(vm.cookieWrites).not.toHaveBeenCalled();
@@ -380,148 +375,7 @@ describe('history language preference contract (real bootstrap, mocked SDK and n
     complete?.(response({ locale: 'zh_TW' }));
     await settle();
     expect(vm.fetch).not.toHaveBeenCalled();
-    expect(vm.get('apply').disabled).toBe(true);
     expect(vm.cookieWrites).not.toHaveBeenCalled();
-  });
-  it('persists deliberate changes with a fresh SDK credential, then sets the secure cookie and retains month/venue/page', async () => {
-    let complete: ((value: MockResponse) => void) | undefined;
-    const pending = new Promise<MockResponse>((resolve) => {
-      complete = resolve;
-    });
-    const route = base + '?month=2026-10&venue=tw-test-one&page=2&lang=zh_TW';
-    const vm = browser(route, {
-      fetch: async () => response(success({ page: 2 })),
-      preferences: async () => pending
-    });
-    await settle();
-    expect(vm.preferences).not.toHaveBeenCalled();
-    vm.liff.getIDToken.mockReturnValue('fresh-token-memory-only');
-    vm.get('language').value = 'en';
-    vm.get('language').onchange?.();
-    expect(vm.preferences).toHaveBeenCalledOnce();
-    expect(vm.preferences.mock.calls[0]).toEqual([
-      '/line/preferences/language',
-      {
-        method: 'POST',
-        cache: 'no-store',
-        credentials: 'same-origin',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ idToken: 'fresh-token-memory-only', locale: 'en' })
-      }
-    ]);
-    expect(vm.get('language').disabled).toBe(true);
-    expect(vm.location.replace).not.toHaveBeenCalled();
-    expect(vm.cookieWrites).not.toHaveBeenCalled();
-    vm.get('language').onchange?.();
-    expect(vm.preferences).toHaveBeenCalledOnce();
-    complete?.(response({ locale: 'en' }));
-    await settle();
-    expect(vm.cookieWrites).toHaveBeenCalledExactlyOnceWith(
-      '__Host-qigong-learner-locale=en; Path=/; Max-Age=31536000; Secure; SameSite=Lax'
-    );
-    expect(vm.location.replace).toHaveBeenCalledWith(
-      base + '?month=2026-10&venue=tw-test-one&page=2&lang=en'
-    );
-    expect(vm.fetch).toHaveBeenCalledOnce();
-    expect(vm.get('language').disabled).toBe(true);
-    expect(vm.get('apply').disabled).toBe(true);
-    await vm.submit();
-    vm.get('language').value = 'zh_CN';
-    vm.get('language').onchange?.();
-    await settle();
-    expect(vm.preferences).toHaveBeenCalledOnce();
-    expect(vm.fetch).toHaveBeenCalledOnce();
-    expect(vm.forbidden).not.toHaveBeenCalled();
-  });
-  it.each(['http', 'network'] as const)(
-    'does not change cookie or navigate after a %s persistence failure and allows retry',
-    async (failure) => {
-      const vm = browser(base + '?lang=en', {
-        preferences: async () => {
-          if (failure === 'network') throw new Error('private-post-error');
-          return response({ error: 'private-post-error' }, 503);
-        }
-      });
-      await settle();
-      vm.get('language').value = 'zh_CN';
-      vm.get('language').onchange?.();
-      await settle();
-      expect(vm.get('language').value).toBe('en');
-      expect(vm.get('language').disabled).toBe(false);
-      expect(vm.get('status').textContent).toBe('Language could not be saved. Please retry.');
-      expect(vm.cookieWrites).not.toHaveBeenCalled();
-      expect(vm.location.replace).not.toHaveBeenCalled();
-      vm.preferences.mockResolvedValueOnce(response({ locale: 'zh_CN' }));
-      vm.get('language').value = 'zh_CN';
-      vm.get('language').onchange?.();
-      await settle();
-      expect(vm.cookieWrites).toHaveBeenCalledOnce();
-      expect(vm.location.replace).toHaveBeenCalledWith(base + '?lang=zh_CN');
-    }
-  );
-  it.each(['fr', '</script><img src=x>', 'en'])(
-    'ignores unknown or unchanged selector values: %s',
-    async (selected) => {
-      const vm = browser(base + '?lang=en');
-      await settle();
-      vm.get('language').value = selected;
-      vm.get('language').onchange?.();
-      await settle();
-      expect(vm.get('language').value).toBe('en');
-      expect(vm.preferences).not.toHaveBeenCalled();
-      expect(vm.cookieWrites).not.toHaveBeenCalled();
-      expect(vm.location.replace).not.toHaveBeenCalled();
-    }
-  );
-  it('does not persist a language after the SDK credential expires', async () => {
-    const vm = browser(base + '?lang=en');
-    await settle();
-    vm.liff.getIDToken.mockReturnValue('');
-    vm.get('language').value = 'zh_CN';
-    vm.get('language').onchange?.();
-    await settle();
-    expect(vm.preferences).not.toHaveBeenCalled();
-    expect(vm.get('totals').hidden).toBe(true);
-    expect(vm.get('apply').disabled).toBe(true);
-    expect(vm.cookieWrites).not.toHaveBeenCalled();
-    expect(vm.location.replace).not.toHaveBeenCalled();
-  });
-});
-
-describe('own test history tab', () => {
-  it('keeps normal totals formal, labels tests and never asks for GPS or persists tokens', async () => {
-    const ui = browser(base, {
-      fetch: async (url, init) => {
-        void url;
-        const testing = JSON.parse(init.body).view === 'test';
-        return response(
-          testing
-            ? success({
-                totals: { attendanceCount: 0, attendanceDays: 0, monthCount: 0 },
-                entries: [{ ...row, isTest: true, verificationMode: 'distance_debug' }]
-              })
-            : success()
-        );
-      }
-    });
-    await settle();
-    expect(ui.get('count').textContent).toBe('31');
-    ui.get('view').value = 'test';
-    ui.get('view').onchange!();
-    await settle();
-    expect(JSON.parse(ui.fetch.mock.calls[1]![1].body).view).toBe('test');
-    expect(ui.get('totals').hidden).toBe(true);
-    expect(ui.get('entries').children[0]?.textContent).toContain('異地測試，未計入正式出席');
-    expect(ui.forbidden).not.toHaveBeenCalled();
-    expect(JSON.stringify(ui.history.replaceState.mock.calls)).not.toMatch(
-      /mock-token|view=test|isTest/
-    );
-    ui.get('view').value = 'formal';
-    ui.get('view').onchange!();
-    await settle();
-    expect(ui.get('count').textContent).toBe('31');
-    expect(ui.get('totals').hidden).toBe(false);
-    expect(ui.get('entries').children[0]?.textContent).not.toContain('異地測試');
   });
 });
 
@@ -692,8 +546,6 @@ describe('history request discriminator and safe renderer', () => {
     expect(html).toContain('font-size:18px');
     expect(html).toContain('aria-live="polite"');
     expect(html).toContain('role="status"');
-    expect(html).toContain('aria-describedby="history-filter-help"');
-    expect(html).toContain('id="history-venue" type="text"');
     expect(html).toContain('href="/line/checkin?lang=' + lang + '"');
     expect(html).toContain('Developed with ❤️ by Bean, Bird &amp; Badminton Tech Consulting');
     expect(html).not.toMatch(
@@ -708,93 +560,6 @@ describe('history request discriminator and safe renderer', () => {
     expect(htmlFor(base, evil)).not.toContain('</script><script>attack-marker');
     expect(vm.forbidden).not.toHaveBeenCalled();
   });
-});
-
-// CSS contracts are not evidence of iOS/WKWebView native-picker layout.
-// Real browser bounds and outstanding device checks are recorded in the handoff.
-describe('native month sizing and unchanged filter semantics', () => {
-  it.each(['zh_TW', 'zh_CN', 'en'])(
-    'keeps %s native month input shrinkable, readable and zoomable',
-    (lang) => {
-      const html = htmlFor(base + '?lang=' + lang);
-      const css = /<style>([\s\S]*?)<\/style>/.exec(html)?.[1] ?? '';
-      const rule = (selector: string) =>
-        css
-          .trim()
-          .split('}')
-          .find((block) => block.startsWith(selector + '{'))
-          ?.slice(selector.length + 1);
-      expect(rule('main')).toContain('min-inline-size:0');
-      expect(rule('main')).toContain('inline-size:100%');
-      expect(rule('main')).toContain('max-inline-size:36rem');
-      for (const selector of ['form', 'input,select']) {
-        expect(rule(selector)).toContain('min-inline-size:0');
-        expect(rule(selector)).toContain('inline-size:100%');
-        expect(rule(selector)).toContain('max-inline-size:100%');
-      }
-      expect(rule('input,select')).toContain('min-width:0');
-      expect(rule('input,select')).toContain('padding:.6rem');
-      expect(rule('input[type=month]::-webkit-date-and-time-value')).toContain('min-inline-size:0');
-      expect(rule('input[type=month]::-webkit-datetime-edit')).toContain('min-inline-size:0');
-      expect(rule('h1,p,li,dt,dd,label,button,a,footer')).toContain('overflow-wrap:anywhere');
-      expect(css).toContain('font:20px/1.65');
-      expect(css).toContain('min-height:48px');
-      expect(css).toContain(':focus-visible{outline:3px solid');
-      expect(html).toMatch(/id="history-month" type="month" min="0001-01" max="9999-12"/);
-      expect(html).toContain('name="viewport" content="width=device-width, initial-scale=1"');
-      // Only the successful live announcement may be clipped, never the page or native input.
-      const layoutCss = css.replace(/#history-status\[data-state=loaded\]\{[^}]+\}/, '');
-      expect(layoutCss).not.toMatch(/overflow(?:-x|-y)?\s*:\s*(?:hidden|clip)/);
-      expect(css).not.toMatch(/appearance\s*:|zoom\s*:|transform\s*:\s*scale/);
-      expect(html).not.toMatch(/user-scalable|maximum-scale|type="(?:date|number)"/);
-    }
-  );
-  it.each(['0001-01', '9999-12'])(
-    'preserves native boundary month %s in API, canonical URL and language navigation',
-    async (month) => {
-      const route = base + '?month=' + month + '&lang=zh_TW';
-      expect(venueHistoryRequest(route)).toMatchObject({ kind: 'history', entry: { month } });
-      expect(htmlFor(route)).toContain('max="9999-12" value="' + month + '"');
-      const ui = browser(route);
-      await settle();
-      expect(JSON.parse(ui.fetch.mock.calls[0]![1].body)).toEqual({
-        idToken: 'mock-token-memory-only',
-        page: 1,
-        month
-      });
-      ui.get('month').value = month;
-      ui.get('venue').value = 'tw-' + 'x'.repeat(61);
-      await ui.submit();
-      expect(JSON.parse(ui.fetch.mock.calls[1]![1].body)).toEqual({
-        idToken: 'mock-token-memory-only',
-        page: 1,
-        month,
-        venue: 'tw-' + 'x'.repeat(61)
-      });
-      ui.get('language').value = 'en';
-      ui.get('language').onchange?.();
-      await settle();
-      expect(ui.location.replace).toHaveBeenCalledWith(
-        base + '?month=' + month + '&venue=tw-' + 'x'.repeat(61) + '&lang=en'
-      );
-      expect(ui.forbidden).not.toHaveBeenCalled();
-    }
-  );
-  it.each(['0000-01', '10000-01', '2026-00', '2026-13', '2026-1', '2026-01-01'])(
-    'rejects invalid month %s both at routing and programmatic form submission',
-    async (month) => {
-      expect(venueHistoryRequest(base + '?month=' + month)).toEqual({ kind: 'invalid' });
-      const ui = browser(base + '?lang=en');
-      await settle();
-      ui.get('month').value = month;
-      await ui.submit();
-      expect(ui.fetch).toHaveBeenCalledOnce();
-      expect(ui.get('status').textContent).toContain('Invalid query');
-      expect(ui.get('totals').hidden).toBe(true);
-      expect(ui.get('entries').children).toEqual([]);
-      expect(ui.location.replace).not.toHaveBeenCalled();
-    }
-  );
 });
 
 describe('stamp card truthful display (real renderer and controller)', () => {
@@ -819,7 +584,6 @@ describe('stamp card truthful display (real renderer and controller)', () => {
   const assertCleared = (ui: ReturnType<typeof browser>) => {
     expect(ui.get('card').hidden).toBe(true);
     expect(ui.get('totals').hidden).toBe(true);
-    expect(ui.get('test-label').hidden).toBe(true);
     expect(ui.get('count').textContent).toBe('');
     expect(ui.get('days').textContent).toBe('');
     expect(ui.get('month-count').textContent).toBe('');
@@ -936,8 +700,6 @@ describe('stamp card truthful display (real renderer and controller)', () => {
         expect(ui.get('empty').textContent).not.toContain('歡迎');
         expect(ui.get('status').textContent).toContain('此篩選與頁次沒有');
       }
-      ui.get('month').value = '2025-01';
-      ui.get('venue').value = 'tw-unsent';
       expect(ui.get('scope').textContent).toBe('正式出席 · 2026-10 · tw-test-one');
       expect(ui.get('sheet').textContent).not.toMatch(/24|13|剩|獎勵|缺席/);
     }
@@ -971,8 +733,8 @@ describe('stamp card truthful display (real renderer and controller)', () => {
       expect(ui.fetch).toHaveBeenCalledTimes(3);
     }
   );
-  it.each(['test', 'formal', 'month', 'venue', 'next', 'previous'])(
-    'immediately clears all old indicators while %s request is pending',
+  it.each(['next', 'previous'] as const)(
+    'immediately clears old indicators while %s request is pending',
     async (action) => {
       const ui = browser(action === 'previous' ? base + '?page=2' : base, {
         fetch: async (_url, init) =>
@@ -981,22 +743,6 @@ describe('stamp card truthful display (real renderer and controller)', () => {
           )
       });
       await settle();
-      if (action === 'formal') {
-        ui.fetch.mockResolvedValueOnce(
-          response(
-            success({
-              totals: { attendanceCount: 0, attendanceDays: 0, monthCount: 0 },
-              entries: [{ ...row, isTest: true, verificationMode: 'distance_debug' }]
-            })
-          )
-        );
-        ui.get('view').value = 'test';
-        ui.get('view').onchange?.();
-        await settle();
-        expect(ui.get('card').attributes['data-view']).toBe('test');
-        expect(ui.get('count').textContent).toBe('');
-        expect(ui.get('sheet').textContent).toBe('本頁 1 筆測試，不計正式 / 貼紙第 1 頁');
-      }
       let complete: ((value: MockResponse) => void) | undefined;
       ui.fetch.mockImplementationOnce(
         async () =>
@@ -1004,18 +750,10 @@ describe('stamp card truthful display (real renderer and controller)', () => {
             complete = resolve;
           })
       );
-      if (action === 'test' || action === 'formal') {
-        ui.get('view').value = action;
-        ui.get('view').onchange?.();
-      } else if (action === 'next' || action === 'previous') ui.get(action).onclick?.();
-      else {
-        ui.get(action).value = action === 'month' ? '2026-10' : 'tw-test-one';
-        void ui.submit();
-      }
+      ui.get(action).onclick?.();
       assertCleared(ui);
       expect(ui.get('main').attributes['aria-busy']).toBe('true');
-      for (const id of ['apply', 'view', 'language', 'month', 'venue', 'next', 'previous'])
-        expect(ui.get(id).disabled).toBe(true);
+      for (const id of ['next', 'previous']) expect(ui.get(id).disabled).toBe(true);
       await settle();
       complete?.(response({}, 503));
       await settle();
@@ -1037,7 +775,8 @@ describe('stamp card truthful display (real renderer and controller)', () => {
             typeof failure === 'number' ? failure : 200
           )
         );
-      await ui.submit();
+      ui.get('retry').onclick?.();
+      await settle();
       assertCleared(ui);
       expect(ui.get('retry').hidden).toBe(false);
       expect(ui.get('status').textContent).not.toContain('synthetic-');
@@ -1056,39 +795,6 @@ describe('stamp card truthful display (real renderer and controller)', () => {
     const ui = browser(base, { fetch: async () => response(success(overrides)) });
     await settle();
     assertCleared(ui);
-  });
-  it.each([
-    {
-      totals: { attendanceCount: 1, attendanceDays: 0, monthCount: 0 },
-      entries: [{ ...row, isTest: true, verificationMode: 'distance_debug' }]
-    },
-    { entries: [row] },
-    { entries: [{ ...row, isTest: true, verificationMode: 'gps' }] },
-    { entries: [{ ...row, isTest: false, verificationMode: 'distance_debug' }] }
-  ])('rejects forged test data %#', async (overrides) => {
-    const ui = browser();
-    await settle();
-    ui.fetch.mockResolvedValueOnce(
-      response(
-        success({ totals: { attendanceCount: 0, attendanceDays: 0, monthCount: 0 }, ...overrides })
-      )
-    );
-    ui.get('view').value = 'test';
-    ui.get('view').onchange?.();
-    await settle();
-    assertCleared(ui);
-  });
-  it('exposes language save failures even when the success status was sr-only and settings are closed', async () => {
-    const ui = browser(base, { preferences: async () => response({}, 503) });
-    await settle();
-    assertStatus(ui, true);
-    ui.get('language').value = 'en';
-    ui.get('language').onchange?.();
-    await settle();
-    assertStatus(ui, false);
-    expect(ui.get('status').textContent).toBe('語言設定失敗，請稍後再試。');
-    expect(ui.get('language').disabled).toBe(false);
-    expect(ui.location.replace).not.toHaveBeenCalled();
   });
   it.each([base, base + '?month=2026-10', base + '?venue=tw-test-one', base + '?page=2'])(
     'only welcomes successful zero lifetime with unfiltered first page: %s',
@@ -1125,7 +831,7 @@ describe('stamp card truthful display (real renderer and controller)', () => {
       );
     }
   );
-  it('keeps every shared DOM ID unique and status outside the collapsed settings', () => {
+  it('keeps remaining DOM IDs unique without settings controls', () => {
     const html = htmlFor();
     for (const id of [
       'count',
@@ -1139,17 +845,11 @@ describe('stamp card truthful display (real renderer and controller)', () => {
       'next',
       'status',
       'page',
-      'retry',
-      'language',
-      'view',
-      'month',
-      'venue',
-      'filters',
-      'apply'
+      'retry'
     ]) {
       expect(html.split('id="history-' + id + '"')).toHaveLength(2);
     }
-    expect(html.indexOf('id="history-status"')).toBeLessThan(html.indexOf('id="history-settings"'));
+    expect(html).not.toMatch(/id="history-(?:settings|language|view|month|venue|filters|apply)"/);
     expect(html).toContain('累計正式出席（所有場地）');
     expect(htmlFor(base + '?lang=en')).toContain('Lifetime formal attendance (all venues)');
     expect(htmlFor(base + '?lang=zh_CN')).toContain('累计正式出席（所有场地）');
@@ -1174,102 +874,39 @@ describe('stamp card truthful display (real renderer and controller)', () => {
       expect(ui.get('status').textContent.length).toBeGreaterThan(0);
     }
   );
-  it.each(['loading', 'failure', 'test'] as const)(
-    'removes zero-card decoration and restores the live region for %s',
-    async (state) => {
-      const ui = browser(base, {
-        fetch: async () =>
-          response(
-            success({
-              totals: { attendanceCount: 0, attendanceDays: 0, monthCount: 0 },
-              entries: []
-            })
-          )
-      });
-      await settle();
-      expect(ui.get('blank-slots').children).toHaveLength(20);
-      assertStatus(ui, true);
-      let complete: ((value: MockResponse) => void) | undefined;
-      ui.fetch.mockImplementationOnce(
-        async () =>
-          new Promise<MockResponse>((resolve) => {
-            complete = resolve;
-          })
-      );
-      if (state === 'test') {
-        ui.get('view').value = 'test';
-        ui.get('view').onchange?.();
-      } else void ui.submit();
-      assertCleared(ui);
-      expect(ui.get('status').textContent).toContain('正在載入');
-      await settle();
-      complete?.(
-        state === 'test'
-          ? response(
-              success({
-                totals: { attendanceCount: 0, attendanceDays: 0, monthCount: 0 },
-                entries: []
-              })
-            )
-          : response({}, 503)
-      );
-      await settle();
-      if (state === 'test') {
-        assertStatus(ui, true);
-        expect(ui.get('card').hidden).toBe(false);
-        expect(ui.get('blank-slots').hidden).toBe(true);
-        expect(ui.get('blank-slots').children).toEqual([]);
-        expect(ui.get('totals').hidden).toBe(true);
-      } else assertCleared(ui);
-    }
-  );
-  it('shows true test venue-local date, time and timezone, never a formal zero badge', async () => {
-    const ui = browser();
+  it('removes zero-card decoration while retrying and after failure', async () => {
+    const ui = browser(base, {
+      fetch: async () =>
+        response(
+          success({ totals: { attendanceCount: 0, attendanceDays: 0, monthCount: 0 }, entries: [] })
+        )
+    });
     await settle();
-    ui.fetch.mockResolvedValueOnce(
-      response(
-        success({
-          totals: { attendanceCount: 0, attendanceDays: 0, monthCount: 0 },
-          entries: [
-            {
-              ...row,
-              venueLocalDate: '2026-10-25',
-              venueTimezone: 'Pacific/Honolulu',
-              isTest: true,
-              verificationMode: 'distance_debug'
-            }
-          ]
+    expect(ui.get('blank-slots').children).toHaveLength(20);
+    assertStatus(ui, true);
+    let complete: ((value: MockResponse) => void) | undefined;
+    ui.fetch.mockImplementationOnce(
+      async () =>
+        new Promise<MockResponse>((resolve) => {
+          complete = resolve;
         })
-      )
     );
-    ui.get('view').value = 'test';
-    ui.get('view').onchange?.();
-    await settle();
-    expect(ui.get('count').textContent).toBe('');
-    expect(ui.get('entries').children[0]?.textContent).toContain(
-      '2026-10-25 13:30:00 (Pacific/Honolulu)'
-    );
-    expect(
-      ui.get('entries').children[0]?.children[0]?.children[0]?.attributes['aria-label']
-    ).toContain('Synthetic venue [tw-test-one]');
-  });
-  it('rejects a programmatically forged view without silently loading formal data', async () => {
-    const ui = browser();
-    await settle();
-    ui.get('view').value = 'attacker';
-    ui.get('view').onchange?.();
+    ui.get('retry').onclick?.();
     assertCleared(ui);
-    expect(ui.fetch).toHaveBeenCalledOnce();
+    expect(ui.get('status').textContent).toContain('正在載入');
+    complete?.(response({}, 503));
+    await settle();
+    assertCleared(ui);
   });
   it.each(['zh_TW', 'zh_CN', 'en'] as const)(
-    'localizes %s card and settings without adding external assets',
+    'localizes %s card without settings or extra assets',
     async (lang) => {
       const html = htmlFor(base + '?lang=' + lang);
       const ui = browser(base + '?lang=' + lang);
       await settle();
-      expect(html).toMatch(/<details class="filters-panel" id="history-settings"><summary>/);
-      expect(html).not.toMatch(/id="history-settings"[^>]* open|<img|<svg|@import|url\(/);
-      expect(html.indexOf('id="history-card"')).toBeLessThan(html.indexOf('id="history-settings"'));
+      expect(html).not.toMatch(
+        /id="history-settings"|篩選與設定|筛选与设置|Filters & settings|<img|<svg|@import|url\(/
+      );
       expect(html).toContain('grid-template-columns:repeat(4,minmax(0,1fr))');
       // Keep the same sticker width on sparse pages, but reduce columns as fonts grow.
       expect(html).toContain(
@@ -1282,26 +919,57 @@ describe('stamp card truthful display (real renderer and controller)', () => {
       expect(ui.get('scope').textContent).toContain(
         lang === 'en' ? 'All months' : lang === 'zh_CN' ? '所有月份' : '所有月份'
       );
-      ui.fetch.mockResolvedValueOnce(
-        response(
-          success({
-            totals: { attendanceCount: 0, attendanceDays: 0, monthCount: 0 },
-            entries: [{ ...row, isTest: true, verificationMode: 'distance_debug' }]
-          })
-        )
+    }
+  );
+});
+
+describe('issue #45 settings removal regression', () => {
+  it.each(['zh_TW', 'zh_CN', 'en'] as const)(
+    'removes the entire %s settings section while preserving formal defaults and entry links',
+    async (lang) => {
+      const route = base + '?lang=' + lang;
+      const html = htmlFor(route);
+      expect(html).not.toMatch(
+        /history-(?:settings|filters|filter-help|language|view|month|venue|apply)["']/
       );
-      ui.get('view').value = 'test';
-      ui.get('view').onchange?.();
+      expect(html).not.toMatch(/篩選與設定|筛选与设置|Filters & settings|<form|<input|<select/);
+      expect(html).toContain('<details><summary>');
+      expect(html).toContain('href="/line/checkin?lang=' + lang + '"');
+      const ui = browser(route);
       await settle();
-      expect(ui.get('card').hidden).toBe(false);
-      expect(ui.get('totals').hidden).toBe(true);
-      expect(ui.get('count').textContent).toBe('');
-      expect(ui.get('sheet').textContent).toContain(
-        lang === 'en' ? 'not formal attendance' : lang === 'zh_CN' ? '不计正式' : '不計正式'
+      expect(JSON.parse(ui.fetch.mock.calls[0]![1].body)).toEqual({
+        idToken: 'mock-token-memory-only',
+        page: 1
+      });
+      expect(ui.get('totals').hidden).toBe(false);
+      expect(ui.get('count').textContent).toBe('31');
+      expect(ui.preferences).not.toHaveBeenCalled();
+      expect(ui.cookieWrites).not.toHaveBeenCalled();
+      expect(ui.forbidden).not.toHaveBeenCalled();
+    }
+  );
+  it.each(['0001-01', '9999-12'])(
+    'preserves explicit URL filters, locale and pagination for month %s without settings nodes',
+    async (month) => {
+      const venue = 'tw-' + 'x'.repeat(61);
+      const route = base + '?month=' + month + '&venue=' + venue + '&page=2&lang=en';
+      const ui = browser(route, {
+        fetch: async (_url, init) =>
+          response(
+            success({ page: (JSON.parse(init.body) as { page: number }).page, hasMore: true })
+          )
+      });
+      await settle();
+      ui.get('next').onclick?.();
+      await settle();
+      ui.get('previous').onclick?.();
+      await settle();
+      expect(ui.fetch.mock.calls.map((call) => JSON.parse(call[1].body) as unknown)).toEqual(
+        [2, 3, 2].map((page) => ({ idToken: 'mock-token-memory-only', page, month, venue }))
       );
-      expect(
-        ui.get('entries').children[0]?.children[0]?.children[0]?.attributes['aria-label']
-      ).toContain(lang === 'en' ? 'Test sticker' : lang === 'zh_CN' ? '测试贴纸' : '測試貼紙');
+      expect(ui.get('month-period').textContent).toBe(month);
+      expect(ui.history.replaceState).toHaveBeenLastCalledWith(null, '', route);
+      expect(ui.forbidden).not.toHaveBeenCalled();
     }
   );
 });
@@ -1317,8 +985,8 @@ describe('actual inline controller in VM with mocked SDK and fetch', () => {
     expect(vm.get('status').textContent).toContain('正在載入');
     expect(vm.get('main').attributes['aria-busy']).toBe('true');
     expect(vm.get('totals').hidden).toBe(true);
-    expect(vm.get('apply').disabled).toBe(true);
-    await vm.submit();
+    vm.get('retry').onclick?.();
+    await settle();
     vm.get('next').onclick?.();
     expect(vm.fetch).toHaveBeenCalledOnce();
     const [url, init] = vm.fetch.mock.calls[0] ?? [];
@@ -1343,7 +1011,6 @@ describe('actual inline controller in VM with mocked SDK and fetch', () => {
     expect(vm.get('entries').children[0]?.textContent).toContain(
       '2026-10-26 07:30:00 (Asia/Taipei)'
     );
-    expect(vm.get('apply').disabled).toBe(false);
     expect(vm.get('main').attributes['aria-busy']).toBe('false');
     expect(vm.forbidden).not.toHaveBeenCalled();
   });
@@ -1364,76 +1031,12 @@ describe('actual inline controller in VM with mocked SDK and fetch', () => {
     expect(vm.get('previous').disabled).toBe(true);
     expect(vm.get('next').disabled).toBe(true);
   });
-  it('applies month and full venue code, paginates, resets page and retains filters on language switch', async () => {
-    const vm = browser();
-    await settle();
-    vm.fetch.mockResolvedValueOnce(response(success({ hasMore: true })));
-    vm.get('month').value = '2026-10';
-    vm.get('venue').value = ' tw-test-one ';
-    await vm.submit();
-    expect(JSON.parse(String(vm.fetch.mock.calls[1]?.[1].body))).toEqual({
-      idToken: 'mock-token-memory-only',
-      month: '2026-10',
-      venue: 'tw-test-one',
-      page: 1
-    });
-    expect(vm.get('month-period').textContent).toBe('2026-10');
-    vm.fetch.mockResolvedValueOnce(response(success({ page: 2, entries: [], hasMore: false })));
-    vm.get('next').onclick?.();
-    await settle();
-    expect(JSON.parse(String(vm.fetch.mock.calls[2]?.[1].body)).page).toBe(2);
-    expect(vm.get('page').textContent).toBe('頁次 2');
-    expect(vm.get('previous').disabled).toBe(false);
-    expect(vm.get('next').disabled).toBe(true);
-    vm.get('previous').onclick?.();
-    await settle();
-    expect(JSON.parse(String(vm.fetch.mock.calls[3]?.[1].body)).page).toBe(1);
-    vm.get('language').value = 'en';
-    vm.get('language').onchange?.();
-    await settle();
-    expect(vm.location.replace).toHaveBeenCalledWith(
-      base + '?month=2026-10&venue=tw-test-one&lang=en'
-    );
-    vm.get('month').value = '';
-    vm.get('venue').value = '';
-    await vm.submit();
-    expect(vm.fetch).toHaveBeenCalledTimes(4);
-    expect(vm.get('apply').disabled).toBe(true);
-    expect(vm.forbidden).not.toHaveBeenCalled();
-  });
-  it('clears both filters before navigation and reloads page one', async () => {
-    const vm = browser(base + '?month=2026-10&venue=tw-test-one&page=2&lang=zh_TW');
-    await settle();
-    vm.get('month').value = '';
-    vm.get('venue').value = '';
-    await vm.submit();
-    expect(JSON.parse(String(vm.fetch.mock.calls[1]?.[1].body))).toEqual({
-      idToken: 'mock-token-memory-only',
-      page: 1
-    });
-    expect(vm.forbidden).not.toHaveBeenCalled();
-  });
-  it.each([
-    ['2026-13', ''],
-    ['', '<img src=x>'],
-    ['', 'tw--test']
-  ])('rejects malformed UI filters without fetching: %s / %s', async (month, venue) => {
-    const vm = browser();
-    await settle();
-    vm.get('month').value = month;
-    vm.get('venue').value = venue;
-    await vm.submit();
-    expect(vm.fetch).toHaveBeenCalledOnce();
-    expect(vm.get('totals').hidden).toBe(true);
-    expect(vm.get('entries').children).toEqual([]);
-    expect(vm.get('next').disabled).toBe(true);
-    expect(vm.get('status').textContent).toContain('查詢參數無效');
-  });
   it('clears stale records on fetch rejection and retries without fabricated success', async () => {
     const vm = browser();
     await settle();
     vm.fetch.mockRejectedValueOnce(new Error('private-token-in-transport-error'));
-    await vm.submit();
+    vm.get('retry').onclick?.();
+    await settle();
     expect(vm.get('status').textContent).toContain('服務尚未就緒');
     expect(vm.get('status').textContent).not.toContain('private-token');
     expect(vm.get('totals').hidden).toBe(true);
@@ -1467,7 +1070,6 @@ describe('actual inline controller in VM with mocked SDK and fetch', () => {
     const vm = browser(route, { fetch: async () => response({ error: 'unauthenticated' }, 401) });
     await settle();
     expect(vm.get('status').textContent).toContain('expired');
-    expect(vm.get('apply').disabled).toBe(true);
     expect(vm.get('entries').children).toEqual([]);
     vm.get('retry').onclick?.();
     expect(vm.location.replace).toHaveBeenCalledWith(
@@ -1480,11 +1082,11 @@ describe('actual inline controller in VM with mocked SDK and fetch', () => {
     const vm = browser();
     await settle();
     vm.liff.getIDToken.mockReturnValue('');
-    await vm.submit();
+    vm.get('retry').onclick?.();
+    await settle();
     expect(vm.fetch).toHaveBeenCalledOnce();
     expect(vm.get('status').textContent).toContain('已失效');
     expect(vm.get('totals').hidden).toBe(true);
-    expect(vm.get('apply').disabled).toBe(true);
   });
   it.each([
     {},
@@ -1536,7 +1138,6 @@ describe('actual inline controller in VM with mocked SDK and fetch', () => {
     });
     expect(vm.liff.init).toHaveBeenCalledOnce();
     expect(vm.history.replaceState).not.toHaveBeenCalled();
-    expect(vm.get('apply').disabled).toBe(true);
     complete?.();
     await settle();
     expect(vm.liff.isLoggedIn).not.toHaveBeenCalled();
@@ -1590,7 +1191,6 @@ describe('actual inline controller in VM with mocked SDK and fetch', () => {
     expect(vm.fetch).not.toHaveBeenCalled();
     expect(vm.get('status').textContent).toContain('LINE 登入未完成或已失效');
     expect(vm.get('status').textContent).not.toContain('private-');
-    expect(vm.get('apply').disabled).toBe(true);
     expect(vm.forbidden).not.toHaveBeenCalled();
   });
 });
