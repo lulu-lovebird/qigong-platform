@@ -1,6 +1,6 @@
 /** Developed with ❤️ by Bean, Bird & Badminton Tech Consulting
  * Copyright (c) 2026 Bean, Bird & Badminton Tech Consulting. All rights reserved. */
-import { randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
@@ -44,6 +44,7 @@ export interface WebsiteReportingRouteOptions {
   readonly pool: Pool;
   readonly verifier: WebsiteReportingAuthVerifier;
   readonly minLearners?: number;
+  readonly cursorSecret?: string;
   readonly rateLimit?: {
     readonly maxRequests: number;
     readonly windowMs: number;
@@ -251,20 +252,62 @@ const learnerCursorSchema = z
     v: z.literal(1),
     b: z.iso.date().refine((value) => value >= '0001-01-01'),
     f: z.iso.date(),
-    u: z.iso.date()
+    u: z.iso.date(),
+    exp: z.number().int().positive(),
+    ctx: z.string().regex(/^[0-9a-f]{64}$/)
   })
   .strict();
 
-const encodeLearnerCursor = (beforeDate: string, from: string, until: string): string =>
-  Buffer.from(JSON.stringify({ v: 1, b: beforeDate, f: from, u: until }), 'utf8').toString(
-    'base64url'
-  );
+const learnerCursorContextHash = (input: {
+  memberEmail: string;
+  clientId: string;
+  allowAllOperationalRegions: boolean;
+  allowedRegionIds: readonly string[];
+}): string =>
+  createHash('sha256')
+    .update(
+      `${websiteReportingBasePath}/learners/me/records\n${input.memberEmail}\n${input.clientId}\n${String(input.allowAllOperationalRegions)}\n${[...input.allowedRegionIds].sort().join(',')}`,
+      'utf8'
+    )
+    .digest('hex');
 
-const decodeLearnerCursor = (cursor: string, from: string, until: string): string => {
+const encodeLearnerCursor = (
+  secret: Buffer,
+  beforeDate: string,
+  from: string,
+  until: string,
+  nowSec: number,
+  ctx: string
+): string => {
+  const payloadBytes = Buffer.from(
+    JSON.stringify({ v: 1, b: beforeDate, f: from, u: until, exp: nowSec + 900, ctx }),
+    'utf8'
+  );
+  const mac = createHmac('sha256', secret).update(payloadBytes).digest();
+  return Buffer.concat([mac, payloadBytes]).toString('base64url');
+};
+
+const decodeLearnerCursor = (
+  secret: Buffer,
+  cursor: string,
+  from: string,
+  until: string,
+  nowSec: number,
+  ctx: string
+): string => {
   try {
-    const raw = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8')) as unknown;
-    const parsed = learnerCursorSchema.parse(raw);
-    if (parsed.f !== from || parsed.u !== until) {
+    const rawBytes = Buffer.from(cursor, 'base64url');
+    if (rawBytes.length <= 32) {
+      throw new WebsiteReportingError(400, 'invalid_request');
+    }
+    const providedMac = rawBytes.subarray(0, 32);
+    const payloadBytes = rawBytes.subarray(32);
+    const expectedMac = createHmac('sha256', secret).update(payloadBytes).digest();
+    if (!timingSafeEqual(providedMac, expectedMac)) {
+      throw new WebsiteReportingError(400, 'invalid_request');
+    }
+    const parsed = learnerCursorSchema.parse(JSON.parse(payloadBytes.toString('utf8')) as unknown);
+    if (parsed.f !== from || parsed.u !== until || parsed.exp <= nowSec || parsed.ctx !== ctx) {
       throw new WebsiteReportingError(400, 'invalid_request');
     }
     return parsed.b;
@@ -282,6 +325,9 @@ export const registerWebsiteReportingRoutes = (
   const maxRequests = options.rateLimit?.maxRequests ?? 120;
   const windowMs = options.rateLimit?.windowMs ?? 60_000;
   const nowMs = options.nowMs ?? (() => Date.now());
+  const cursorSecret = options.cursorSecret
+    ? createHash('sha256').update(options.cursorSecret, 'utf8').digest()
+    : randomBytes(32);
   const checkRateLimit = createClientRateLimiter(maxRequests, windowMs, nowMs);
 
   const handlePhaseAGet = async (
@@ -557,11 +603,26 @@ export const registerWebsiteReportingRoutes = (
           return sendWebsiteError(reply, reqId, 401, 'unauthenticated');
         }
 
-        const today = todayInTaipei(nowMs());
+        const currentMs = nowMs();
+        const nowSec = Math.floor(currentMs / 1000);
+        const today = todayInTaipei(currentMs);
         const from = parsedInput.data.from ?? addDaysIso(today, -29);
         const until = parsedInput.data.until ?? addDaysIso(today, 1);
+        const cursorCtx = learnerCursorContextHash({
+          memberEmail: auth.memberEmail,
+          clientId: auth.clientId,
+          allowAllOperationalRegions: auth.allowAllOperationalRegions,
+          allowedRegionIds: auth.allowedRegionIds
+        });
         const beforeDate = parsedInput.data.cursor
-          ? decodeLearnerCursor(parsedInput.data.cursor, from, until)
+          ? decodeLearnerCursor(
+              cursorSecret,
+              parsedInput.data.cursor,
+              from,
+              until,
+              nowSec,
+              cursorCtx
+            )
           : null;
 
         let reportRow: Record<string, unknown> | undefined;
@@ -607,7 +668,7 @@ export const registerWebsiteReportingRoutes = (
           'website_reporting.learner_records'
         );
 
-        const asOf = new Date(nowMs()).toISOString();
+        const asOf = new Date(currentMs).toISOString();
         if (reportRow.matched !== true) {
           const unmatchedEnvelope = websiteReportingResponses.learnerRecords.parse({
             schemaVersion: 1,
@@ -622,7 +683,14 @@ export const registerWebsiteReportingRoutes = (
 
         const nextCursor =
           reportRow.hasMore === true && typeof reportRow.nextBeforeDate === 'string'
-            ? encodeLearnerCursor(reportRow.nextBeforeDate, from, until)
+            ? encodeLearnerCursor(
+                cursorSecret,
+                reportRow.nextBeforeDate,
+                from,
+                until,
+                nowSec,
+                cursorCtx
+              )
             : null;
 
         const matchedEnvelope = websiteReportingResponses.learnerRecords.parse({

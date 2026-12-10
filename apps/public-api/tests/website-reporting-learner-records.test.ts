@@ -254,6 +254,20 @@ describe('POST /api/website/v1/learners/me/records', () => {
     });
     expect(noEmailRes.statusCode).toBe(401);
 
+    const unverifiedOmittedRes = await app.inject({
+      method: 'POST',
+      url,
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${signM2m()}`,
+        [websiteReportingMemberAssertionHeader]: signMemberPostEd(url, Buffer.from(body, 'utf8'), {
+          email_verified: undefined
+        })
+      },
+      payload: body
+    });
+    expect(unverifiedOmittedRes.statusCode).toBe(401);
+
     const unverifiedRes = await app.inject({
       method: 'POST',
       url,
@@ -359,6 +373,46 @@ describe('POST /api/website/v1/learners/me/records', () => {
     });
     expect(res3.statusCode).toBe(400);
     expect(res3.json().error.code).toBe('invalid_request');
+
+    // Tampered cursor is rejected
+    const tamperedBody = JSON.stringify({
+      limit: 1,
+      cursor: json1.nextCursor.slice(0, -1) + (json1.nextCursor.endsWith('A') ? 'B' : 'A')
+    });
+    const resTampered = await app.inject({
+      method: 'POST',
+      url,
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${signM2m()}`,
+        [websiteReportingMemberAssertionHeader]: signMemberPostEd(
+          url,
+          Buffer.from(tamperedBody, 'utf8')
+        )
+      },
+      payload: tamperedBody
+    });
+    expect(resTampered.statusCode).toBe(400);
+    expect(resTampered.json().error.code).toBe('invalid_request');
+
+    // Cross-member cursor reuse is rejected
+    const crossMemberBody = JSON.stringify({ limit: 1, cursor: json1.nextCursor });
+    const resCrossMember = await app.inject({
+      method: 'POST',
+      url,
+      headers: {
+        'content-type': 'application/json',
+        authorization: `Bearer ${signM2m()}`,
+        [websiteReportingMemberAssertionHeader]: signMemberPostEd(
+          url,
+          Buffer.from(crossMemberBody, 'utf8'),
+          { email: 'other-member@example.com' }
+        )
+      },
+      payload: crossMemberBody
+    });
+    expect(resCrossMember.statusCode).toBe(400);
+    expect(resCrossMember.json().error.code).toBe('invalid_request');
   });
 
   it('includes learner:self:read in default loadWebsiteReportingConfig scopes and honors override', () => {

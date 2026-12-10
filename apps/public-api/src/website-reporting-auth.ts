@@ -182,7 +182,7 @@ const learnerSelfMemberClaimsSchema = z
       .max(254)
       .pipe(z.email())
       .transform((value) => value.toLowerCase()),
-    email_verified: z.literal(true).optional(),
+    email_verified: z.literal(true),
     email_verified_at: z.iso.datetime({ offset: true }).optional(),
     wp_member_ref: z.string().min(1).max(128).optional()
   })
