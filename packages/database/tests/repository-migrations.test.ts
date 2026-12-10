@@ -55,7 +55,7 @@ describeWithDatabase('repository migrations', () => {
     const status = await getMigrationStatus(
       pool,
       '0001_platform_baseline.sql',
-      '0076_editable_privacy_policy.sql'
+      '0077_website_learner_records.sql'
     );
 
     expect(first.applied).toEqual([
@@ -134,13 +134,14 @@ describeWithDatabase('repository migrations', () => {
       '0073_practice_minutes_stats.sql',
       '0074_whatsapp_community_notes.sql',
       '0075_admin_learner_directory.sql',
-      '0076_editable_privacy_policy.sql'
+      '0076_editable_privacy_policy.sql',
+      '0077_website_learner_records.sql'
     ]);
     expect(second.applied).toEqual([]);
     expect(status).toEqual({
-      currentVersion: '0076_editable_privacy_policy.sql',
+      currentVersion: '0077_website_learner_records.sql',
       minimumVersion: '0001_platform_baseline.sql',
-      maximumVersion: '0076_editable_privacy_policy.sql',
+      maximumVersion: '0077_website_learner_records.sql',
       ready: true
     });
   });
@@ -199,7 +200,8 @@ describeWithDatabase('repository migrations', () => {
         '0073_practice_minutes_stats.sql',
         '0074_whatsapp_community_notes.sql',
         '0075_admin_learner_directory.sql',
-        '0076_editable_privacy_policy.sql'
+        '0076_editable_privacy_policy.sql',
+        '0077_website_learner_records.sql'
       ]);
       expect((await runMigrations(pool, currentMigrationsDirectory)).applied).toEqual([]);
       expect((await pool.query('SELECT * FROM identity.people ORDER BY id')).rows).toEqual(
@@ -229,7 +231,7 @@ describeWithDatabase('repository migrations', () => {
         await getMigrationStatus(
           pool,
           '0001_platform_baseline.sql',
-          '0076_editable_privacy_policy.sql'
+          '0077_website_learner_records.sql'
         )
       ).toMatchObject({ ready: true });
       expect(

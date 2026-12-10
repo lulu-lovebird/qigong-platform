@@ -14,11 +14,56 @@ const reportWindow = { ...personalWindow, region: null };
 const email = 'learner@example.invalid';
 const achievement = { code: 'monthly-practice', version: 1, title: '本月練功' };
 const personal = {
+  matched: true as const,
   window: personalWindow,
-  summary: { checkinCount: 12, checkinDays: 12 },
-  records: [{ date: range.from, checkinCount: 1, methods: [{ code: 'practice', title: '練功' }] }],
-  achievements: [{ ...achievement, earnedAt: frame.asOf }],
-  achievementsTruncated: false
+  today: {
+    date: '2026-11-30',
+    checkedIn: true,
+    checkinCount: 1,
+    minutes: 11,
+    methods: [{ code: 'dayan_chu', title: '大雁初級', minutes: 11 }]
+  },
+  week: {
+    start: '2026-11-30',
+    end: '2026-12-06',
+    checkinDays: 1,
+    minutes: 11,
+    days: [
+      { date: '2026-11-30', checkedIn: true, minutes: 11 },
+      { date: '2026-12-01', checkedIn: false, minutes: 0 },
+      { date: '2026-12-02', checkedIn: false, minutes: 0 },
+      { date: '2026-12-03', checkedIn: false, minutes: 0 },
+      { date: '2026-12-04', checkedIn: false, minutes: 0 },
+      { date: '2026-12-05', checkedIn: false, minutes: 0 },
+      { date: '2026-12-06', checkedIn: false, minutes: 0 }
+    ]
+  },
+  streaks: { currentStreak: 1, maxStreak: 4 },
+  cumulative: {
+    checkinCount: 12,
+    checkinDays: 12,
+    minutes: 413,
+    firstCheckinDate: '2026-10-12',
+    lastCheckinDate: '2026-11-30'
+  },
+  frequentMethods: [{ code: 'dayan_chu', title: '大雁初級', days: 12, minutes: 132 }],
+  achievements: [{ ...achievement, period: '2026-11', earnedAt: frame.asOf }],
+  achievementsTruncated: false,
+  annualReview: {
+    year: 2026,
+    checkinDays: 12,
+    minutes: 413,
+    methods: [{ code: 'dayan_chu', title: '大雁初級', days: 12, minutes: 132 }]
+  },
+  summary: { checkinCount: 12, checkinDays: 12, minutes: 413 },
+  records: [
+    {
+      date: range.from,
+      checkinCount: 1,
+      minutes: 11,
+      methods: [{ code: 'dayan_chu', title: '大雁初級', minutes: 11 }]
+    }
+  ]
 };
 
 describe('Website reporting wire contract', () => {
@@ -56,11 +101,14 @@ describe('Website reporting wire contract', () => {
     expect(websiteAchievementPath.safeParse({ code: '../private' }).success).toBe(false);
   });
 
-  it('takes POST email and integer limit without accepting region or identity overrides', () => {
+  it('takes optional POST email/range and integer limit without accepting region or identity overrides', () => {
+    expect(inputs.learnerRecords.parse({}).limit).toBe(20);
     expect(
       inputs.learnerRecords.parse({ ...range, email: ' Learner+tag@EXAMPLE.invalid ', limit: 50 })
         .email
     ).toBe('learner+tag@example.invalid');
+    expect(inputs.learnerRecords.safeParse({ from: range.from }).success).toBe(false);
+    expect(inputs.learnerRecords.safeParse({ until: range.until }).success).toBe(false);
     for (const patch of [
       { email: 'not-an-email' },
       { limit: '20' },
@@ -156,6 +204,9 @@ describe('Website reporting wire contract', () => {
   });
 
   it('rejects contact, private journal, location and unexpected nested fields in personal responses', () => {
+    expect(responses.learnerRecords.safeParse({ ...frame, data: { matched: false } }).success).toBe(
+      true
+    );
     expect(
       responses.learnerRecords.safeParse({ ...frame, nextCursor: 'page_2', data: personal }).success
     ).toBe(true);

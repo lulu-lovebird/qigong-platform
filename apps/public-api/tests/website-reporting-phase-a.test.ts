@@ -566,7 +566,7 @@ describe('Website reporting Phase A (Authgear M2M + Member JWS)', () => {
           clientId,
           enabled: true,
           allowAllOperationalRegions: true,
-          allowedScopes: ['reports:read']
+          allowedScopes: ['reports:read', 'learner:self:read']
         }
       ]
     });

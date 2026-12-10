@@ -55,18 +55,26 @@ export const websiteReportingInputs = {
     .refine(inRange),
   learnerRecords: z
     .object({
-      ...range,
+      from: date.optional(),
+      until: date.optional(),
       email: z
         .string()
         .trim()
         .max(254)
         .pipe(z.email())
-        .transform((value) => value.toLowerCase()),
+        .transform((value) => value.toLowerCase())
+        .optional(),
       limit: limit.default(20),
       cursor: cursor.optional()
     })
     .strict()
-    .refine(inRange)
+    .refine(
+      (value) =>
+        (value.from === undefined && value.until === undefined) ||
+        (value.from !== undefined &&
+          value.until !== undefined &&
+          inRange({ from: value.from, until: value.until }))
+    )
 } as const;
 export const websiteAchievementPath = z.object({ code }).strict();
 
@@ -88,6 +96,10 @@ const minuteStats = z.discriminatedUnion('status', [
 ]);
 const achievement = { code, version: count.min(1), title: label };
 const method = z.object({ code, title: label }).strict();
+const methodWithMinutes = z.object({ code, title: label, minutes: count }).strict();
+const methodSummaryItem = z
+  .object({ code, title: label, days: count.min(1), minutes: count })
+  .strict();
 const window = { ...range, timezone: z.literal(websiteReportingTimezone) };
 const reportWindow = z
   .object({ ...window, region: region.nullable() })
@@ -180,21 +192,98 @@ const outputs = {
       ])
     })
     .strict(),
-  learnerRecords: z
-    .object({
-      window: personalWindow,
-      summary: z.object({ checkinCount: count, checkinDays: count.max(maximumDays) }).strict(),
-      records: z
-        .array(
-          z.object({ date, checkinCount: count.min(1), methods: z.array(method).max(200) }).strict()
-        )
-        .max(websiteReportingPageLimit),
-      achievements: z
-        .array(z.object({ ...achievement, earnedAt: timestamp }).strict())
-        .max(websiteReportingPageLimit),
-      achievementsTruncated: z.boolean()
-    })
-    .strict()
+  learnerRecords: z.discriminatedUnion('matched', [
+    z.object({ matched: z.literal(false) }).strict(),
+    z
+      .object({
+        matched: z.literal(true),
+        window: personalWindow,
+        today: z
+          .object({
+            date,
+            checkedIn: z.boolean(),
+            checkinCount: count.max(1),
+            minutes: count,
+            methods: z.array(methodWithMinutes).max(200)
+          })
+          .strict(),
+        week: z
+          .object({
+            start: date,
+            end: date,
+            checkinDays: count.max(7),
+            minutes: count,
+            days: z
+              .array(
+                z
+                  .object({
+                    date,
+                    checkedIn: z.boolean(),
+                    minutes: count
+                  })
+                  .strict()
+              )
+              .length(7)
+          })
+          .strict(),
+        streaks: z
+          .object({
+            currentStreak: count,
+            maxStreak: count
+          })
+          .strict(),
+        cumulative: z
+          .object({
+            checkinCount: count,
+            checkinDays: count,
+            minutes: count,
+            firstCheckinDate: date.nullable(),
+            lastCheckinDate: date.nullable()
+          })
+          .strict(),
+        frequentMethods: z.array(methodSummaryItem).max(200),
+        achievements: z
+          .array(
+            z
+              .object({
+                ...achievement,
+                period: z.string().trim().min(1).max(64),
+                earnedAt: timestamp
+              })
+              .strict()
+          )
+          .max(websiteReportingPageLimit),
+        achievementsTruncated: z.boolean(),
+        annualReview: z
+          .object({
+            year: count.min(1),
+            checkinDays: count.max(366),
+            minutes: count,
+            methods: z.array(methodSummaryItem).max(200)
+          })
+          .strict(),
+        summary: z
+          .object({
+            checkinCount: count,
+            checkinDays: count.max(maximumDays),
+            minutes: count
+          })
+          .strict(),
+        records: z
+          .array(
+            z
+              .object({
+                date,
+                checkinCount: count.min(1),
+                minutes: count,
+                methods: z.array(methodWithMinutes).max(200)
+              })
+              .strict()
+          )
+          .max(websiteReportingPageLimit)
+      })
+      .strict()
+  ])
 } as const;
 
 const envelope = { schemaVersion: z.literal(1), requestId: z.uuid(), asOf: timestamp };
