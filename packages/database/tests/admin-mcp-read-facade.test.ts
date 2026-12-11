@@ -1,5 +1,5 @@
 /** Developed with ❤️ by Bean, Bird & Badminton Tech Consulting */
-import { randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -7,6 +7,7 @@ import { runMigrations, withRequestContext, type Pool } from '../src/index.js';
 import { createIsolatedTestDatabase } from './test-database.js';
 import { createAdminMcpPgReadAdapter } from '../../../apps/public-api/src/admin-mcp-pg-read-adapter.js';
 import { createAdminMcpReadService } from '../../../apps/public-api/src/admin-mcp-read-service.js';
+import { decryptInviteRevealPayload } from '../../../apps/public-api/src/admin-mcp-invite-reveal.js';
 import { createAdminMcpPhase2Service } from '../../../apps/public-api/src/admin-mcp-write-service.js';
 import type { AdminMcpReadContext } from '../../../apps/public-api/src/admin-mcp-dispatch.js';
 
@@ -116,7 +117,7 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
     pool = database.pool;
     dispose = () => database.dispose();
     const first = await runMigrations(pool, directory);
-    expect(first.applied.at(-1)).toBe('0082_admin_mcp_phase2_operations.sql');
+    expect(first.applied.at(-1)).toBe('0083_admin_mcp_phase2_invites.sql');
     expect(first.applied).toContain('0064_admin_mcp_read_facade.sql');
     expect(first.applied).toContain('0080_admin_mcp_oidc_principal_resolver.sql');
     expect(first.applied).toContain('0081_admin_mcp_phase1_read_facade.sql');
@@ -1008,6 +1009,265 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
     expect(deleteCommit).toMatchObject({
       ok: true,
       data: { status: 'succeeded', result: { campaignId: createdCampaignId, deletedEntries: 2 } }
+    });
+  });
+
+  it('enforces Phase 2B invite create/revoke two-step approvals and single-use encrypted reveal', async () => {
+    const revealKey = randomBytes(32);
+    const webSessionToken = 'p2b-web-session-' + 'b'.repeat(28);
+    await pool.query(
+      `INSERT INTO admin.sessions(principal_id, token_hash, expires_at)
+       VALUES ($1, public.digest($2, 'sha256'), clock_timestamp() + INTERVAL '1 hour')`,
+      [superPrincipal, webSessionToken]
+    );
+
+    // Ensure an allowed operational invite region ('sg-general') exists
+    const sgRegionRes = await pool.query<{ id: string }>(
+      `INSERT INTO core.regions(code, region_type, name_zh_tw, name_en, active)
+       VALUES ('sg-general', 'operational', '新加坡', 'Singapore', TRUE)
+       ON CONFLICT (code) DO UPDATE SET active = TRUE
+       RETURNING id`
+    );
+    const sgRegionId = sgRegionRes.rows[0]!.id;
+
+    // Runtime role cannot read admin.mcp_invite_reveals directly (FORCE RLS + REVOKE ALL)
+    await expect(
+      withRequestContext(
+        pool,
+        'qigong_api_runtime',
+        { requestId: randomUUID(), principalId: superPrincipal },
+        (client) => client.query('SELECT * FROM admin.mcp_invite_reveals')
+      )
+    ).rejects.toThrow(/permission denied/);
+
+    const phase2 = createAdminMcpPhase2Service({
+      pool,
+      publicOrigin: 'https://checkin.baiyinqigong.org',
+      inviteRevealKey: revealKey,
+      lineLiffId: '2009000000-AbCd1234',
+      inviteTransports: { whatsapp: '886912345678', telegram: 'baiyin_checkin_bot' }
+    });
+    const makeCtx = () => ({
+      requestId: randomUUID(),
+      signal: new AbortController().signal,
+      authorization: {
+        principalId: superPrincipal,
+        clientId: 'codex-phase2b',
+        principalActive: true as const,
+        isSuperAdmin: true as const,
+        clientAuthorized: true as const,
+        scopes: ['admin:summary:read', 'admin:invites:read', 'admin:invites:manage'],
+        expiresAt: new Date(Date.now() + 60_000).toISOString()
+      }
+    });
+    const decideWeb = async (operationId: string, decision: 'approve' | 'reject' | 'cancel') =>
+      withRequestContext(
+        pool,
+        'qigong_api_runtime',
+        { requestId: randomUUID(), principalId: superPrincipal },
+        (client) =>
+          client.query<{ data: Record<string, unknown> }>(
+            'SELECT admin.mcp_op_decide_for_web($1::text, $2::uuid, $3::text, $4::text, 900) AS data',
+            [webSessionToken, operationId, decision, 'Reviewed invite']
+          )
+      );
+
+    // 1. Prepare WhatsApp invite create -> approve -> commit
+    const prepWa = await phase2.execute(
+      'invites_prepare_create',
+      {
+        channel: 'whatsapp',
+        label: '新馬測試邀請',
+        regionId: sgRegionId,
+        days: 7,
+        maxUses: 25,
+        reason: '新馬試辦',
+        idempotencyKey: 'wa-prep-1'
+      },
+      makeCtx()
+    );
+    expect(prepWa.ok).toBe(true);
+    if (!prepWa.ok) throw new Error('expected prepWa');
+    const waOpId = prepWa.data.operationId as string;
+
+    await decideWeb(waOpId, 'approve');
+    const waCommit = await phase2.execute(
+      'operations_commit',
+      { operationId: waOpId, idempotencyKey: 'wa-commit-1' },
+      makeCtx()
+    );
+    expect(waCommit.ok).toBe(true);
+    if (!waCommit.ok) throw new Error('expected waCommit');
+    const waResult = waCommit.data.result as { inviteId: string; revision: number };
+    expect(waResult.revision).toBe(1);
+    expect(JSON.stringify(waCommit.data)).not.toContain('/whatsapp/join#');
+    expect(JSON.stringify(waCommit.data)).not.toContain('wa.me');
+
+    // Idempotent commit replay returns the same result without creating another invite
+    const waReplay = await phase2.execute(
+      'operations_commit',
+      { operationId: waOpId, idempotencyKey: 'wa-commit-1' },
+      makeCtx()
+    );
+    expect(waReplay.ok).toBe(true);
+    if (waReplay.ok) {
+      expect((waReplay.data.result as { inviteId: string }).inviteId).toBe(waResult.inviteId);
+    }
+
+    // 2. Web Admin list shows reveal available (never ciphertext), then single-use reveal decrypts exact token
+    const webList = await withRequestContext(
+      pool,
+      'qigong_api_runtime',
+      { requestId: randomUUID(), principalId: superPrincipal },
+      (client) =>
+        client.query<{ data: { items: Array<Record<string, unknown>> } }>(
+          "SELECT admin.mcp_op_list_for_web($1::text, 'succeeded', 20) AS data",
+          [webSessionToken]
+        )
+    );
+    const listedWa = webList.rows[0]!.data.items.find((item) => item.operationId === waOpId);
+    expect(listedWa?.inviteReveal).toMatchObject({ status: 'available', channel: 'whatsapp' });
+    expect(JSON.stringify(listedWa)).not.toContain('ciphertext');
+
+    const revealFirst = await withRequestContext(
+      pool,
+      'qigong_api_runtime',
+      { requestId: randomUUID(), principalId: superPrincipal },
+      (client) =>
+        client.query<{ data: Record<string, unknown> }>(
+          'SELECT admin.mcp_invite_reveal_for_web($1::text, $2::uuid) AS data',
+          [webSessionToken, waOpId]
+        )
+    );
+    expect(revealFirst.rows[0]!.data.status).toBe('revealed');
+    const decrypted = decryptInviteRevealPayload(
+      revealKey,
+      { operationId: waOpId, principalId: superPrincipal },
+      revealFirst.rows[0]!.data.ciphertext as string
+    );
+    const rawToken = decrypted.inviteUrl.split('#')[1]!;
+    expect(rawToken).toMatch(/^[A-Za-z0-9_-]{43}$/);
+
+    // Verify stored SHA-256 hash in platform.channel_invites matches the revealed raw token!
+    const dbInvite = await pool.query<{ token_hash: Buffer; label: string }>(
+      'SELECT token_hash, label FROM platform.channel_invites WHERE id = $1',
+      [waResult.inviteId]
+    );
+    const expectedHash = createHash('sha256').update(rawToken).digest();
+    expect(dbInvite.rows[0]!.token_hash.equals(expectedHash)).toBe(true);
+    expect(dbInvite.rows[0]!.label).toBe('新馬測試邀請');
+
+    // Second reveal must fail with consumed AND DB ciphertext must be NULL
+    const revealSecond = await withRequestContext(
+      pool,
+      'qigong_api_runtime',
+      { requestId: randomUUID(), principalId: superPrincipal },
+      (client) =>
+        client.query<{ data: Record<string, unknown> }>(
+          'SELECT admin.mcp_invite_reveal_for_web($1::text, $2::uuid) AS data',
+          [webSessionToken, waOpId]
+        )
+    );
+    expect(revealSecond.rows[0]!.data).toEqual({
+      status: 'consumed',
+      errorCode: 'invite_reveal_consumed'
+    });
+    const wipedRow = await pool.query<{ ciphertext: string | null; revealed_at: Date | null }>(
+      'SELECT ciphertext, revealed_at FROM admin.mcp_invite_reveals WHERE operation_id = $1',
+      [waOpId]
+    );
+    expect(wipedRow.rows[0]!.ciphertext).toBeNull();
+    expect(wipedRow.rows[0]!.revealed_at).not.toBeNull();
+
+    // 3. LINE invite create + invites_get_state + optimistic revision conflict + revoke
+    const prepLine = await phase2.execute(
+      'invites_prepare_create',
+      {
+        channel: 'line',
+        label: 'LINE 測試邀請',
+        regionId: sgRegionId,
+        days: 3,
+        maxUses: 10,
+        reason: 'LINE 邀請',
+        idempotencyKey: 'line-prep-1'
+      },
+      makeCtx()
+    );
+    if (!prepLine.ok) throw new Error('expected prepLine');
+    await decideWeb(prepLine.data.operationId as string, 'approve');
+    const lineCommit = await phase2.execute(
+      'operations_commit',
+      { operationId: prepLine.data.operationId as string, idempotencyKey: 'line-commit-1' },
+      makeCtx()
+    );
+    if (!lineCommit.ok) throw new Error('expected lineCommit');
+    const lineInviteId = (lineCommit.data.result as { inviteId: string }).inviteId;
+
+    const lineState = await phase2.execute(
+      'invites_get_state',
+      { channel: 'line', inviteId: lineInviteId },
+      makeCtx()
+    );
+    expect(lineState).toMatchObject({
+      ok: true,
+      data: { inviteId: lineInviteId, channel: 'line', status: 'active', revision: 1 }
+    });
+
+    // Prepare revoke at revision 1, then simulate concurrent revision bump -> commit must return version_conflict (stale)
+    const prepStaleRevoke = await phase2.execute(
+      'invites_prepare_revoke',
+      {
+        channel: 'line',
+        inviteId: lineInviteId,
+        expectedRevision: 1,
+        reason: 'Stale revoke test',
+        idempotencyKey: 'line-revoke-stale'
+      },
+      makeCtx()
+    );
+    if (!prepStaleRevoke.ok) throw new Error('expected prepStaleRevoke');
+    await decideWeb(prepStaleRevoke.data.operationId as string, 'approve');
+    await pool.query('UPDATE platform.line_invites SET revision = revision + 1 WHERE id = $1', [
+      lineInviteId
+    ]);
+    const staleCommit = await phase2.execute(
+      'operations_commit',
+      {
+        operationId: prepStaleRevoke.data.operationId as string,
+        idempotencyKey: 'line-revoke-stale-commit'
+      },
+      makeCtx()
+    );
+    expect(staleCommit).toMatchObject({ ok: false, error: { code: 'version_conflict' } });
+
+    // Prepare revoke at fresh revision 2 -> approve -> commit succeeds
+    const prepRevoke2 = await phase2.execute(
+      'invites_prepare_revoke',
+      {
+        channel: 'line',
+        inviteId: lineInviteId,
+        expectedRevision: 2,
+        reason: 'Valid revoke',
+        idempotencyKey: 'line-revoke-ok'
+      },
+      makeCtx()
+    );
+    if (!prepRevoke2.ok) throw new Error('expected prepRevoke2');
+    await decideWeb(prepRevoke2.data.operationId as string, 'approve');
+    const revokeCommit = await phase2.execute(
+      'operations_commit',
+      {
+        operationId: prepRevoke2.data.operationId as string,
+        idempotencyKey: 'line-revoke-ok-commit'
+      },
+      makeCtx()
+    );
+    expect(revokeCommit).toMatchObject({
+      ok: true,
+      data: {
+        status: 'succeeded',
+        result: { inviteId: lineInviteId, channel: 'line', revoked: true, revision: 3 }
+      }
     });
   });
 });

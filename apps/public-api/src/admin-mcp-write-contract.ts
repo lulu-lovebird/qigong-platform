@@ -73,6 +73,7 @@ const idempotencyKey = z
   .regex(/^[A-Za-z0-9._:-]+$/);
 const revision = z.number().int().min(1).max(2_147_483_647);
 const reason = singleLineText(500);
+const inviteChannel = z.enum(['line', 'telegram', 'whatsapp']);
 
 const guidanceEntryInput = z
   .object({
@@ -171,6 +172,35 @@ const phase2Inputs = {
       idempotencyKey
     })
     .strict()
+    .readonly(),
+  invites_get_state: z
+    .object({
+      channel: inviteChannel,
+      inviteId: uuid
+    })
+    .strict()
+    .readonly(),
+  invites_prepare_create: z
+    .object({
+      channel: inviteChannel,
+      label: singleLineText(100),
+      regionId: uuid,
+      days: z.number().int().min(1).max(30).default(7),
+      maxUses: z.number().int().min(1).max(10_000),
+      reason,
+      idempotencyKey
+    })
+    .strict()
+    .readonly(),
+  invites_prepare_revoke: z
+    .object({
+      channel: inviteChannel,
+      inviteId: uuid,
+      expectedRevision: revision,
+      reason,
+      idempotencyKey
+    })
+    .strict()
     .readonly()
 } as const;
 
@@ -199,7 +229,10 @@ const phase2RequiredScopes: Readonly<Record<AdminMcpPhase2ToolName, readonly Adm
     guidance_prepare_create: ['admin:guidance:manage'],
     guidance_prepare_update: ['admin:guidance:manage'],
     guidance_prepare_import: ['admin:guidance:manage'],
-    guidance_prepare_delete: ['admin:guidance:manage']
+    guidance_prepare_delete: ['admin:guidance:manage'],
+    invites_get_state: ['admin:invites:read'],
+    invites_prepare_create: ['admin:invites:manage'],
+    invites_prepare_revoke: ['admin:invites:manage']
   });
 
 export const adminMcpPhase2ScopesFor = (
@@ -231,7 +264,13 @@ const phase2Descriptions: Readonly<Record<AdminMcpPhase2ToolName, string>> = Obj
   guidance_prepare_import:
     'Prepare a human-approval proposal to import up to 50 daily guidance entries into an existing campaign with optimistic revision verification.',
   guidance_prepare_delete:
-    'Prepare a human-approval proposal to permanently delete a practice guidance campaign and its entries, showing full impact for Web Admin approval.'
+    'Prepare a human-approval proposal to permanently delete a practice guidance campaign and its entries, showing full impact for Web Admin approval.',
+  invites_get_state:
+    'Get current invitation metadata (label, status, uses, maxUses, and optimistic concurrency revision) without ever returning raw tokens or hashes.',
+  invites_prepare_create:
+    'Prepare a human-approval proposal to issue a LINE, Telegram, or WhatsApp invitation. After approval and commit, the one-time invite link is revealed only in Web Admin and never returned to MCP.',
+  invites_prepare_revoke:
+    'Prepare a human-approval proposal to revoke an existing LINE, Telegram, or WhatsApp invitation with optimistic revision verification.'
 });
 
 const phase2Annotations: Readonly<
@@ -288,6 +327,24 @@ const phase2Annotations: Readonly<
     openWorldHint: false
   },
   guidance_prepare_delete: {
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: true,
+    openWorldHint: false
+  },
+  invites_get_state: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false
+  },
+  invites_prepare_create: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false
+  },
+  invites_prepare_revoke: {
     readOnlyHint: false,
     destructiveHint: true,
     idempotentHint: true,

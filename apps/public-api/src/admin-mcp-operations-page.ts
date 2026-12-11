@@ -49,7 +49,30 @@ export const renderAdminMcpOperationsPage = (
     approvalExpiresLabel: isEn ? 'Commit Window Until' : isCn ? '核准执行期限' : '核准執行期限',
     revisionLabel: isEn ? 'Expected Revision' : isCn ? '预期版本' : '預期版本',
     decidedOk: isEn ? 'Decision saved.' : isCn ? '已保存审核决定。' : '已儲存審核決定。',
-    decidedErr: isEn ? 'Action failed: ' : isCn ? '操作失败：' : '操作失敗：'
+    decidedErr: isEn ? 'Action failed: ' : isCn ? '操作失败：' : '操作失敗：',
+    revealBtn: isEn
+      ? 'Reveal Invite Link (One-Time)'
+      : isCn
+        ? '领取邀请链接（一次性）'
+        : '領取邀請連結（一次性）',
+    revealConsumed: isEn
+      ? 'Invite link was already revealed once and permanently wiped.'
+      : isCn
+        ? '此邀请链接已被一次性领取并永久清除。'
+        : '此邀請連結已被一次性領取並永久清除。',
+    revealExpired: isEn
+      ? 'One-time invite reveal window expired (10 minutes) and ciphertext was wiped.'
+      : isCn
+        ? '一次性邀请链接领取窗口（10 分钟）已过期，密文已清除。'
+        : '一次性邀請連結領取視窗（10 分鐘）已過期，密文已清除。',
+    revealHeading: isEn
+      ? 'One-Time Invite Link (shown once — copy now):'
+      : isCn
+        ? '一次性邀请链接（仅显示一次，请立即复制）：'
+        : '一次性邀請連結（僅顯示一次，請立即複製）：',
+    revealTransportLabel: isEn ? 'Direct Transport Link' : isCn ? '直连通道链接' : '直連通道連結',
+    copyBtn: isEn ? 'Copy Link' : isCn ? '复制链接' : '複製連結',
+    copied: isEn ? 'Copied!' : isCn ? '已复制！' : '已複製！'
   };
 
   const body = `
@@ -127,6 +150,81 @@ export const renderAdminMcpOperationsPage = (
     }
   };
 
+  const revealInvite = async (opId, container, triggerBtn) => {
+    triggerBtn.disabled = true;
+    statusEl.textContent = T.loading;
+    try {
+      const res = await fetch('/admin/api/mcp-operations/' + encodeURIComponent(opId) + '/reveal-invite', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: {
+          'content-type': 'application/json',
+          'x-csrf-token': csrfToken()
+        },
+        body: '{}'
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        statusEl.textContent = T.decidedErr + (body.error || res.status);
+        await load();
+        return;
+      }
+      container.replaceChildren();
+      const box = document.createElement('div');
+      box.style.background = '#ecfdf5';
+      box.style.border = '1px solid #10b981';
+      box.style.borderRadius = '.4rem';
+      box.style.padding = '.75rem';
+      box.style.marginTop = '.5rem';
+
+      const heading = document.createElement('div');
+      heading.style.fontWeight = '600';
+      heading.textContent = T.revealHeading;
+
+      const urlPre = document.createElement('pre');
+      urlPre.style.background = '#fff';
+      urlPre.style.padding = '.5rem';
+      urlPre.style.borderRadius = '.3rem';
+      urlPre.style.overflowX = 'auto';
+      urlPre.style.userSelect = 'all';
+      urlPre.textContent = String(body.inviteUrl || '');
+
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'button';
+      copyBtn.textContent = T.copyBtn;
+      copyBtn.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(String(body.inviteUrl || ''));
+          copyBtn.textContent = T.copied;
+        } catch {
+          statusEl.textContent = T.decidedErr + 'clipboard_unavailable';
+        }
+      });
+      box.append(heading, urlPre, copyBtn);
+
+      if (body.transportUrl) {
+        const tLabel = document.createElement('div');
+        tLabel.style.fontWeight = '600';
+        tLabel.style.marginTop = '.5rem';
+        tLabel.textContent = T.revealTransportLabel;
+        const tPre = document.createElement('pre');
+        tPre.style.background = '#fff';
+        tPre.style.padding = '.5rem';
+        tPre.style.borderRadius = '.3rem';
+        tPre.style.overflowX = 'auto';
+        tPre.style.userSelect = 'all';
+        tPre.textContent = String(body.transportUrl);
+        box.append(tLabel, tPre);
+      }
+      container.append(box);
+      statusEl.textContent = T.decidedOk;
+    } catch {
+      triggerBtn.disabled = false;
+      statusEl.textContent = T.decidedErr + 'network_error';
+    }
+  };
+
   const renderCard = (op) => {
     const card = document.createElement('article');
     card.style.border = focusOp === op.operationId ? '2px solid var(--brand-primary)' : '1px solid var(--border)';
@@ -183,6 +281,32 @@ export const renderAdminMcpOperationsPage = (
       resPre.style.overflowX = 'auto';
       resPre.textContent = JSON.stringify(op.result, null, 2);
       card.append(resTitle, resPre);
+    }
+
+    if (op.inviteReveal && typeof op.inviteReveal === 'object') {
+      const revealWrap = document.createElement('div');
+      revealWrap.style.marginTop = '.6rem';
+      if (op.inviteReveal.status === 'available') {
+        const revealBtn = document.createElement('button');
+        revealBtn.type = 'button';
+        revealBtn.className = 'button';
+        revealBtn.style.background = '#047857';
+        revealBtn.style.color = '#fff';
+        revealBtn.textContent = T.revealBtn;
+        revealBtn.addEventListener('click', () => revealInvite(op.operationId, revealWrap, revealBtn));
+        revealWrap.append(revealBtn);
+      } else if (op.inviteReveal.status === 'consumed') {
+        const note = document.createElement('p');
+        note.className = 'muted';
+        note.textContent = T.revealConsumed;
+        revealWrap.append(note);
+      } else if (op.inviteReveal.status === 'expired') {
+        const note = document.createElement('p');
+        note.className = 'muted';
+        note.textContent = T.revealExpired;
+        revealWrap.append(note);
+      }
+      card.append(revealWrap);
     }
 
     if (op.status === 'pending_approval' || op.status === 'approved') {

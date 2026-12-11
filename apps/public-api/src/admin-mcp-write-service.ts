@@ -10,6 +10,13 @@ import { z } from 'zod';
 import { adminMcpLimits } from './admin-mcp-contract.js';
 import { adminMcpReadContextSchema, type AdminMcpReadContext } from './admin-mcp-dispatch.js';
 import {
+  buildInviteRevealUrls,
+  encryptInviteRevealPayload,
+  generateInviteRawToken,
+  isInviteChannelTransportConfigured,
+  type AdminMcpInviteChannel
+} from './admin-mcp-invite-reveal.js';
+import {
   adminMcpPhase2ScopesFor,
   canonicalJsonHash,
   operationTypeRequiredScope,
@@ -18,12 +25,52 @@ import {
   type AdminMcpPhase2Response,
   type AdminMcpPhase2ToolName
 } from './admin-mcp-write-contract.js';
+import type { InviteTransports } from './channel-invites.js';
 
 export interface AdminMcpPhase2ServiceOptions {
   readonly pool: Pool;
   /** HTTPS public origin for Web Admin approval links (e.g. https://checkin.baiyinqigong.org). */
   readonly publicOrigin: string;
+  /** Optional 32-byte AES-256-GCM key required to commit invite_create with one-time Web Admin reveal. */
+  readonly inviteRevealKey?: Buffer;
+  /** Configured LINE LIFF ID (required for LINE invite creation). */
+  readonly lineLiffId?: string;
+  /** Configured Telegram/WhatsApp invite transports (required for channel invite creation). */
+  readonly inviteTransports?: InviteTransports;
 }
+
+const allowedInviteRegionCodes = new Set([
+  'tw-general',
+  'my-general',
+  'sg-general',
+  'hk-general',
+  'other-general'
+]);
+
+const regionItemSchema = z
+  .object({
+    regionId: z.uuid(),
+    code: z.string(),
+    nameZhTw: z.string(),
+    nameEn: z.string().nullable().optional()
+  })
+  .loose();
+
+const inviteStateSchema = z
+  .object({
+    inviteId: z.uuid(),
+    channel: z.enum(['line', 'telegram', 'whatsapp']),
+    label: z.string(),
+    regionId: z.uuid(),
+    regionCode: z.string(),
+    status: z.enum(['active', 'expired', 'revoked', 'exhausted']),
+    expiresAt: z.string(),
+    maxUses: z.number().int().min(1),
+    usedCount: z.number().int().min(0),
+    revision: z.number().int().min(1),
+    revokedAt: z.string().nullable()
+  })
+  .strict();
 
 const guidanceStateSchema = z
   .object({
@@ -389,6 +436,138 @@ export const createAdminMcpPhase2Service = (options: AdminMcpPhase2ServiceOption
                 return ok(decorateOperation(res.rows[0]?.data));
               }
 
+              case 'invites_get_state': {
+                const res = await client.query<{ data: unknown }>(
+                  'SELECT admin.mcp_read_invite_state($1::text, $2::uuid) AS data',
+                  [call.arguments.channel, call.arguments.inviteId]
+                );
+                const state = inviteStateSchema.parse(res.rows[0]?.data);
+                return ok(state);
+              }
+
+              case 'invites_prepare_create': {
+                const args = call.arguments;
+                if (
+                  !options.inviteRevealKey ||
+                  !isInviteChannelTransportConfigured(args.channel, {
+                    ...(options.lineLiffId ? { lineLiffId: options.lineLiffId } : {}),
+                    ...(options.inviteTransports
+                      ? { inviteTransports: options.inviteTransports }
+                      : {})
+                  })
+                ) {
+                  return fail('tool_unavailable');
+                }
+                const regionsRes = await client.query<{ data: unknown }>(
+                  'SELECT admin.mcp_read_regions() AS data'
+                );
+                const regions = z.array(regionItemSchema).parse(regionsRes.rows[0]?.data ?? []);
+                const region = regions.find(
+                  (item) =>
+                    item.regionId.toLowerCase() === args.regionId &&
+                    allowedInviteRegionCodes.has(item.code)
+                );
+                if (!region) {
+                  return fail('invalid_request');
+                }
+                const payload = {
+                  channel: args.channel,
+                  label: args.label,
+                  regionId: args.regionId,
+                  days: args.days,
+                  maxUses: args.maxUses
+                };
+                const payloadHash = canonicalJsonHash({ type: 'invite_create', payload });
+                const preview = {
+                  action: 'create_invite',
+                  channel: args.channel,
+                  label: args.label,
+                  regionId: args.regionId,
+                  regionCode: region.code,
+                  regionName: region.nameZhTw,
+                  days: args.days,
+                  maxUses: args.maxUses,
+                  revealPolicy: 'web_admin_one_time_10m_encrypted'
+                };
+                const targetType = args.channel === 'line' ? 'line_invite' : 'channel_invite';
+                const res = await client.query<{ data: unknown }>(
+                  `SELECT admin.mcp_op_prepare(
+                    $1::text, $2::text, $3::text, $4::text, $5::uuid, $6::integer,
+                    $7::jsonb, $8::text, $9::jsonb, $10::text, $11::integer
+                  ) AS data`,
+                  [
+                    auth.clientId,
+                    args.idempotencyKey,
+                    'invite_create',
+                    targetType,
+                    null,
+                    null,
+                    JSON.stringify(payload),
+                    payloadHash,
+                    JSON.stringify(preview),
+                    args.reason,
+                    900
+                  ]
+                );
+                return ok(decorateOperation(res.rows[0]?.data));
+              }
+
+              case 'invites_prepare_revoke': {
+                const args = call.arguments;
+                const stateRes = await client.query<{ data: unknown }>(
+                  'SELECT admin.mcp_read_invite_state($1::text, $2::uuid) AS data',
+                  [args.channel, args.inviteId]
+                );
+                const current = inviteStateSchema.parse(stateRes.rows[0]?.data);
+                if (current.revision !== args.expectedRevision) {
+                  return fail('version_conflict');
+                }
+                const payload = {
+                  channel: args.channel,
+                  inviteId: args.inviteId
+                };
+                const payloadHash = canonicalJsonHash({
+                  type: 'invite_revoke',
+                  inviteId: args.inviteId,
+                  expectedRevision: args.expectedRevision,
+                  payload
+                });
+                const preview = {
+                  action: 'revoke_invite',
+                  irreversible: true,
+                  channel: args.channel,
+                  inviteId: args.inviteId,
+                  label: current.label,
+                  regionId: current.regionId,
+                  regionCode: current.regionCode,
+                  currentStatus: current.status,
+                  usedCount: current.usedCount,
+                  maxUses: current.maxUses,
+                  expectedRevision: args.expectedRevision
+                };
+                const targetType = args.channel === 'line' ? 'line_invite' : 'channel_invite';
+                const res = await client.query<{ data: unknown }>(
+                  `SELECT admin.mcp_op_prepare(
+                    $1::text, $2::text, $3::text, $4::text, $5::uuid, $6::integer,
+                    $7::jsonb, $8::text, $9::jsonb, $10::text, $11::integer
+                  ) AS data`,
+                  [
+                    auth.clientId,
+                    args.idempotencyKey,
+                    'invite_revoke',
+                    targetType,
+                    args.inviteId,
+                    args.expectedRevision,
+                    JSON.stringify(payload),
+                    payloadHash,
+                    JSON.stringify(preview),
+                    args.reason,
+                    900
+                  ]
+                );
+                return ok(decorateOperation(res.rows[0]?.data));
+              }
+
               case 'operations_commit': {
                 const args = call.arguments;
                 const opRes = await client.query<{ data: unknown }>(
@@ -407,6 +586,86 @@ export const createAdminMcpPhase2Service = (options: AdminMcpPhase2ServiceOption
                 if (existing.operationType.startsWith('guidance_')) {
                   const commitRes = await client.query<{ data: unknown }>(
                     'SELECT admin.mcp_op_commit_guidance($1::uuid, $2::text, $3::text) AS data',
+                    [args.operationId, auth.clientId, args.idempotencyKey]
+                  );
+                  const outcome = commitRes.rows[0]?.data;
+                  if (!isRecord(outcome)) return fail('outcome_unknown');
+                  if (typeof outcome.errorCode === 'string') {
+                    const code = outcome.errorCode as AdminMcpPhase2ErrorCode;
+                    return fail(code);
+                  }
+                  if (outcome.status === 'succeeded' && isRecord(outcome.operation)) {
+                    return ok(decorateOperation(outcome.operation));
+                  }
+                  return fail('outcome_unknown');
+                }
+
+                if (existing.operationType === 'invite_create') {
+                  let rawToken: string | null = null;
+                  let revealCiphertext: string | null = null;
+                  if (existing.status === 'approved') {
+                    const preview = isRecord(existing.preview) ? existing.preview : null;
+                    const channel: AdminMcpInviteChannel | null =
+                      preview &&
+                      (preview.channel === 'line' ||
+                        preview.channel === 'telegram' ||
+                        preview.channel === 'whatsapp')
+                        ? preview.channel
+                        : null;
+                    if (!options.inviteRevealKey || channel === null) {
+                      return fail('tool_unavailable');
+                    }
+                    rawToken = generateInviteRawToken();
+                    const urls = buildInviteRevealUrls({
+                      channel,
+                      rawToken,
+                      publicOrigin: origin,
+                      ...(options.lineLiffId ? { lineLiffId: options.lineLiffId } : {}),
+                      ...(options.inviteTransports
+                        ? { inviteTransports: options.inviteTransports }
+                        : {})
+                    });
+                    if (!urls) return fail('tool_unavailable');
+                    revealCiphertext = encryptInviteRevealPayload(
+                      options.inviteRevealKey,
+                      { operationId: args.operationId, principalId: auth.principalId },
+                      urls
+                    );
+                  }
+
+                  const commitRes = await client.query<{ data: unknown }>(
+                    `SELECT admin.mcp_op_commit_invite(
+                      $1::uuid, $2::text, $3::text, $4::text, $5::text, 600
+                    ) AS data`,
+                    [
+                      args.operationId,
+                      auth.clientId,
+                      args.idempotencyKey,
+                      rawToken,
+                      revealCiphertext
+                    ]
+                  );
+                  const outcome = commitRes.rows[0]?.data;
+                  if (!isRecord(outcome)) return fail('outcome_unknown');
+                  if (typeof outcome.errorCode === 'string') {
+                    const code = outcome.errorCode as AdminMcpPhase2ErrorCode;
+                    return fail(code);
+                  }
+                  if (outcome.status === 'succeeded' && isRecord(outcome.operation)) {
+                    const decorated = decorateOperation(outcome.operation);
+                    return ok({
+                      ...decorated,
+                      revealUrl: approvalUrlFor(args.operationId)
+                    });
+                  }
+                  return fail('outcome_unknown');
+                }
+
+                if (existing.operationType === 'invite_revoke') {
+                  const commitRes = await client.query<{ data: unknown }>(
+                    `SELECT admin.mcp_op_commit_invite(
+                      $1::uuid, $2::text, $3::text, NULL, NULL, 600
+                    ) AS data`,
                     [args.operationId, auth.clientId, args.idempotencyKey]
                   );
                   const outcome = commitRes.rows[0]?.data;

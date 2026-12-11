@@ -47,7 +47,8 @@ describe('unpublished venue renumber integration (static, not deployment evidenc
       '0079_wujing_in_jinggong_stats_and_badges.sql',
       '0080_admin_mcp_oidc_principal_resolver.sql',
       '0081_admin_mcp_phase1_read_facade.sql',
-      '0082_admin_mcp_phase2_operations.sql'
+      '0082_admin_mcp_phase2_operations.sql',
+      '0083_admin_mcp_phase2_invites.sql'
     ]);
   });
 

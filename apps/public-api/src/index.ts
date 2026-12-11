@@ -176,11 +176,13 @@ export const runPublicApi = async (
       const { loadAdminOidcEnvironment } = await import('@qigong/identity');
       const { createAdminMcpOidcVerifier } = await import('./admin-mcp-oidc-verifier.js');
       const { adminMcpWriteScopes } = await import('./admin-mcp-write-contract.js');
+      const { parseAdminMcpInviteRevealKey } = await import('./admin-mcp-invite-reveal.js');
       const oidcEnvironment = loadAdminOidcEnvironment(source);
       const clientId = source.ADMIN_MCP_OIDC_CLIENT_ID;
       const resourceAudience = source.ADMIN_MCP_OIDC_RESOURCE_AUDIENCE;
       if (!clientId || clientId === oidcEnvironment.ADMIN_OIDC_CLIENT_ID || !resourceAudience)
         throw new Error('Admin MCP requires a dedicated OAuth client and resource audience');
+      const inviteRevealKey = parseAdminMcpInviteRevealKey(source.ADMIN_MCP_INVITE_REVEAL_KEY);
       // Reuse the runtime pool's bounded connection and server-side statement timeouts.
       adminMcp = {
         enabled: true,
@@ -196,7 +198,11 @@ export const runPublicApi = async (
           authorizationServers: [oidcEnvironment.ADMIN_OIDC_ISSUER_URL]
         },
         ...(adminMcpWriteEnabled
-          ? { writeEnabled: true, publicOrigin: new URL(resourceAudience).origin }
+          ? {
+              writeEnabled: true,
+              publicOrigin: new URL(resourceAudience).origin,
+              ...(inviteRevealKey ? { inviteRevealKey } : {})
+            }
           : {})
       };
     }

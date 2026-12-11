@@ -8,6 +8,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 import { adminContentSecurityPolicy } from './admin-branding.js';
 import { resolveAdminLocale } from './admin-locale.js';
+import { decryptInviteRevealPayload } from './admin-mcp-invite-reveal.js';
 import { renderAdminMcpOperationsPage } from './admin-mcp-operations-page.js';
 
 export interface AdminMcpOperationsRouteOptions {
@@ -16,6 +17,8 @@ export interface AdminMcpOperationsRouteOptions {
   readonly sessionFor: (request: FastifyRequest) => string | null;
   readonly validCsrf: (request: FastifyRequest) => boolean;
   readonly principalFor: (request: FastifyRequest) => Promise<string | null>;
+  /** Optional 32-byte AES-256-GCM key used to decrypt one-time invite reveals. */
+  readonly inviteRevealKey?: Buffer;
 }
 
 const listQuerySchema = z
@@ -170,6 +173,87 @@ export const registerAdminMcpOperationsRoutes = (
         if (code === '40001') return reply.code(409).send({ error: 'operation_not_decidable' });
         if (code === '22023') return reply.code(400).send({ error: 'invalid_decision' });
         return reply.code(503).send({ error: 'mcp_operations_unavailable' });
+      }
+    }
+  );
+
+  app.post(
+    '/admin/api/mcp-operations/:id/reveal-invite',
+    { bodyLimit: 1024 },
+    async (request, reply) => {
+      setSecurityHeaders(reply);
+      const session = options.sessionFor(request);
+      if (!session) return reply.code(401).send({ error: 'unauthenticated' });
+      const principal = await options.principalFor(request);
+      if (!principal) return reply.code(401).send({ error: 'unauthenticated' });
+      if (
+        request.headers.origin !== options.adminOrigin ||
+        !options.validCsrf(request) ||
+        !/^application\/json(?:\s*;|$)/i.test(request.headers['content-type'] ?? '')
+      ) {
+        return reply.code(403).send({ error: 'invalid_csrf' });
+      }
+      if (!options.inviteRevealKey) {
+        return reply.code(503).send({ error: 'invite_reveal_unavailable' });
+      }
+      const params = decisionParamsSchema.safeParse(request.params);
+      if (!params.success) {
+        return reply.code(400).send({ error: 'invalid_reveal_request' });
+      }
+
+      try {
+        const result = await withRequestContext(
+          options.pool,
+          'qigong_api_runtime',
+          { requestId: request.id, principalId: principal },
+          (client) =>
+            client.query<{ data: unknown }>(
+              'SELECT admin.mcp_invite_reveal_for_web($1::text, $2::uuid) AS data',
+              [session, params.data.id]
+            )
+        );
+        const payload = result.rows[0]?.data as
+          | {
+              status?: string;
+              errorCode?: string;
+              operationId?: string;
+              inviteId?: string;
+              channel?: string;
+              ciphertext?: string;
+            }
+          | undefined;
+        if (payload?.status === 'consumed') {
+          return reply.code(410).send({ error: 'invite_reveal_consumed' });
+        }
+        if (payload?.status === 'expired') {
+          return reply.code(410).send({ error: 'invite_reveal_expired' });
+        }
+        if (
+          payload?.status !== 'revealed' ||
+          typeof payload.ciphertext !== 'string' ||
+          typeof payload.inviteId !== 'string' ||
+          typeof payload.channel !== 'string'
+        ) {
+          return reply.code(503).send({ error: 'invite_reveal_unavailable' });
+        }
+        const decrypted = decryptInviteRevealPayload(
+          options.inviteRevealKey,
+          { operationId: params.data.id, principalId: principal },
+          payload.ciphertext
+        );
+        return {
+          operationId: params.data.id,
+          inviteId: payload.inviteId,
+          channel: decrypted.channel,
+          inviteUrl: decrypted.inviteUrl,
+          transportUrl: decrypted.transportUrl
+        };
+      } catch (error) {
+        const code = pgCode(error);
+        if (code === '42501') return reply.code(403).send({ error: 'permission_denied' });
+        if (code === 'P0002') return reply.code(404).send({ error: 'not_found' });
+        if (code === '22023') return reply.code(400).send({ error: 'invalid_reveal_request' });
+        return reply.code(503).send({ error: 'invite_reveal_unavailable' });
       }
     }
   );

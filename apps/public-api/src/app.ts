@@ -121,7 +121,8 @@ export const wujingInJinggongMigrationVersion = '0079_wujing_in_jinggong_stats_a
 export const adminMcpOidcResolverMigrationVersion = '0080_admin_mcp_oidc_principal_resolver.sql';
 export const adminMcpPhase1ReadFacadeMigrationVersion = '0081_admin_mcp_phase1_read_facade.sql';
 export const adminMcpPhase2OperationsMigrationVersion = '0082_admin_mcp_phase2_operations.sql';
-export const maximumMigrationVersion = adminMcpPhase2OperationsMigrationVersion;
+export const adminMcpPhase2InvitesMigrationVersion = '0083_admin_mcp_phase2_invites.sql';
+export const maximumMigrationVersion = adminMcpPhase2InvitesMigrationVersion;
 const isBadgeOrProfileSchema = (version: string | null) =>
   version === practiceBadgeReceiptsMigrationVersion ||
   version === lineProfileChangeOnlyMigrationVersion ||
@@ -139,6 +140,7 @@ const isBadgeOrProfileSchema = (version: string | null) =>
   version === wujingInJinggongMigrationVersion ||
   version === adminMcpOidcResolverMigrationVersion ||
   version === adminMcpPhase1ReadFacadeMigrationVersion ||
+  version === adminMcpPhase2OperationsMigrationVersion ||
   version === maximumMigrationVersion;
 const telegramLearnerReviewMigrationVersion = '0059_telegram_learner_review.sql';
 const defaultOffMigrationVersions = new Set([
@@ -177,6 +179,7 @@ const defaultOffMigrationVersions = new Set([
   wujingInJinggongMigrationVersion,
   adminMcpOidcResolverMigrationVersion,
   adminMcpPhase1ReadFacadeMigrationVersion,
+  adminMcpPhase2OperationsMigrationVersion,
   maximumMigrationVersion
 ]);
 // HTTP error classes can inherit status/message data (unlike log diagnostics,
@@ -327,6 +330,7 @@ interface AppDependencies {
     resourceMetadata?: AdminMcpResourceMetadataOptions;
     writeEnabled?: boolean;
     publicOrigin?: string;
+    inviteRevealKey?: Buffer;
   };
   telegramOnboarding?: TelegramOnboardingConfig;
   telegramLearnerReviewEnabled?: boolean;
@@ -748,7 +752,8 @@ export const buildApp = ({
       enabledInviteTransports,
       qr,
       suite,
-      telegramLearnerReviewEnabled
+      telegramLearnerReviewEnabled,
+      adminMcp?.inviteRevealKey
     );
   if (adminMcp?.enabled === true)
     app.register(adminMcpRoutes, {
@@ -760,7 +765,10 @@ export const buildApp = ({
         adminMcp.campaignStatus ?? ((campaign) => (campaign.isActive ? 'published' : 'archived')),
       ...(adminMcp.resourceMetadata ? { resourceMetadata: adminMcp.resourceMetadata } : {}),
       ...(adminMcp.writeEnabled ? { writeEnabled: true } : {}),
-      ...(adminMcp.publicOrigin ? { publicOrigin: adminMcp.publicOrigin } : {})
+      ...(adminMcp.publicOrigin ? { publicOrigin: adminMcp.publicOrigin } : {}),
+      ...(adminMcp.inviteRevealKey ? { inviteRevealKey: adminMcp.inviteRevealKey } : {}),
+      ...(line?.liffId ? { lineLiffId: line.liffId } : {}),
+      inviteTransports: enabledInviteTransports
     });
   if (telegramOnboarding)
     registerTelegramOnboarding(
