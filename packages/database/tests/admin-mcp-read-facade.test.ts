@@ -451,14 +451,14 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
       await pool.query<{ id: string }>(
         `INSERT INTO core.field_attendance(person_id, field_id, checkin_method, distance_meters, checkin_at, attendance_date, attendance_timezone, is_test, verification_mode)
          VALUES ($1, $2, 'qr_gps', 12.5, '2026-11-15T00:00:00Z', '2026-11-15', 'Asia/Taipei', FALSE, 'standard') RETURNING id`,
-        [person, venueId(1)]
+        [person, venueId(2)]
       )
     ).rows[0]!.id;
     // Test/debug attendance must be excluded from MCP summaries and search results.
     await pool.query(
       `INSERT INTO core.field_attendance(person_id, field_id, checkin_method, distance_meters, checkin_at, attendance_date, attendance_timezone, is_test, verification_mode)
        VALUES ($1, $2, 'qr_gps', 999.0, '2026-11-15T00:05:00Z', '2026-11-15', 'Asia/Taipei', TRUE, 'distance_debug')`,
-      [person, venueId(1)]
+      [person, venueId(2)]
     );
     const auditTarget = randomUUID();
     const auditEvent = (
@@ -617,7 +617,7 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
         arguments: {
           regionId: region,
           ...range,
-          venueId: venueId(1),
+          venueId: venueId(2),
           learnerId: person,
           cursor: null,
           limit: 10
@@ -632,7 +632,7 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
           {
             attendanceId: realAttendance,
             learnerId: person,
-            venueId: venueId(1),
+            venueId: venueId(2),
             regionId: region,
             date: '2026-11-15',
             method: 'qr_gps'
