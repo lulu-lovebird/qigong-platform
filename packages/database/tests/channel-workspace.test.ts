@@ -168,6 +168,18 @@ suite('LINE full learner workspace and private summary', () => {
     for (const view of ['profile', 'methods', 'history', 'leaderboard', 'achievements'])
       expect(await report(view)).toBeTruthy();
     expect((await report('achievements')).badges).toHaveLength(48);
+    await pool.query(
+      "INSERT INTO core.checkins(person_id,submitted_via_identity_id,practice_date,practice_timezone,entry_kind,region_assignment_id,created_at) VALUES($1,$2,CURRENT_DATE,'UTC','regular',$3,CURRENT_TIMESTAMP)",
+      [person, identity, assignment]
+    );
+    await pool.query(
+      "INSERT INTO core.checkin_method_selections(checkin_id,practice_method_id) SELECT c.id, m.id FROM core.checkins c JOIN core.practice_methods m ON m.code IN ('wujing_shenghua','jinggong_zhoutian') WHERE c.person_id=$1 AND c.practice_date=CURRENT_DATE",
+      [person]
+    );
+    const channelMix = (await report('methods')) as {
+      mix: Array<{ code: string; name: string; days: number }>;
+    };
+    expect(channelMix.mix).toEqual([{ code: 'jinggong', name: '靜功', days: 1 }]);
     await expect(report('profile', 'U' + 'f'.repeat(32))).rejects.toThrow(
       'practice identity unavailable'
     );
