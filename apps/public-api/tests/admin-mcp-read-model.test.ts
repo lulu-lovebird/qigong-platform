@@ -350,4 +350,69 @@ describe('allowlisted read mapping and honest pagination', () => {
     expect(() => decode({ items: huge }, listQuery)).toThrow('invalid_read_result');
     expect(read).toBe(false);
   });
+
+  it('supports non-paginated summaries/entities and binds cursors to search/invite/attendance/audit selectors', () => {
+    const summaryQuery = query({
+      tool: 'dashboard_get_summary',
+      arguments: { regionId, ...range }
+    });
+    expect(
+      decode(
+        {
+          regionId,
+          ...range,
+          basis: 'all_matching_records',
+          learnerCount: 5,
+          pendingApplicationCount: 1,
+          attendanceCount: 2,
+          practiceCheckinCount: 8,
+          practiceMinutesTotal: 96,
+          extraSecret: 'strip-me'
+        },
+        summaryQuery
+      )
+    ).toEqual({
+      data: {
+        regionId,
+        ...range,
+        basis: 'all_matching_records',
+        learnerCount: 5,
+        pendingApplicationCount: 1,
+        attendanceCount: 2,
+        practiceCheckinCount: 8,
+        practiceMinutesTotal: 96
+      },
+      truncated: false,
+      nextCursor: null
+    });
+
+    const searchQuery = query({
+      tool: 'learners_search',
+      arguments: { regionId, query: '王', ...pagination }
+    });
+    const searchPage = decode(
+      {
+        items: [
+          { learnerId: id, displayName: '王一', regionId, email: 'strip@example.invalid' },
+          { learnerId: secondId, displayName: '王二', regionId }
+        ]
+      },
+      searchQuery
+    );
+    expect(searchPage.truncated).toBe(true);
+    expect(searchPage.nextCursor).not.toBeNull();
+    // Cursor bound to query '王' must not work for query '李'.
+    expect(() =>
+      query({
+        tool: 'learners_search',
+        arguments: { regionId, query: '李', limit: 1, cursor: searchPage.nextCursor }
+      })
+    ).toThrow('invalid_request');
+    expect(
+      query({
+        tool: 'learners_search',
+        arguments: { regionId, query: '王', limit: 1, cursor: searchPage.nextCursor }
+      })
+    ).toMatchObject({ after: id });
+  });
 });

@@ -894,7 +894,7 @@ describe('health endpoints', () => {
     expect(adminMcpMigrationVersion).toBe('0064_admin_mcp_read_facade.sql');
     expect(whatsappVenueAuthorityMigrationVersion).toBe('0065_whatsapp_venue_authority.sql');
     expect(practiceBadgeReceiptsMigrationVersion).toBe('0066_practice_badge_receipts.sql');
-    expect(maximumMigrationVersion).toBe('0080_admin_mcp_oidc_principal_resolver.sql');
+    expect(maximumMigrationVersion).toBe('0081_admin_mcp_phase1_read_facade.sql');
   });
 
   it.each([
@@ -1199,7 +1199,20 @@ describe('Admin MCP app wiring (mock authorization and PostgreSQL)', () => {
           ok: true,
           data: {
             phase: 'read_only',
-            tools: ['admin_get_capabilities', 'guidance_list', 'guidance_get', 'venues_list']
+            tools: [
+              'admin_get_capabilities',
+              'dashboard_get_summary',
+              'learners_search',
+              'learners_get',
+              'applications_list',
+              'invites_list',
+              'guidance_list',
+              'guidance_get',
+              'venues_list',
+              'attendance_search',
+              'attendance_get_summary',
+              'audit_search'
+            ]
           }
         });
       }

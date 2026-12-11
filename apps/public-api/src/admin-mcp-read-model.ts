@@ -14,16 +14,46 @@ import {
 export const adminMcpReadMaximumLimit = adminMcpLimits.maximumRows;
 export const adminMcpReadMaximumBytes = adminMcpLimits.maximumOutputBytes;
 export const adminMcpImplementedReadTools = Object.freeze([
+  'dashboard_get_summary',
+  'learners_search',
+  'learners_get',
+  'applications_list',
+  'invites_list',
   'guidance_list',
   'guidance_get',
-  'venues_list'
+  'venues_list',
+  'attendance_search',
+  'attendance_get_summary',
+  'audit_search'
 ] as const);
 export type AdminMcpImplementedReadTool = (typeof adminMcpImplementedReadTools)[number];
 export type AdminMcpReadRequest = Extract<AdminMcpCall, { tool: AdminMcpImplementedReadTool }>;
 export type AdminMcpReadBinding = Readonly<{ principalId: string; clientId: string }>;
 
 /** Selectors only, never authorization evidence. All date ranges are half-open. */
-export type AdminMcpReadQuery =
+export type AdminMcpPaginatedReadQuery =
+  | Readonly<{
+      operation: 'learners_search';
+      regionId: string;
+      query: string;
+      after: string | null;
+      fetchLimit: number;
+    }>
+  | Readonly<{
+      operation: 'applications_list';
+      regionId: string;
+      status: 'pending';
+      after: string | null;
+      fetchLimit: number;
+    }>
+  | Readonly<{
+      operation: 'invites_list';
+      regionId: string;
+      channel: 'line' | 'telegram' | 'whatsapp';
+      status: 'active' | 'expired' | 'revoked' | 'exhausted';
+      after: string | null;
+      fetchLimit: number;
+    }>
   | Readonly<{
       operation: 'guidance_list';
       from: string;
@@ -43,18 +73,61 @@ export type AdminMcpReadQuery =
       regionId: string;
       after: string | null;
       fetchLimit: number;
+    }>
+  | Readonly<{
+      operation: 'attendance_search';
+      regionId: string;
+      from: string;
+      until: string;
+      timezone: string;
+      venueId: string | null;
+      learnerId: string | null;
+      after: string | null;
+      fetchLimit: number;
+    }>
+  | Readonly<{
+      operation: 'audit_search';
+      regionId: string;
+      from: string;
+      until: string;
+      timezone: string;
+      targetId: string | null;
+      after: string | null;
+      fetchLimit: number;
     }>;
+
+export type AdminMcpSingleReadQuery =
+  | Readonly<{
+      operation: 'dashboard_get_summary';
+      regionId: string;
+      from: string;
+      until: string;
+      timezone: string;
+    }>
+  | Readonly<{
+      operation: 'learners_get';
+      learnerId: string;
+    }>
+  | Readonly<{
+      operation: 'attendance_get_summary';
+      regionId: string;
+      from: string;
+      until: string;
+      timezone: string;
+      venueId: string | null;
+    }>;
+
+export type AdminMcpReadQuery = AdminMcpPaginatedReadQuery | AdminMcpSingleReadQuery;
 export type AdminMcpReadPage = Pick<CanonicalReadResult, 'data' | 'nextCursor' | 'truncated'>;
+
+export const isPaginatedAdminMcpReadQuery = (
+  query: AdminMcpReadQuery
+): query is AdminMcpPaginatedReadQuery => 'fetchLimit' in query;
 
 export const parseAdminMcpReadRequest = (input: unknown): AdminMcpReadRequest => {
   try {
     const call = parseAdminMcpCall(input);
-    if (
-      call.tool !== 'guidance_list' &&
-      call.tool !== 'guidance_get' &&
-      call.tool !== 'venues_list'
-    )
-      throw new Error();
+    if (call.tool === 'admin_get_capabilities') throw new Error();
     return call;
   } catch {
     throw new Error('invalid_request');
@@ -75,17 +148,57 @@ const cursorSchema = z
   })
   .strict();
 const digest = (payload: Buffer) => createHmac('sha256', cursorKey).update(payload).digest();
-const selectors = (query: AdminMcpReadQuery) => {
+const selectors = (query: AdminMcpReadQuery): Record<string, unknown> => {
   switch (query.operation) {
+    case 'dashboard_get_summary':
+      return {
+        regionId: query.regionId,
+        from: query.from,
+        until: query.until,
+        timezone: query.timezone
+      };
+    case 'learners_search':
+      return { regionId: query.regionId, query: query.query };
+    case 'learners_get':
+      return { learnerId: query.learnerId };
+    case 'applications_list':
+      return { regionId: query.regionId, status: query.status };
+    case 'invites_list':
+      return { regionId: query.regionId, channel: query.channel, status: query.status };
     case 'guidance_list':
       return { from: query.from, until: query.until, timezone: query.timezone };
     case 'guidance_get':
       return { campaignId: query.campaignId };
     case 'venues_list':
       return { regionId: query.regionId };
+    case 'attendance_search':
+      return {
+        regionId: query.regionId,
+        from: query.from,
+        until: query.until,
+        timezone: query.timezone,
+        venueId: query.venueId,
+        learnerId: query.learnerId
+      };
+    case 'attendance_get_summary':
+      return {
+        regionId: query.regionId,
+        from: query.from,
+        until: query.until,
+        timezone: query.timezone,
+        venueId: query.venueId
+      };
+    case 'audit_search':
+      return {
+        regionId: query.regionId,
+        from: query.from,
+        until: query.until,
+        timezone: query.timezone,
+        targetId: query.targetId
+      };
   }
 };
-const bindingHash = (query: AdminMcpReadQuery, binding: AdminMcpReadBinding) => {
+const bindingHash = (query: AdminMcpPaginatedReadQuery, binding: AdminMcpReadBinding) => {
   if (!z.uuid().safeParse(binding.principalId).success || !binding.clientId)
     throw new Error('invalid_request');
   return createHash('sha256')
@@ -105,10 +218,62 @@ export const buildAdminMcpReadQuery = (
   request: AdminMcpReadRequest,
   binding: AdminMcpReadBinding
 ): AdminMcpReadQuery => {
+  if (!z.uuid().safeParse(binding.principalId).success || !binding.clientId)
+    throw new Error('invalid_request');
+  switch (request.tool) {
+    case 'dashboard_get_summary':
+      return Object.freeze({
+        operation: request.tool,
+        regionId: request.arguments.regionId,
+        from: request.arguments.from,
+        until: request.arguments.until,
+        timezone: request.arguments.timezone
+      });
+    case 'learners_get':
+      return Object.freeze({
+        operation: request.tool,
+        learnerId: request.arguments.learnerId
+      });
+    case 'attendance_get_summary':
+      return Object.freeze({
+        operation: request.tool,
+        regionId: request.arguments.regionId,
+        from: request.arguments.from,
+        until: request.arguments.until,
+        timezone: request.arguments.timezone,
+        venueId: request.arguments.venueId
+      });
+  }
+
   const { cursor, limit } = request.arguments;
   const base = { after: null, fetchLimit: limit + 1 };
-  let query: AdminMcpReadQuery;
+  let query: AdminMcpPaginatedReadQuery;
   switch (request.tool) {
+    case 'learners_search':
+      query = {
+        operation: request.tool,
+        regionId: request.arguments.regionId,
+        query: request.arguments.query,
+        ...base
+      };
+      break;
+    case 'applications_list':
+      query = {
+        operation: request.tool,
+        regionId: request.arguments.regionId,
+        status: request.arguments.status,
+        ...base
+      };
+      break;
+    case 'invites_list':
+      query = {
+        operation: request.tool,
+        regionId: request.arguments.regionId,
+        channel: request.arguments.channel,
+        status: request.arguments.status,
+        ...base
+      };
+      break;
     case 'guidance_list':
       query = {
         operation: request.tool,
@@ -123,6 +288,29 @@ export const buildAdminMcpReadQuery = (
       break;
     case 'venues_list':
       query = { operation: request.tool, regionId: request.arguments.regionId, ...base };
+      break;
+    case 'attendance_search':
+      query = {
+        operation: request.tool,
+        regionId: request.arguments.regionId,
+        from: request.arguments.from,
+        until: request.arguments.until,
+        timezone: request.arguments.timezone,
+        venueId: request.arguments.venueId,
+        learnerId: request.arguments.learnerId,
+        ...base
+      };
+      break;
+    case 'audit_search':
+      query = {
+        operation: request.tool,
+        regionId: request.arguments.regionId,
+        from: request.arguments.from,
+        until: request.arguments.until,
+        timezone: request.arguments.timezone,
+        targetId: request.arguments.targetId,
+        ...base
+      };
       break;
   }
   const hash = bindingHash(query, binding);
@@ -144,7 +332,11 @@ export const buildAdminMcpReadQuery = (
   return Object.freeze({ ...query, after });
 };
 
-const nextCursor = (query: AdminMcpReadQuery, binding: AdminMcpReadBinding, after: string) => {
+const nextCursor = (
+  query: AdminMcpPaginatedReadQuery,
+  binding: AdminMcpReadBinding,
+  after: string
+) => {
   const payload = Buffer.from(
     JSON.stringify({ v: 2, b: bindingHash(query, binding), a: after, e: Date.now() + cursorTtlMs })
   );
@@ -170,15 +362,23 @@ const ordered = (keys: readonly string[], after: string | null) => {
 };
 // Backend records may contain extra private fields. The canonical allowlist strips them;
 // public dispatcher results remain strict and reject extras rather than echoing raw rows.
+const dashboardSummarySchema = adminMcpReadRowSchemas.dashboardSummary.unwrap().strip();
+const learnerSchema = adminMcpReadRowSchemas.learner.unwrap().strip();
+const applicationSchema = adminMcpReadRowSchemas.application.unwrap().strip();
+const inviteSchema = adminMcpReadRowSchemas.invite.unwrap().strip();
 const campaignSchema = adminMcpReadRowSchemas.campaign.unwrap().strip();
 const entrySchema = adminMcpReadRowSchemas.entry.unwrap().strip();
 const venueSchema = adminMcpReadRowSchemas.venue.unwrap().strip();
+const attendanceSchema = adminMcpReadRowSchemas.attendance.unwrap().strip();
+const attendanceSummarySchema = adminMcpReadRowSchemas.attendanceSummary.unwrap().strip();
+const auditSchema = adminMcpReadRowSchemas.audit.unwrap().strip();
 
 /**
- * Trusted backend wire data uses canonical DTO names: {items} or {campaign, entries}.
+ * Trusted backend wire data uses canonical DTO names: {items}, {campaign, entries}, or
+ * a single summary/entity object for non-paginated operations.
  * No legacy isActive -> publication-status inference or inclusive-end-date guessing.
  * The backend MUST filter at source and keyset paginate with one lookahead row:
- * campaignId/venueId ascending for lists, date ascending for guidance entries.
+ * entity ID ascending for lists, date ascending for guidance entries.
  * Any row (including lookahead) outside the requested selectors fails the whole page.
  */
 export const decodeAdminMcpReadPage = (
@@ -188,6 +388,40 @@ export const decodeAdminMcpReadPage = (
 ): AdminMcpReadPage => {
   try {
     const source = sourceRecord(input);
+    const metadata = {
+      asOf: new Date().toISOString(),
+      nextCursor: null,
+      truncated: false,
+      warnings: []
+    };
+
+    if (!isPaginatedAdminMcpReadQuery(query)) {
+      const call = parseAdminMcpReadRequest({
+        tool: query.operation,
+        arguments: selectors(query)
+      });
+      let data: CanonicalReadResult['data'];
+      switch (query.operation) {
+        case 'dashboard_get_summary':
+          data = dashboardSummarySchema.parse(source);
+          break;
+        case 'learners_get':
+          data = learnerSchema.parse(source);
+          break;
+        case 'attendance_get_summary':
+          data = attendanceSummarySchema.parse(source);
+          break;
+      }
+      const page = parseAdminMcpReadResult(call, { data, ...metadata });
+      if (Buffer.byteLength(JSON.stringify(page), 'utf8') > adminMcpReadMaximumBytes)
+        throw new Error();
+      return Object.freeze({
+        data: page.data,
+        truncated: false,
+        nextCursor: null
+      });
+    }
+
     const limit = query.fetchLimit - 1;
     if (!Number.isInteger(limit) || limit < 1 || limit > adminMcpReadMaximumLimit)
       throw new Error();
@@ -195,15 +429,39 @@ export const decodeAdminMcpReadPage = (
       tool: query.operation,
       arguments: { ...selectors(query), cursor: null, limit }
     });
-    const metadata = {
-      asOf: new Date().toISOString(),
-      nextCursor: null,
-      truncated: false,
-      warnings: []
-    };
     let data: CanonicalReadResult['data'];
     let keys: string[];
     switch (query.operation) {
+      case 'learners_search': {
+        const rows = boundedRows(source.items, query.fetchLimit).map((row) =>
+          learnerSchema.parse(row)
+        );
+        for (const row of rows)
+          parseAdminMcpReadResult(call, { data: { items: [row] }, ...metadata });
+        keys = rows.map((row) => row.learnerId);
+        data = { items: rows.slice(0, limit) };
+        break;
+      }
+      case 'applications_list': {
+        const rows = boundedRows(source.items, query.fetchLimit).map((row) =>
+          applicationSchema.parse(row)
+        );
+        for (const row of rows)
+          parseAdminMcpReadResult(call, { data: { items: [row] }, ...metadata });
+        keys = rows.map((row) => row.applicationId);
+        data = { items: rows.slice(0, limit) };
+        break;
+      }
+      case 'invites_list': {
+        const rows = boundedRows(source.items, query.fetchLimit).map((row) =>
+          inviteSchema.parse(row)
+        );
+        for (const row of rows)
+          parseAdminMcpReadResult(call, { data: { items: [row] }, ...metadata });
+        keys = rows.map((row) => row.inviteId);
+        data = { items: rows.slice(0, limit) };
+        break;
+      }
       case 'guidance_list': {
         const rows = boundedRows(source.items, query.fetchLimit).map((row) =>
           campaignSchema.parse(row)
@@ -233,6 +491,26 @@ export const decodeAdminMcpReadPage = (
         for (const row of rows)
           parseAdminMcpReadResult(call, { data: { items: [row] }, ...metadata });
         keys = rows.map((row) => row.venueId);
+        data = { items: rows.slice(0, limit) };
+        break;
+      }
+      case 'attendance_search': {
+        const rows = boundedRows(source.items, query.fetchLimit).map((row) =>
+          attendanceSchema.parse(row)
+        );
+        for (const row of rows)
+          parseAdminMcpReadResult(call, { data: { items: [row] }, ...metadata });
+        keys = rows.map((row) => row.attendanceId);
+        data = { items: rows.slice(0, limit) };
+        break;
+      }
+      case 'audit_search': {
+        const rows = boundedRows(source.items, query.fetchLimit).map((row) =>
+          auditSchema.parse(row)
+        );
+        for (const row of rows)
+          parseAdminMcpReadResult(call, { data: { items: [row] }, ...metadata });
+        keys = rows.map((row) => row.auditId);
         data = { items: rows.slice(0, limit) };
         break;
       }

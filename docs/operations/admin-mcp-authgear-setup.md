@@ -104,7 +104,7 @@ MCP 端點：`https://checkin.baiyinqigong.org/mcp/admin`（`POST`，`Content-Ty
 
 - `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}`
 - `{"jsonrpc":"2.0","method":"notifications/initialized"}` → 回傳 `HTTP 202`
-- `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}` → 僅列出當前啟用且授權的工具（Batch 1：`admin_get_capabilities`、`guidance_list`、`guidance_get`、`venues_list`）
+- `{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}` → 僅列出當前啟用且授權的 Phase 1 唯讀工具（完整 12 項：`admin_get_capabilities`、`dashboard_get_summary`、`learners_search`、`learners_get`、`applications_list`、`invites_list`、`guidance_list`、`guidance_get`、`venues_list`、`attendance_search`、`attendance_get_summary`、`audit_search`）
 - `{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"admin_get_capabilities","arguments":{}}}`
 
 ---

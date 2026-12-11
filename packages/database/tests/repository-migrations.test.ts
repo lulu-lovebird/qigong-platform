@@ -55,7 +55,7 @@ describeWithDatabase('repository migrations', () => {
     const status = await getMigrationStatus(
       pool,
       '0001_platform_baseline.sql',
-      '0080_admin_mcp_oidc_principal_resolver.sql'
+      '0081_admin_mcp_phase1_read_facade.sql'
     );
 
     expect(first.applied).toEqual([
@@ -138,13 +138,14 @@ describeWithDatabase('repository migrations', () => {
       '0077_website_learner_records.sql',
       '0078_retire_combo_jinggong_and_add_wujing.sql',
       '0079_wujing_in_jinggong_stats_and_badges.sql',
-      '0080_admin_mcp_oidc_principal_resolver.sql'
+      '0080_admin_mcp_oidc_principal_resolver.sql',
+      '0081_admin_mcp_phase1_read_facade.sql'
     ]);
     expect(second.applied).toEqual([]);
     expect(status).toEqual({
-      currentVersion: '0080_admin_mcp_oidc_principal_resolver.sql',
+      currentVersion: '0081_admin_mcp_phase1_read_facade.sql',
       minimumVersion: '0001_platform_baseline.sql',
-      maximumVersion: '0080_admin_mcp_oidc_principal_resolver.sql',
+      maximumVersion: '0081_admin_mcp_phase1_read_facade.sql',
       ready: true
     });
   });
@@ -207,7 +208,8 @@ describeWithDatabase('repository migrations', () => {
         '0077_website_learner_records.sql',
         '0078_retire_combo_jinggong_and_add_wujing.sql',
         '0079_wujing_in_jinggong_stats_and_badges.sql',
-        '0080_admin_mcp_oidc_principal_resolver.sql'
+        '0080_admin_mcp_oidc_principal_resolver.sql',
+        '0081_admin_mcp_phase1_read_facade.sql'
       ]);
       expect((await runMigrations(pool, currentMigrationsDirectory)).applied).toEqual([]);
       expect((await pool.query('SELECT * FROM identity.people ORDER BY id')).rows).toEqual(
@@ -237,7 +239,7 @@ describeWithDatabase('repository migrations', () => {
         await getMigrationStatus(
           pool,
           '0001_platform_baseline.sql',
-          '0080_admin_mcp_oidc_principal_resolver.sql'
+          '0081_admin_mcp_phase1_read_facade.sql'
         )
       ).toMatchObject({ ready: true });
       expect(

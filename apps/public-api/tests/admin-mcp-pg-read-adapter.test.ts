@@ -269,4 +269,176 @@ describe('restricted Postgres MCP read adapter', () => {
     expect(query).toHaveBeenLastCalledWith('ROLLBACK');
     expect(query.mock.calls.some(([sql]) => sql === 'COMMIT')).toBe(false);
   });
+
+  it('dispatches all eight 0081 read operations without requiring campaignStatus and enforces dual scopes', async () => {
+    const allScopes = [
+      'admin:summary:read',
+      'admin:learners:read',
+      'admin:invites:read',
+      'admin:guidance:read',
+      'admin:venues:read',
+      'admin:audit:read'
+    ] as const;
+    const cases: readonly {
+      query: AdminMcpReadQuery;
+      raw: unknown;
+      sqlFragment: string;
+    }[] = [
+      {
+        query: { operation: 'dashboard_get_summary', regionId, ...range },
+        raw: {
+          regionId,
+          ...range,
+          basis: 'all_matching_records',
+          learnerCount: 3,
+          pendingApplicationCount: 1,
+          attendanceCount: 2,
+          practiceCheckinCount: 10,
+          practiceMinutesTotal: 150
+        },
+        sqlFragment: 'admin.mcp_read_dashboard_summary'
+      },
+      {
+        query: {
+          operation: 'learners_search',
+          regionId,
+          query: '王',
+          after: null,
+          fetchLimit: 2
+        },
+        raw: [{ learnerId: id, displayName: '王小明', regionId }],
+        sqlFragment: 'admin.mcp_read_learners_search'
+      },
+      {
+        query: { operation: 'learners_get', learnerId: id },
+        raw: { learnerId: id, displayName: '王小明', regionId },
+        sqlFragment: 'admin.mcp_read_learner'
+      },
+      {
+        query: {
+          operation: 'applications_list',
+          regionId,
+          status: 'pending',
+          after: null,
+          fetchLimit: 2
+        },
+        raw: [
+          {
+            applicationId: id,
+            regionId,
+            displayName: '新學員',
+            status: 'pending',
+            submittedAt: stamp
+          }
+        ],
+        sqlFragment: 'admin.mcp_read_applications_list'
+      },
+      {
+        query: {
+          operation: 'invites_list',
+          regionId,
+          channel: 'whatsapp',
+          status: 'active',
+          after: null,
+          fetchLimit: 2
+        },
+        raw: [
+          {
+            inviteId: id,
+            regionId,
+            channel: 'whatsapp',
+            status: 'active',
+            expiresAt: '2099-01-01T00:00:00Z',
+            usedCount: 1,
+            maxUses: 10
+          }
+        ],
+        sqlFragment: 'admin.mcp_read_invites_list'
+      },
+      {
+        query: {
+          operation: 'attendance_search',
+          regionId,
+          ...range,
+          venueId: secondId,
+          learnerId: id,
+          after: null,
+          fetchLimit: 2
+        },
+        raw: [
+          {
+            attendanceId: id,
+            learnerId: id,
+            venueId: secondId,
+            regionId,
+            date: '2026-11-10',
+            method: 'qr_gps'
+          }
+        ],
+        sqlFragment: 'admin.mcp_read_attendance_search'
+      },
+      {
+        query: { operation: 'attendance_get_summary', regionId, ...range, venueId: null },
+        raw: {
+          regionId,
+          ...range,
+          basis: 'all_matching_records',
+          venueId: null,
+          attendanceCount: 4,
+          learnerCount: 2,
+          attendanceDays: 2
+        },
+        sqlFragment: 'admin.mcp_read_attendance_summary'
+      },
+      {
+        query: {
+          operation: 'audit_search',
+          regionId,
+          ...range,
+          targetId: secondId,
+          after: null,
+          fetchLimit: 2
+        },
+        raw: [
+          {
+            auditId: id,
+            targetId: secondId,
+            regionId,
+            occurredAt: '2026-11-10T02:00:00Z',
+            action: 'revoke',
+            outcome: 'succeeded'
+          }
+        ],
+        sqlFragment: 'admin.mcp_read_audit_search'
+      }
+    ];
+
+    for (const item of cases) {
+      const { pool, query: sqlMock, ctx } = setup(item.raw);
+      const adapterNoGuidancePolicy = createAdminMcpPgReadAdapter(pool);
+      const fullCtx = { ...ctx, authorization: { ...ctx.authorization, scopes: allScopes } };
+      const res = await adapterNoGuidancePolicy.read(item.query, fullCtx);
+      expect(res.status).toBe('ok');
+      expect(sqlMock.mock.calls.some(([sql]) => sql.includes(item.sqlFragment))).toBe(true);
+    }
+
+    // attendance_search requires BOTH admin:venues:read and admin:learners:read.
+    const { pool, ctx, connect } = setup([]);
+    const adapterOnlyVenues = createAdminMcpPgReadAdapter(pool);
+    expect(
+      await adapterOnlyVenues.read(
+        {
+          operation: 'attendance_search',
+          regionId,
+          ...range,
+          venueId: null,
+          learnerId: null,
+          after: null,
+          fetchLimit: 2
+        },
+        { ...ctx, authorization: { ...ctx.authorization, scopes: ['admin:venues:read'] } }
+      )
+    ).toEqual({ status: 'permission_denied' });
+    expect(connect).not.toHaveBeenCalled();
+  });
 });

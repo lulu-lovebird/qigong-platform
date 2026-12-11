@@ -6,6 +6,7 @@ import { adminMcpLimits, adminMcpReadRowSchemas } from './admin-mcp-contract.js'
 import { adminMcpReadContextSchema, type AdminMcpReadContext } from './admin-mcp-dispatch.js';
 import {
   decodeAdminMcpReadPage,
+  isPaginatedAdminMcpReadQuery,
   parseAdminMcpReadRequest,
   type AdminMcpReadQuery
 } from './admin-mcp-read-model.js';
@@ -77,6 +78,22 @@ const project = (
     });
   };
   switch (query.operation) {
+    case 'dashboard_get_summary':
+      return adminMcpReadRowSchemas.dashboardSummary.parse(input);
+    case 'learners_search':
+      return {
+        items: z.array(adminMcpReadRowSchemas.learner).max(query.fetchLimit).parse(input)
+      };
+    case 'learners_get':
+      return adminMcpReadRowSchemas.learner.parse(input);
+    case 'applications_list':
+      return {
+        items: z.array(adminMcpReadRowSchemas.application).max(query.fetchLimit).parse(input)
+      };
+    case 'invites_list':
+      return {
+        items: z.array(adminMcpReadRowSchemas.invite).max(query.fetchLimit).parse(input)
+      };
     case 'guidance_list':
       return {
         items: z.array(campaignSchema).max(query.fetchLimit).parse(input).map(campaign)
@@ -107,6 +124,16 @@ const project = (
               active: venue.isActive
             })
           )
+      };
+    case 'attendance_search':
+      return {
+        items: z.array(adminMcpReadRowSchemas.attendance).max(query.fetchLimit).parse(input)
+      };
+    case 'attendance_get_summary':
+      return adminMcpReadRowSchemas.attendanceSummary.parse(input);
+    case 'audit_search':
+      return {
+        items: z.array(adminMcpReadRowSchemas.audit).max(query.fetchLimit).parse(input)
       };
   }
 };
@@ -144,26 +171,37 @@ export const createAdminMcpPgReadAdapter = (
       context = parsed.data;
       const { authorization: auth, signal } = context;
       const permitted = () => {
-        const scope = adminMcpReadRequiredScopes[query.operation];
+        const scopes = adminMcpReadRequiredScopes[query.operation];
         return (
           auth.principalActive &&
           auth.isSuperAdmin &&
           auth.clientAuthorized &&
           Date.parse(auth.expiresAt) > Date.now() &&
-          scope !== undefined &&
-          auth.scopes.includes(scope)
+          scopes !== undefined &&
+          scopes.every((scope) => auth.scopes.includes(scope))
         );
       };
       if (!permitted()) return { status: 'permission_denied' };
       if (signal.aborted) return { status: 'unavailable' };
       try {
-        const { operation, after, fetchLimit, ...selectors } = query;
-        parseAdminMcpReadRequest({
-          tool: operation,
-          arguments: { ...selectors, cursor: null, limit: fetchLimit - 1 }
-        });
-        if (after !== null) (operation === 'guidance_get' ? z.iso.date() : z.uuid()).parse(after);
-        if (operation !== 'venues_list' && campaignStatus === undefined)
+        if (isPaginatedAdminMcpReadQuery(query)) {
+          const { operation, after, fetchLimit, ...selectors } = query;
+          parseAdminMcpReadRequest({
+            tool: operation,
+            arguments: { ...selectors, cursor: null, limit: fetchLimit - 1 }
+          });
+          if (after !== null) (operation === 'guidance_get' ? z.iso.date() : z.uuid()).parse(after);
+        } else {
+          const { operation, ...selectors } = query;
+          parseAdminMcpReadRequest({
+            tool: operation,
+            arguments: selectors
+          });
+        }
+        if (
+          (query.operation === 'guidance_list' || query.operation === 'guidance_get') &&
+          campaignStatus === undefined
+        )
           return { status: 'unavailable' };
         const transaction = withRequestContext(
           pool,
@@ -181,6 +219,36 @@ export const createAdminMcpPgReadAdapter = (
             ]);
             let result;
             switch (query.operation) {
+              case 'dashboard_get_summary':
+                result = await client.query<{ data: unknown }>(
+                  'SELECT admin.mcp_read_dashboard_summary($1::uuid, $2::date, $3::date, $4::text) AS data',
+                  [query.regionId, query.from, query.until, query.timezone]
+                );
+                break;
+              case 'learners_search':
+                result = await client.query<{ data: unknown }>(
+                  'SELECT admin.mcp_read_learners_search($1::uuid, $2::text, $3::uuid, $4::integer) AS data',
+                  [query.regionId, query.query, query.after, query.fetchLimit]
+                );
+                break;
+              case 'learners_get':
+                result = await client.query<{ data: unknown }>(
+                  'SELECT admin.mcp_read_learner($1::uuid) AS data',
+                  [query.learnerId]
+                );
+                break;
+              case 'applications_list':
+                result = await client.query<{ data: unknown }>(
+                  'SELECT admin.mcp_read_applications_list($1::uuid, $2::uuid, $3::integer) AS data',
+                  [query.regionId, query.after, query.fetchLimit]
+                );
+                break;
+              case 'invites_list':
+                result = await client.query<{ data: unknown }>(
+                  'SELECT admin.mcp_read_invites_list($1::uuid, $2::text, $3::text, $4::uuid, $5::integer) AS data',
+                  [query.regionId, query.channel, query.status, query.after, query.fetchLimit]
+                );
+                break;
               case 'guidance_list':
                 await client.query(
                   `SELECT set_config('qigong.mcp_read_from', $1, TRUE),
@@ -204,6 +272,41 @@ export const createAdminMcpPgReadAdapter = (
                 result = await client.query<{ data: unknown }>(
                   'SELECT admin.mcp_read_venues($1::uuid, $2::uuid, $3::integer) AS data',
                   [query.regionId, query.after, query.fetchLimit]
+                );
+                break;
+              case 'attendance_search':
+                result = await client.query<{ data: unknown }>(
+                  'SELECT admin.mcp_read_attendance_search($1::uuid, $2::date, $3::date, $4::text, $5::uuid, $6::uuid, $7::uuid, $8::integer) AS data',
+                  [
+                    query.regionId,
+                    query.from,
+                    query.until,
+                    query.timezone,
+                    query.venueId,
+                    query.learnerId,
+                    query.after,
+                    query.fetchLimit
+                  ]
+                );
+                break;
+              case 'attendance_get_summary':
+                result = await client.query<{ data: unknown }>(
+                  'SELECT admin.mcp_read_attendance_summary($1::uuid, $2::date, $3::date, $4::text, $5::uuid) AS data',
+                  [query.regionId, query.from, query.until, query.timezone, query.venueId]
+                );
+                break;
+              case 'audit_search':
+                result = await client.query<{ data: unknown }>(
+                  'SELECT admin.mcp_read_audit_search($1::uuid, $2::date, $3::date, $4::text, $5::uuid, $6::uuid, $7::integer) AS data',
+                  [
+                    query.regionId,
+                    query.from,
+                    query.until,
+                    query.timezone,
+                    query.targetId,
+                    query.after,
+                    query.fetchLimit
+                  ]
                 );
                 break;
             }
