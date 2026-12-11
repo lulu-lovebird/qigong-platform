@@ -69,7 +69,7 @@ import {
   type VenueSuiteFeature
 } from './venue-suite.js';
 import { venueReportingMigrationVersion } from './venue-reporting-service.js';
-import { adminMcpRoutes } from './admin-mcp-routes.js';
+import { adminMcpRoutes, type AdminMcpResourceMetadataOptions } from './admin-mcp-routes.js';
 import type { AdminMcpAuthVerifier } from './admin-mcp-dispatch.js';
 import type { AdminMcpReadToolName } from './admin-mcp-contract.js';
 import type { AdminMcpCampaignStatusPolicy } from './admin-mcp-pg-read-adapter.js';
@@ -117,7 +117,8 @@ export const websiteLearnerRecordsMigrationVersion = '0077_website_learner_recor
 export const retireComboJinggongAndAddWujingMigrationVersion =
   '0078_retire_combo_jinggong_and_add_wujing.sql';
 export const wujingInJinggongMigrationVersion = '0079_wujing_in_jinggong_stats_and_badges.sql';
-export const maximumMigrationVersion = wujingInJinggongMigrationVersion;
+export const adminMcpOidcResolverMigrationVersion = '0080_admin_mcp_oidc_principal_resolver.sql';
+export const maximumMigrationVersion = adminMcpOidcResolverMigrationVersion;
 const isBadgeOrProfileSchema = (version: string | null) =>
   version === practiceBadgeReceiptsMigrationVersion ||
   version === lineProfileChangeOnlyMigrationVersion ||
@@ -132,6 +133,7 @@ const isBadgeOrProfileSchema = (version: string | null) =>
   version === editablePrivacyPolicyMigrationVersion ||
   version === websiteLearnerRecordsMigrationVersion ||
   version === retireComboJinggongAndAddWujingMigrationVersion ||
+  version === wujingInJinggongMigrationVersion ||
   version === maximumMigrationVersion;
 const telegramLearnerReviewMigrationVersion = '0059_telegram_learner_review.sql';
 const defaultOffMigrationVersions = new Set([
@@ -165,6 +167,9 @@ const defaultOffMigrationVersions = new Set([
   whatsappCommunityNotesMigrationVersion,
   adminLearnerDirectoryMigrationVersion,
   editablePrivacyPolicyMigrationVersion,
+  websiteLearnerRecordsMigrationVersion,
+  retireComboJinggongAndAddWujingMigrationVersion,
+  wujingInJinggongMigrationVersion,
   maximumMigrationVersion
 ]);
 // HTTP error classes can inherit status/message data (unlike log diagnostics,
@@ -312,6 +317,7 @@ interface AppDependencies {
     allowedOrigins?: string[];
     enabledTools?: readonly AdminMcpReadToolName[];
     campaignStatus?: AdminMcpCampaignStatusPolicy;
+    resourceMetadata?: AdminMcpResourceMetadataOptions;
   };
   telegramOnboarding?: TelegramOnboardingConfig;
   telegramLearnerReviewEnabled?: boolean;
@@ -742,7 +748,8 @@ export const buildApp = ({
       allowedOrigins: adminMcp.allowedOrigins ?? ['https://checkin.baiyinqigong.org'],
       enabledTools: adminMcp.enabledTools ?? ['guidance_list', 'guidance_get', 'venues_list'],
       campaignStatus:
-        adminMcp.campaignStatus ?? ((campaign) => (campaign.isActive ? 'published' : 'archived'))
+        adminMcp.campaignStatus ?? ((campaign) => (campaign.isActive ? 'published' : 'archived')),
+      ...(adminMcp.resourceMetadata ? { resourceMetadata: adminMcp.resourceMetadata } : {})
     });
   if (telegramOnboarding)
     registerTelegramOnboarding(
