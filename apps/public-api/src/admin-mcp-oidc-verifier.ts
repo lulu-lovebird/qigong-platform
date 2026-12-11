@@ -1,7 +1,7 @@
 /** Developed with ❤️ by Bean, Bird & Badminton Tech Consulting */
 import { Buffer } from 'node:buffer';
 import { createPublicKey, verify, type JsonWebKey } from 'node:crypto';
-import type { Pool } from 'pg';
+import { withRequestContext, type Pool } from '@qigong/database';
 import { z } from 'zod';
 import {
   adminMcpLimits,
@@ -15,6 +15,8 @@ export interface AdminMcpOidcVerifierOptions {
   readonly pool: Pool;
   readonly issuer: string;
   readonly clientId: string;
+  /** Authgear API Resource identifier requested with OAuth resource, not the issuer or client ID. */
+  readonly resourceAudience: string;
   /** Additional explicitly authorized Admin MCP clients, never arbitrary browser clients. */
   readonly allowedClientIds?: readonly string[];
   /** Defaults to all canonical MCP read scopes. */
@@ -39,8 +41,8 @@ const headerSchema = z.object({
 });
 const claimsSchema = z.object({
   iss: text,
-  aud: z.union([text, z.array(text).min(1).max(32)]).optional(),
-  client_id: clientIdentifier.optional(),
+  aud: z.union([text, z.array(text).min(1).max(32)]),
+  client_id: clientIdentifier,
   sub: text,
   exp: instant,
   nbf: instant.optional(),
@@ -89,18 +91,7 @@ const principalSchema = z.object({
   status: z.literal('active'),
   role_code: z.literal('super_admin')
 });
-const authorizationSql = `SELECT p.id, p.status, r.code AS role_code
-FROM admin.principals p
-JOIN admin.role_grants g ON g.principal_id = p.id
-JOIN admin.roles r ON r.id = g.role_id
-WHERE p.oidc_issuer = $1
-  AND p.oidc_subject = $2
-  AND p.status = 'active'
-  AND r.code = 'super_admin'
-  AND g.scope_type = 'global'
-  AND g.valid_from <= clock_timestamp()
-  AND (g.valid_to IS NULL OR g.valid_to > clock_timestamp())
-LIMIT 1`;
+const authorizationSql = 'SELECT id, status, role_code FROM admin.mcp_resolve_super_admin($1, $2)';
 const jwksTtlMs = 300_000;
 const maximumJwksBytes = 131_072;
 
@@ -172,6 +163,14 @@ export const createAdminMcpOidcVerifier = (
   const issuer = text.parse(options.issuer);
   trustedUrl(issuer);
   const clientId = clientIdentifier.parse(options.clientId);
+  const resourceAudience = text.parse(options.resourceAudience);
+  const resource = new URL(trustedUrl(resourceAudience));
+  if (
+    resourceAudience.includes('?') ||
+    resourceAudience.includes('#') ||
+    resource.href === new URL(issuer).href
+  )
+    throw new Error('admin MCP OIDC requires a distinct HTTPS resource audience');
   const clients = new Set([
     clientId,
     ...z
@@ -204,7 +203,7 @@ export const createAdminMcpOidcVerifier = (
   };
 
   return Object.freeze({
-    async verifyCurrentAuthorization({ credential, signal: callerSignal }) {
+    async verifyCurrentAuthorization({ credential, requestId, signal: callerSignal }) {
       try {
         if (callerSignal.aborted || credential.length === 0 || credential.length > 8192)
           return null;
@@ -222,15 +221,14 @@ export const createAdminMcpOidcVerifier = (
           JSON.parse(decode(payloadPart).toString('utf8')) as unknown
         );
         const signature = decode(signaturePart);
-        const audiences = typeof claims.aud === 'string' ? [claims.aud] : (claims.aud ?? []);
-        const parsedClientId =
-          claims.client_id ?? audiences.find((audience) => clients.has(audience));
+        const audiences = typeof claims.aud === 'string' ? [claims.aud] : claims.aud;
+        const parsedClientId = claims.client_id;
         const scopes = adminMcpReadScopes.filter((scope) => claims.scope.includes(scope));
         const unexpired = () => claims.exp * 1000 > Date.now();
         if (
           claims.iss !== issuer ||
-          !parsedClientId ||
           !clients.has(parsedClientId) ||
+          !audiences.includes(resourceAudience) ||
           !unexpired() ||
           (claims.nbf !== undefined && claims.nbf * 1000 > Date.now()) ||
           (claims.iat !== undefined && claims.iat * 1000 > Date.now()) ||
@@ -254,10 +252,12 @@ export const createAdminMcpOidcVerifier = (
         if (signal.aborted || !unexpired()) return null;
         // NEVER cache principal or grant state. SQL, not token role claims, is authoritative.
         const result = await abortable(
-          pool.query<{ id: unknown; status: unknown; role_code: unknown }>(authorizationSql, [
-            issuer,
-            claims.sub
-          ]),
+          withRequestContext(pool, 'qigong_api_runtime', { requestId }, (client) =>
+            client.query<{ id: unknown; status: unknown; role_code: unknown }>(authorizationSql, [
+              issuer,
+              claims.sub
+            ])
+          ),
           signal
         );
         if (!result || signal.aborted || !unexpired() || result.rows.length !== 1) return null;

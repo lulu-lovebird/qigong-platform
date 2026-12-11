@@ -894,7 +894,7 @@ describe('health endpoints', () => {
     expect(adminMcpMigrationVersion).toBe('0064_admin_mcp_read_facade.sql');
     expect(whatsappVenueAuthorityMigrationVersion).toBe('0065_whatsapp_venue_authority.sql');
     expect(practiceBadgeReceiptsMigrationVersion).toBe('0066_practice_badge_receipts.sql');
-    expect(maximumMigrationVersion).toBe('0079_wujing_in_jinggong_stats_and_badges.sql');
+    expect(maximumMigrationVersion).toBe('0080_admin_mcp_oidc_principal_resolver.sql');
   });
 
   it.each([
@@ -1376,50 +1376,61 @@ describe('Admin MCP startup environment wiring', () => {
     }
   );
 
-  it.each([
-    ['synthetic-dedicated-client', 'synthetic-dedicated-client'],
-    [undefined, source.ADMIN_OIDC_CLIENT_ID],
-    ['', source.ADMIN_OIDC_CLIENT_ID]
-  ])(
-    'configures enabled MCP client %s as %s with the validated source issuer and shared pool',
-    async (clientId, expected) => {
-      const runtime = await setup();
-      vi.stubEnv('ADMIN_OIDC_ISSUER_URL', 'https://ambient.example.test');
-      try {
-        await runtime.runPublicApi(
-          { ...source, ADMIN_MCP_ENABLED: 'true', ADMIN_MCP_OIDC_CLIENT_ID: clientId },
-          runtime.exit
-        );
-        expect(runtime.verifier).toHaveBeenCalledExactlyOnceWith({
-          pool: runtime.pool,
-          issuer: source.ADMIN_OIDC_ISSUER_URL,
-          clientId: expected
-        });
-        expect(runtime.build).toHaveBeenCalledWith(
-          expect.objectContaining({
-            adminMcp: { enabled: true, verifier: runtime.verifier.mock.results[0]?.value }
-          })
-        );
-        expect(runtime.listen).toHaveBeenCalledOnce();
-        expect(runtime.exit).not.toHaveBeenCalled();
-      } finally {
-        await runtime.app.close();
-      }
+  const enabledSource = {
+    ...source,
+    ADMIN_MCP_ENABLED: 'true',
+    ADMIN_MCP_OIDC_CLIENT_ID: 'synthetic-dedicated-client',
+    ADMIN_MCP_OIDC_RESOURCE_AUDIENCE: 'https://admin.example.test/mcp/admin'
+  };
+
+  it('configures a dedicated MCP client, resource audience and discovery metadata with the validated source issuer and shared pool', async () => {
+    const runtime = await setup();
+    vi.stubEnv('ADMIN_OIDC_ISSUER_URL', 'https://ambient.example.test');
+    try {
+      await runtime.runPublicApi(enabledSource, runtime.exit);
+      expect(runtime.verifier).toHaveBeenCalledExactlyOnceWith({
+        pool: runtime.pool,
+        issuer: source.ADMIN_OIDC_ISSUER_URL,
+        clientId: enabledSource.ADMIN_MCP_OIDC_CLIENT_ID,
+        resourceAudience: enabledSource.ADMIN_MCP_OIDC_RESOURCE_AUDIENCE
+      });
+      expect(runtime.build).toHaveBeenCalledWith(
+        expect.objectContaining({
+          adminMcp: {
+            enabled: true,
+            verifier: runtime.verifier.mock.results[0]?.value,
+            resourceMetadata: {
+              resource: enabledSource.ADMIN_MCP_OIDC_RESOURCE_AUDIENCE,
+              authorizationServers: [source.ADMIN_OIDC_ISSUER_URL]
+            }
+          }
+        })
+      );
+      expect(runtime.listen).toHaveBeenCalledOnce();
+      expect(runtime.exit).not.toHaveBeenCalled();
+    } finally {
+      await runtime.app.close();
     }
-  );
+  });
 
   it.each([
     { ADMIN_MCP_ENABLED: 'yes' },
-    { ADMIN_MCP_ENABLED: 'true', ADMIN_OIDC_CLIENT_ID: undefined },
-    { ADMIN_MCP_ENABLED: 'true', ADMIN_MCP_OIDC_CLIENT_ID: 'synthetic private invalid client' },
-    { ADMIN_MCP_ENABLED: 'true', ADMIN_OIDC_ISSUER_URL: undefined },
-    { ADMIN_MCP_ENABLED: 'true', ADMIN_OIDC_ISSUER_URL: 'http://identity.example.test' }
+    { ADMIN_OIDC_CLIENT_ID: undefined },
+    { ADMIN_MCP_OIDC_CLIENT_ID: 'synthetic private invalid client' },
+    { ADMIN_MCP_OIDC_CLIENT_ID: undefined },
+    { ADMIN_MCP_OIDC_CLIENT_ID: '' },
+    { ADMIN_MCP_OIDC_CLIENT_ID: source.ADMIN_OIDC_CLIENT_ID },
+    { ADMIN_MCP_OIDC_RESOURCE_AUDIENCE: undefined },
+    { ADMIN_MCP_OIDC_RESOURCE_AUDIENCE: '' },
+    { ADMIN_MCP_OIDC_RESOURCE_AUDIENCE: source.ADMIN_OIDC_ISSUER_URL },
+    { ADMIN_OIDC_ISSUER_URL: undefined },
+    { ADMIN_OIDC_ISSUER_URL: 'http://identity.example.test' }
   ])(
     'rejects invalid MCP configuration before listen without exposing values %#',
     async (overrides) => {
       const runtime = await setup();
       try {
-        await runtime.runPublicApi({ ...source, ...overrides }, runtime.exit);
+        await runtime.runPublicApi({ ...enabledSource, ...overrides }, runtime.exit);
         expect(runtime.build).not.toHaveBeenCalled();
         expect(runtime.listen).not.toHaveBeenCalled();
         expect(runtime.exit).toHaveBeenCalledExactlyOnceWith(1);

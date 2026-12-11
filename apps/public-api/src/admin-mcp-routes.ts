@@ -9,9 +9,12 @@ import type { FastifyPluginCallback } from 'fastify';
 import type { Pool } from 'pg';
 import {
   adminMcpLimits,
+  adminMcpReadScopes,
+  getAdminMcpToolCatalog,
   type AdminMcpErrorCode,
   type AdminMcpReadToolName,
-  type AdminMcpResponse
+  type AdminMcpResponse,
+  type AdminMcpToolName
 } from './admin-mcp-contract.js';
 import {
   createAdminMcpDispatcher,
@@ -70,6 +73,13 @@ export const createAdminMcpMemoryBudget = (
   };
 };
 
+export interface AdminMcpResourceMetadataOptions {
+  /** Exact HTTPS resource URI (Authgear API Resource Identifier, e.g. https://checkin.baiyinqigong.org/mcp/admin). */
+  readonly resource: string;
+  /** Trusted OAuth authorization server issuer URLs (e.g. ADMIN_OIDC_ISSUER_URL). */
+  readonly authorizationServers: readonly string[];
+}
+
 export interface AdminMcpRoutesOptions {
   readonly verifier: AdminMcpAuthVerifier;
   /** Runtime pool, never an owner pool; the PG adapter enforces the existing DB facade. */
@@ -80,6 +90,8 @@ export interface AdminMcpRoutesOptions {
   readonly enabledTools?: readonly AdminMcpReadToolName[];
   readonly campaignStatus?: AdminMcpCampaignStatusPolicy;
   readonly budget?: AdminMcpMemoryBudgetOptions;
+  /** Optional RFC 9728 OAuth Protected Resource Metadata for standard remote MCP clients. */
+  readonly resourceMetadata?: AdminMcpResourceMetadataOptions;
 }
 
 const statusCodes: Readonly<Record<AdminMcpErrorCode, number>> = Object.freeze({
@@ -104,6 +116,36 @@ const bearer = (value: string | undefined): string | null => {
   return /^Bearer ([A-Za-z0-9._~+/-]+=*)$/i.exec(value)?.[1] ?? null;
 };
 
+const mcpProtocolVersions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'] as const;
+const mcpToolDescriptions: Readonly<Record<AdminMcpToolName, string>> = Object.freeze({
+  admin_get_capabilities: 'List currently enabled and authorized read-only Admin MCP tools.',
+  dashboard_get_summary: 'Read aggregate practice check-in summary for an authorized region.',
+  learners_search: 'Search active learners within an authorized region.',
+  learners_get: 'Read minimized profile summary for a single learner.',
+  applications_list: 'List pending learner onboarding applications within an authorized region.',
+  invites_list: 'List channel invitations within an authorized region (never exposes raw tokens).',
+  guidance_list: 'List practice guidance campaigns within a bounded date range and timezone.',
+  guidance_get: 'Read daily entries of a practice guidance campaign.',
+  venues_list: 'List practice venues within an authorized region.',
+  attendance_search: 'Search venue attendance records within a bounded range.',
+  attendance_get_summary: 'Read aggregate venue attendance summary within a bounded range.',
+  audit_search: 'Search administrative audit log entries within a bounded range.'
+});
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false;
+  const proto: unknown = Object.getPrototypeOf(value);
+  return proto === null || proto === Object.prototype;
+};
+
+const validateHttpsMetadataUrl = (value: string): string => {
+  const url = new URL(value);
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash) {
+    throw new Error('invalid admin MCP OAuth resource metadata URL');
+  }
+  return value.replace(/\/$/, '');
+};
+
 export const adminMcpRoutes: FastifyPluginCallback<AdminMcpRoutesOptions> = (
   app,
   options,
@@ -122,6 +164,49 @@ export const adminMcpRoutes: FastifyPluginCallback<AdminMcpRoutesOptions> = (
         return origin;
       })
     );
+    const metadataDoc = options.resourceMetadata
+      ? Object.freeze({
+          resource: validateHttpsMetadataUrl(options.resourceMetadata.resource),
+          authorization_servers:
+            options.resourceMetadata.authorizationServers.map(validateHttpsMetadataUrl),
+          bearer_methods_supported: ['header'] as const,
+          scopes_supported: [...adminMcpReadScopes]
+        })
+      : undefined;
+    if (metadataDoc && metadataDoc.authorization_servers.length === 0) {
+      throw new Error('admin MCP resource metadata requires at least one authorization server');
+    }
+    const resourceMetadataUrl = metadataDoc
+      ? new URL('/.well-known/oauth-protected-resource/mcp/admin', metadataDoc.resource).href
+      : undefined;
+    const wwwAuthenticate = resourceMetadataUrl
+      ? `Bearer realm="admin-mcp", resource_metadata="${resourceMetadataUrl}"`
+      : 'Bearer realm="admin-mcp"';
+
+    if (metadataDoc) {
+      const serveMetadata = (
+        _request: unknown,
+        reply: {
+          header: (
+            name: string,
+            value: string
+          ) => {
+            header: (
+              name: string,
+              value: string
+            ) => { code: (code: number) => { send: (body: unknown) => unknown } };
+          };
+        }
+      ) =>
+        reply
+          .header('Cache-Control', 'no-store')
+          .header('X-Content-Type-Options', 'nosniff')
+          .code(200)
+          .send(metadataDoc);
+      app.get('/.well-known/oauth-protected-resource', serveMetadata);
+      app.get('/.well-known/oauth-protected-resource/mcp/admin', serveMetadata);
+    }
+
     const dispatch = createAdminMcpDispatcher({
       verifier: options.verifier,
       reads: createAdminMcpReadServiceAdapter(
@@ -150,7 +235,7 @@ export const adminMcpRoutes: FastifyPluginCallback<AdminMcpRoutesOptions> = (
         ) {
           void reply
             .code(401)
-            .header('WWW-Authenticate', 'Bearer realm="admin-mcp"')
+            .header('WWW-Authenticate', wwwAuthenticate)
             .send(failure('unauthenticated'));
           return;
         }
@@ -184,7 +269,7 @@ export const adminMcpRoutes: FastifyPluginCallback<AdminMcpRoutesOptions> = (
         if (credential === null) {
           return reply
             .code(401)
-            .header('WWW-Authenticate', 'Bearer realm="admin-mcp"')
+            .header('WWW-Authenticate', wwwAuthenticate)
             .send(failure('unauthenticated'));
         }
         const controller = new AbortController();
@@ -195,6 +280,176 @@ export const adminMcpRoutes: FastifyPluginCallback<AdminMcpRoutesOptions> = (
         request.raw.once('aborted', abort);
         reply.raw.once('close', onClose);
         try {
+          if (
+            request.method === 'POST' &&
+            isPlainRecord(request.body) &&
+            request.body.jsonrpc === '2.0'
+          ) {
+            const rpc = request.body;
+            const method = typeof rpc.method === 'string' ? rpc.method : null;
+            const hasId = Object.hasOwn(rpc, 'id');
+            const id =
+              typeof rpc.id === 'string' || (typeof rpc.id === 'number' && Number.isFinite(rpc.id))
+                ? rpc.id
+                : null;
+            const sendAuthError = (response: Extract<AdminMcpResponse, { ok: false }>) => {
+              const status = statusCodes[response.error.code];
+              if (status === 401) reply.header('WWW-Authenticate', wwwAuthenticate);
+              if (status === 429) reply.header('Retry-After', '1');
+              return reply.code(status).send(response);
+            };
+            const verifySession = () =>
+              dispatch(
+                { tool: 'admin_get_capabilities', arguments: {} },
+                credential,
+                controller.signal
+              );
+
+            if (method === null) {
+              const auth = await verifySession();
+              if (!auth.ok) return sendAuthError(auth);
+              return reply
+                .code(200)
+                .send({ jsonrpc: '2.0', id, error: { code: -32600, message: 'Invalid Request' } });
+            }
+
+            if (!hasId) {
+              const auth = await verifySession();
+              if (!auth.ok) return sendAuthError(auth);
+              if (method === 'notifications/initialized' || method === 'notifications/cancelled') {
+                return reply.code(202).send();
+              }
+              return reply.code(202).send();
+            }
+
+            if (id === null) {
+              const auth = await verifySession();
+              if (!auth.ok) return sendAuthError(auth);
+              return reply.code(200).send({
+                jsonrpc: '2.0',
+                id: null,
+                error: { code: -32600, message: 'Invalid Request' }
+              });
+            }
+
+            if (method === 'initialize') {
+              const auth = await verifySession();
+              if (!auth.ok) return sendAuthError(auth);
+              const params = isPlainRecord(rpc.params) ? rpc.params : {};
+              const requested =
+                typeof params.protocolVersion === 'string' ? params.protocolVersion : '';
+              const negotiated = mcpProtocolVersions.includes(
+                requested as (typeof mcpProtocolVersions)[number]
+              )
+                ? requested
+                : '2025-06-18';
+              return reply.code(200).send({
+                jsonrpc: '2.0',
+                id,
+                result: {
+                  protocolVersion: negotiated,
+                  capabilities: { tools: { listChanged: false } },
+                  serverInfo: { name: 'qigong-admin-mcp', version: '1.0.0' }
+                }
+              });
+            }
+
+            if (method === 'ping') {
+              const auth = await verifySession();
+              if (!auth.ok) return sendAuthError(auth);
+              return reply.code(200).send({ jsonrpc: '2.0', id, result: {} });
+            }
+
+            if (method === 'tools/list') {
+              const caps = await verifySession();
+              if (!caps.ok) return sendAuthError(caps);
+              const data: Record<string, unknown> = isPlainRecord(caps.data) ? caps.data : {};
+              const available = new Set<string>();
+              if (Array.isArray(data.tools)) {
+                for (const name of data.tools) {
+                  if (typeof name === 'string') available.add(name);
+                }
+              }
+              const tools = getAdminMcpToolCatalog()
+                .filter(({ name }) => available.has(name))
+                .map(({ name, inputSchema, annotations }) => ({
+                  name,
+                  description: mcpToolDescriptions[name],
+                  inputSchema,
+                  annotations
+                }));
+              return reply.code(200).send({ jsonrpc: '2.0', id, result: { tools } });
+            }
+
+            if (method === 'tools/call') {
+              const params = isPlainRecord(rpc.params) ? rpc.params : null;
+              const name = params && typeof params.name === 'string' ? params.name : null;
+              const rawArgs = params ? params.arguments : undefined;
+              if (name === null || (rawArgs !== undefined && !isPlainRecord(rawArgs))) {
+                const auth = await verifySession();
+                if (!auth.ok) return sendAuthError(auth);
+                return reply.code(200).send({
+                  jsonrpc: '2.0',
+                  id,
+                  error: { code: -32602, message: 'Invalid params' }
+                });
+              }
+              const response = await dispatch(
+                { tool: name, arguments: rawArgs ?? {} },
+                credential,
+                controller.signal
+              );
+              if (!response.ok) {
+                if (
+                  response.error.code === 'unauthenticated' ||
+                  response.error.code === 'permission_denied' ||
+                  response.error.code === 'rate_limited'
+                ) {
+                  return sendAuthError(response);
+                }
+                return reply.code(200).send({
+                  jsonrpc: '2.0',
+                  id,
+                  result: {
+                    content: [
+                      {
+                        type: 'text',
+                        text: JSON.stringify({
+                          error: response.error.code,
+                          requestId: response.requestId
+                        })
+                      }
+                    ],
+                    isError: true
+                  }
+                });
+              }
+              const payload = {
+                requestId: response.requestId,
+                data: response.data,
+                asOf: response.asOf,
+                nextCursor: response.nextCursor,
+                truncated: response.truncated,
+                warnings: response.warnings
+              };
+              return reply.code(200).send({
+                jsonrpc: '2.0',
+                id,
+                result: {
+                  content: [{ type: 'text', text: JSON.stringify(payload) }],
+                  structuredContent: payload,
+                  isError: false
+                }
+              });
+            }
+
+            const auth = await verifySession();
+            if (!auth.ok) return sendAuthError(auth);
+            return reply
+              .code(200)
+              .send({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } });
+          }
+
           const response = await dispatch(
             request.method === 'GET'
               ? { tool: 'admin_get_capabilities', arguments: {} }
@@ -203,7 +458,7 @@ export const adminMcpRoutes: FastifyPluginCallback<AdminMcpRoutesOptions> = (
             controller.signal
           );
           const status = response.ok ? 200 : statusCodes[response.error.code];
-          if (status === 401) reply.header('WWW-Authenticate', 'Bearer realm="admin-mcp"');
+          if (status === 401) reply.header('WWW-Authenticate', wwwAuthenticate);
           if (status === 429) reply.header('Retry-After', '1');
           return reply.code(status).send(response);
         } finally {

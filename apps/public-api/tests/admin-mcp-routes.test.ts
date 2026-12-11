@@ -458,6 +458,148 @@ describe('/mcp/admin pre-parse limits and shared atomic budget', () => {
   ])('refuses invalid trusted origin configuration: %s', async (invalid) => {
     await expect(setup({ allowedOrigins: [invalid] })).rejects.toThrow();
   });
+
+  it('serves RFC 9728 OAuth protected resource metadata and includes resource_metadata on 401', async () => {
+    const resource = 'https://checkin.baiyinqigong.org/mcp/admin';
+    const authServer = 'https://admin.authgear.cloud';
+    const { app } = await setup({
+      resourceMetadata: { resource, authorizationServers: [authServer] }
+    });
+    for (const path of [
+      '/.well-known/oauth-protected-resource',
+      '/.well-known/oauth-protected-resource/mcp/admin'
+    ]) {
+      const meta = await app.inject({ method: 'GET', url: path });
+      expect(meta.statusCode).toBe(200);
+      expect(meta.headers['cache-control']).toBe('no-store');
+      expect(meta.json()).toEqual({
+        resource,
+        authorization_servers: [authServer],
+        bearer_methods_supported: ['header'],
+        scopes_supported: [...adminMcpReadScopes]
+      });
+    }
+    const unauth = await app.inject({ method: 'GET', url: '/mcp/admin' });
+    expect(unauth.statusCode).toBe(401);
+    expect(unauth.headers['www-authenticate']).toBe(
+      `Bearer realm="admin-mcp", resource_metadata="https://checkin.baiyinqigong.org/.well-known/oauth-protected-resource/mcp/admin"`
+    );
+  });
+
+  it('supports standard MCP JSON-RPC 2.0 (initialize, notifications/initialized, ping, tools/list, tools/call)', async () => {
+    const { app, token } = await setup({ enabledTools: ['venues_list'] });
+    const headers = { authorization: `Bearer ${token}`, 'content-type': 'application/json' };
+
+    const init = await app.inject({
+      method: 'POST',
+      url: '/mcp/admin',
+      headers,
+      payload: {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'initialize',
+        params: {
+          protocolVersion: '2025-06-18',
+          capabilities: {},
+          clientInfo: { name: 'claude', version: '1.0' }
+        }
+      }
+    });
+    expect(init.statusCode).toBe(200);
+    expect(init.json()).toEqual({
+      jsonrpc: '2.0',
+      id: 1,
+      result: {
+        protocolVersion: '2025-06-18',
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: 'qigong-admin-mcp', version: '1.0.0' }
+      }
+    });
+
+    const notif = await app.inject({
+      method: 'POST',
+      url: '/mcp/admin',
+      headers,
+      payload: { jsonrpc: '2.0', method: 'notifications/initialized' }
+    });
+    expect(notif.statusCode).toBe(202);
+
+    const ping = await app.inject({
+      method: 'POST',
+      url: '/mcp/admin',
+      headers,
+      payload: { jsonrpc: '2.0', id: 'p1', method: 'ping' }
+    });
+    expect(ping.statusCode).toBe(200);
+    expect(ping.json()).toEqual({ jsonrpc: '2.0', id: 'p1', result: {} });
+
+    const listed = await app.inject({
+      method: 'POST',
+      url: '/mcp/admin',
+      headers,
+      payload: { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }
+    });
+    expect(listed.statusCode).toBe(200);
+    const toolNames = (listed.json().result.tools as { name: string }[]).map((t) => t.name);
+    expect(toolNames).toEqual(['admin_get_capabilities', 'venues_list']);
+
+    const callOk = await app.inject({
+      method: 'POST',
+      url: '/mcp/admin',
+      headers,
+      payload: {
+        jsonrpc: '2.0',
+        id: 3,
+        method: 'tools/call',
+        params: { name: 'admin_get_capabilities', arguments: {} }
+      }
+    });
+    expect(callOk.statusCode).toBe(200);
+    expect(callOk.json().result.isError).toBe(false);
+    expect(callOk.json().result.structuredContent.data.tools).toContain('venues_list');
+
+    const callList = await app.inject({
+      method: 'POST',
+      url: '/mcp/admin',
+      headers,
+      payload: {
+        jsonrpc: '2.0',
+        id: 'list-1',
+        method: 'tools/call',
+        params: { name: 'venues_list', arguments: { regionId, cursor: null, limit: 1 } }
+      }
+    });
+    expect(callList.statusCode).toBe(200);
+    expect(callList.json().result.isError).toBe(false);
+    expect(callList.json().result.structuredContent.data).toEqual({
+      items: [{ venueId: principalId, regionId, name: '測試場地', active: true }]
+    });
+    expect(callList.json().result.structuredContent.nextCursor).toBeNull();
+
+    const callErr = await app.inject({
+      method: 'POST',
+      url: '/mcp/admin',
+      headers,
+      payload: {
+        jsonrpc: '2.0',
+        id: 4,
+        method: 'tools/call',
+        params: { name: 'guidance_list', arguments: {} }
+      }
+    });
+    expect(callErr.statusCode).toBe(200);
+    expect(callErr.json().result.isError).toBe(true);
+    expect(callErr.json().result.content[0].text).toContain('tool_unavailable');
+
+    const unknownMethod = await app.inject({
+      method: 'POST',
+      url: '/mcp/admin',
+      headers,
+      payload: { jsonrpc: '2.0', id: 5, method: 'resources/list', params: {} }
+    });
+    expect(unknownMethod.statusCode).toBe(200);
+    expect(unknownMethod.json().error.code).toBe(-32601);
+  });
 });
 
 const budgetContext = (clientId = 'client-1', id = principalId): AdminMcpReadContext => ({

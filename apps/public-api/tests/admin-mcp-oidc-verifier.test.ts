@@ -22,6 +22,7 @@ const jwk: JsonWebKey = {
 const now = Date.parse('2026-11-11T08:00:00Z');
 const issuer = 'https://synthetic.authgear.cloud';
 const clientId = 'admin-mcp-client';
+const resourceAudience = 'https://checkin.baiyinqigong.org/mcp/admin';
 const principalId = 'a1000000-0000-4000-8000-00000000000a';
 const subject = 'authgear-user:opaque-subject';
 const requestId = '20000000-0000-4000-8000-000000000002';
@@ -37,12 +38,13 @@ const setup = (overrides: Partial<AdminMcpOidcVerifierOptions> = {}) => {
   vi.setSystemTime(now);
   const claims = {
     iss: issuer,
-    aud: clientId,
+    aud: resourceAudience,
+    client_id: clientId,
     sub: subject,
     scope: adminMcpReadScopes.join(' '),
     exp: now / 1000 + 60
   };
-  // Model the authoritative filtered query. A separate assertion checks every SQL predicate.
+  // Model the authoritative SECURITY DEFINER resolver under qigong_api_runtime.
   const grant = {
     id: principalId.toUpperCase(),
     status: 'active',
@@ -67,11 +69,42 @@ const setup = (overrides: Partial<AdminMcpOidcVerifierOptions> = {}) => {
           ? [{ id: grant.id, status: grant.status, role_code: grant.role_code }]
           : []
     }));
-  const pool = { query } as unknown as Pool;
+  const pool = {
+    connect: vi.fn(async () => {
+      let activeRole: string | null = null;
+      return {
+        query: async (sql: string, values?: readonly unknown[]) => {
+          if (sql === 'BEGIN' || sql === 'COMMIT' || sql === 'ROLLBACK') {
+            if (sql !== 'BEGIN') activeRole = null;
+            return { rows: [] };
+          }
+          if (sql === 'SET LOCAL ROLE qigong_api_runtime') {
+            activeRole = 'qigong_api_runtime';
+            return { rows: [] };
+          }
+          if (sql.startsWith('SELECT set_config(')) {
+            return { rows: [] };
+          }
+          if (activeRole !== 'qigong_api_runtime') {
+            throw new Error('missing qigong_api_runtime role');
+          }
+          return query(sql, values);
+        },
+        release: vi.fn()
+      };
+    })
+  } as unknown as Pool;
   const fetchJwks = vi
     .fn<(url: string) => Promise<{ keys: JsonWebKey[] }>>()
     .mockResolvedValue({ keys: [jwk] });
-  const options: AdminMcpOidcVerifierOptions = { pool, issuer, clientId, fetchJwks, ...overrides };
+  const options: AdminMcpOidcVerifierOptions = {
+    pool,
+    issuer,
+    clientId,
+    resourceAudience,
+    fetchJwks,
+    ...overrides
+  };
   const verifier = createAdminMcpOidcVerifier(options);
   const sign = (
     payload: unknown = claims,
@@ -109,18 +142,7 @@ describe('Admin MCP Authgear OIDC verifier', () => {
     expect(Object.isFrozen(result?.scopes)).toBe(true);
     expect(fetchJwks).toHaveBeenCalledExactlyOnceWith(`${issuer}/oauth2/jwks`);
     expect(query).toHaveBeenCalledExactlyOnceWith(
-      `SELECT p.id, p.status, r.code AS role_code
-FROM admin.principals p
-JOIN admin.role_grants g ON g.principal_id = p.id
-JOIN admin.roles r ON r.id = g.role_id
-WHERE p.oidc_issuer = $1
-  AND p.oidc_subject = $2
-  AND p.status = 'active'
-  AND r.code = 'super_admin'
-  AND g.scope_type = 'global'
-  AND g.valid_from <= clock_timestamp()
-  AND (g.valid_to IS NULL OR g.valid_to > clock_timestamp())
-LIMIT 1`,
+      'SELECT id, status, role_code FROM admin.mcp_resolve_super_admin($1, $2)',
       [issuer, subject]
     );
   });
@@ -135,7 +157,10 @@ LIMIT 1`,
     { iss: 'https://untrusted.example.test' },
     { aud: 'browser-client' },
     { aud: ['browser-client'] },
+    { aud: issuer },
+    { aud: clientId },
     { aud: undefined },
+    { client_id: undefined },
     { client_id: 'unapproved-client' },
     { sub: undefined },
     { sub: '' },
@@ -153,25 +178,22 @@ LIMIT 1`,
     expect(fetchJwks).not.toHaveBeenCalled();
   });
 
-  it('supports audience arrays and the explicit client_id alternative', async () => {
+  it('supports Authgear resource audience arrays without using the audience as a client identity', async () => {
     const { claims, verify, sign } = setup();
-    for (const change of [
-      { aud: ['other-resource', clientId] },
-      { aud: undefined, client_id: clientId },
-      { aud: 'authgear-resource', client_id: clientId }
-    ]) {
-      expect(await verify(sign({ ...claims, ...change }))).toMatchObject({ clientId });
-    }
+    expect(await verify(sign({ ...claims, aud: [resourceAudience] }))).toMatchObject({ clientId });
+    expect(
+      await verify(sign({ ...claims, aud: ['https://other.example.test', resourceAudience] }))
+    ).toMatchObject({ clientId });
+    expect(
+      await verify(sign({ ...claims, aud: [resourceAudience, clientId], client_id: undefined }))
+    ).toBeNull();
   });
 
-  it('allows only explicitly configured additional clients', async () => {
+  it('allows explicitly configured additional clients only with the dedicated resource audience', async () => {
     const { claims, verify, sign } = setup({ allowedClientIds: ['additional-admin-client'] });
-    expect(await verify(sign({ ...claims, aud: 'additional-admin-client' }))).toMatchObject({
-      clientId: 'additional-admin-client'
-    });
-    expect(
-      await verify(sign({ ...claims, aud: undefined, client_id: 'additional-admin-client' }))
-    ).toMatchObject({ clientId: 'additional-admin-client' });
+    const alternate = { ...claims, client_id: 'additional-admin-client' };
+    expect(await verify(sign(alternate))).toMatchObject({ clientId: 'additional-admin-client' });
+    expect(await verify(sign({ ...alternate, aud: issuer }))).toBeNull();
     expect(await verify(sign({ ...claims, client_id: 'browser-client' }))).toBeNull();
   });
 
@@ -348,11 +370,13 @@ LIMIT 1`,
       pool,
       issuer: `${issuer}/tenant`,
       clientId,
+      resourceAudience,
       jwksUri: 'https://keys.example.test/jwks'
     });
     const token = sign({
       iss: `${issuer}/tenant`,
-      aud: clientId,
+      aud: [resourceAudience],
+      client_id: clientId,
       sub: subject,
       scope: adminMcpReadScopes.join(' '),
       exp: now / 1000 + 60
@@ -379,7 +403,7 @@ LIMIT 1`,
       'fetch',
       vi.fn(async () => response())
     );
-    const verifier = createAdminMcpOidcVerifier({ pool, issuer, clientId });
+    const verifier = createAdminMcpOidcVerifier({ pool, issuer, clientId, resourceAudience });
     expect(await authorize(verifier, sign())).toBeNull();
     expect(query).not.toHaveBeenCalled();
   });
@@ -450,9 +474,19 @@ LIMIT 1`,
     allowedClientIds[0] = 'untrusted-client';
     requiredScopes[0] = 'admin:audit:read';
     expect(
-      await verify(sign({ ...claims, aud: 'additional-admin-client', scope: 'admin:venues:read' }))
+      await verify(
+        sign({ ...claims, client_id: 'additional-admin-client', scope: 'admin:venues:read' })
+      )
     ).not.toBeNull();
-    expect(await verify(sign({ ...claims, aud: 'untrusted-client' }))).toBeNull();
+    expect(await verify(sign({ ...claims, client_id: 'untrusted-client' }))).toBeNull();
+    for (const value of [
+      '',
+      issuer + '/',
+      'http://qigong.example.test/mcp/admin',
+      resourceAudience + '?',
+      resourceAudience + '#'
+    ])
+      expect(() => createAdminMcpOidcVerifier({ ...options, resourceAudience: value })).toThrow();
     expect(() =>
       createAdminMcpOidcVerifier({ ...options, issuer: 'http://insecure.test' })
     ).toThrow();

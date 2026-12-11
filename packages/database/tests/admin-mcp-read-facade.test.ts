@@ -95,7 +95,7 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
     pool = database.pool;
     dispose = () => database.dispose();
     const first = await runMigrations(pool, directory);
-    expect(first.applied.at(-1)).toBe('0079_wujing_in_jinggong_stats_and_badges.sql');
+    expect(first.applied.at(-1)).toBe('0080_admin_mcp_oidc_principal_resolver.sql');
     expect(first.applied).toContain('0064_admin_mcp_read_facade.sql');
     expect((await runMigrations(pool, directory)).applied).toEqual([]);
     const regions = await pool.query<{ id: string }>(
@@ -331,5 +331,44 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
         superPrincipal
       ]);
     }
+  });
+
+  it('resolves only active global super_admin via admin.mcp_resolve_super_admin under qigong_api_runtime', async () => {
+    const resolve = (issuerUrl: string, sub: string) =>
+      withRequestContext(pool, 'qigong_api_runtime', { requestId: randomUUID() }, (client) =>
+        client.query<{ id: string; status: string; role_code: string }>(
+          'SELECT id, status, role_code FROM admin.mcp_resolve_super_admin($1, $2)',
+          [issuerUrl, sub]
+        )
+      );
+
+    const active = await resolve('https://mcp.example.invalid', 'super');
+    expect(active.rows).toEqual([
+      { id: superPrincipal, status: 'active', role_code: 'super_admin' }
+    ]);
+
+    for (const denied of [
+      'master',
+      'viewer',
+      'none',
+      'suspended',
+      'disabled',
+      'expired',
+      'future',
+      'revoked',
+      'unknown'
+    ]) {
+      expect((await resolve('https://mcp.example.invalid', denied)).rows).toEqual([]);
+    }
+    expect((await resolve('https://wrong.example.invalid', 'super')).rows).toEqual([]);
+
+    await expect(
+      withRequestContext(pool, 'qigong_worker_runtime', { requestId: randomUUID() }, (client) =>
+        client.query('SELECT * FROM admin.mcp_resolve_super_admin($1, $2)', [
+          'https://mcp.example.invalid',
+          'super'
+        ])
+      )
+    ).rejects.toMatchObject({ code: '42501' });
   });
 });

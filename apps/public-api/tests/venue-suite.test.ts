@@ -115,6 +115,9 @@ describe('version-bound window catalog SQL (STATIC guards, not PG execution)', (
     expect(sql).toContain(
       "count(*)=79 AND max(version)='0079_wujing_in_jinggong_stats_and_badges.sql' AND bool_or(version='0078_retire_combo_jinggong_and_add_wujing.sql')"
     );
+    expect(sql).toContain(
+      "count(*)=80 AND max(version)='0080_admin_mcp_oidc_principal_resolver.sql' AND bool_or(version='0079_wujing_in_jinggong_stats_and_badges.sql')"
+    );
     expect(sql).toContain("AND bool_or(version='0065_whatsapp_venue_authority.sql') THEN 4");
     expect(sql).toContain(
       "rolname='qigong_whatsapp_venue_writer' AND window_ledger.expected_grantees=4"
