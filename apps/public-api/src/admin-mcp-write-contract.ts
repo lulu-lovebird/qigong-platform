@@ -110,6 +110,77 @@ const venueActiveTimeRules = z
   .strict()
   .refine((value) => value.start_time < value.end_time, 'start_time must be earlier than end_time');
 
+const sha256Hex = z.string().regex(/^[a-f0-9]{64}$/);
+const achievementCode = z.string().regex(/^[a-z][a-z0-9_]{1,79}$/);
+const achievementDate = z.iso
+  .date()
+  .refine((value) => value >= '2000-01-01' && value <= '2201-12-31');
+const achievementText = (max: number) =>
+  z.string().refine((value) => [...value].length <= max && !value.includes('\0'));
+const achievementCommonConfig = {
+  nameZhTw: achievementText(160).refine((value) => value.trim().length > 0),
+  nameZhCn: achievementText(160).default(''),
+  nameEn: achievementText(160).default(''),
+  description: achievementText(2000).default(''),
+  effectiveDate: achievementDate
+};
+const achievementRuleConfig = z
+  .object({
+    ...achievementCommonConfig,
+    threshold: z.number().int().min(1).max(10_000),
+    methodCodes: z
+      .array(achievementCode)
+      .max(100)
+      .refine((codes) => new Set(codes).size === codes.length, 'duplicate methodCodes')
+      .overwrite((codes) => [...codes].sort())
+  })
+  .strict();
+const achievementActivityConfig = z
+  .object({
+    ...achievementCommonConfig,
+    startDate: achievementDate,
+    endDate: achievementDate,
+    timezone: z.string().min(1).max(100),
+    requiredDays: z.number().int().min(1).max(367)
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.effectiveDate === value.startDate &&
+      value.endDate >= value.startDate &&
+      value.requiredDays <=
+        (Date.parse(value.endDate) - Date.parse(value.startDate)) / 86_400_000 + 1 &&
+      (Date.parse(value.endDate) - Date.parse(value.startDate)) / 86_400_000 <= 366,
+    'invalid activity date span or requiredDays'
+  );
+const achievementEventConfig = achievementActivityConfig.safeExtend({
+  continuous: z.boolean().optional()
+});
+const achievementChallengeConfig = z
+  .object({
+    ...achievementCommonConfig,
+    threshold: z.number().int().min(1).max(10_000),
+    continuous: z.boolean().default(false),
+    methodCodes: z
+      .array(achievementCode)
+      .min(1)
+      .max(100)
+      .refine((codes) => new Set(codes).size === codes.length, 'duplicate methodCodes')
+      .overwrite((codes) => [...codes].sort()),
+    methodMatch: z.enum(['any', 'all']).default('any'),
+    startMode: z.enum(['effective', 'date']).default('effective'),
+    startDate: achievementDate.nullable().default(null)
+  })
+  .strict()
+  .refine(
+    (value) =>
+      value.startMode === 'effective'
+        ? value.startDate === null
+        : value.startDate !== null && value.startDate >= value.effectiveDate,
+    'invalid challenge startMode/startDate'
+  );
+const achievementDraftPage = z.number().int().min(1).max(10_000).default(1);
+
 const guidanceEntryInput = z
   .object({
     date,
@@ -303,6 +374,121 @@ const phase2Inputs = {
         value.isActive !== undefined,
       'at least one venue field must be updated'
     )
+    .readonly(),
+  achievements_get_catalog: z.object({}).strict().readonly(),
+  achievements_list_drafts: z
+    .object({
+      page: achievementDraftPage
+    })
+    .strict()
+    .readonly(),
+  achievements_get_draft: z
+    .object({
+      draftId: uuid
+    })
+    .strict()
+    .readonly(),
+  achievements_list_candidates: z
+    .object({
+      page: achievementDraftPage
+    })
+    .strict()
+    .readonly(),
+  achievements_prepare_save_draft: z
+    .object({
+      draftId: uuid.nullable().optional(),
+      expectedRevision: z.number().int().min(0).max(2_147_483_647),
+      subject: z.enum(['rule', 'activity', 'challenge', 'event']),
+      code: achievementCode.nullable().optional(),
+      year: z.number().int().min(2000).max(2200).nullable().optional(),
+      config: z.union([
+        achievementRuleConfig,
+        achievementActivityConfig,
+        achievementEventConfig,
+        achievementChallengeConfig
+      ]),
+      reason,
+      idempotencyKey
+    })
+    .strict()
+    .superRefine((value, ctx) => {
+      const isCreate = value.draftId === undefined || value.draftId === null;
+      if (isCreate && value.expectedRevision !== 0) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'expectedRevision must be 0 when creating a new draft'
+        });
+      }
+      if (!isCreate && value.expectedRevision < 1) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'expectedRevision must be >= 1 when updating an existing draft'
+        });
+      }
+      if (value.subject === 'rule') {
+        if (
+          !value.code ||
+          value.code === 'seasonal_summer' ||
+          value.code === 'seasonal_winter' ||
+          (value.year !== undefined && value.year !== null) ||
+          !achievementRuleConfig.safeParse(value.config).success
+        ) {
+          ctx.addIssue({ code: 'custom', message: 'invalid rule draft fields' });
+        }
+      } else if (value.subject === 'activity') {
+        if (
+          (value.code !== 'seasonal_summer' && value.code !== 'seasonal_winter') ||
+          value.year === undefined ||
+          value.year === null ||
+          !achievementActivityConfig.safeParse(value.config).success
+        ) {
+          ctx.addIssue({ code: 'custom', message: 'invalid seasonal activity draft fields' });
+        }
+      } else if (value.subject === 'challenge') {
+        const validCode = isCreate
+          ? value.code === undefined || value.code === null
+          : typeof value.code === 'string' && /^challenge_[a-f0-9]{32}$/.test(value.code);
+        if (
+          !validCode ||
+          (value.year !== undefined && value.year !== null) ||
+          !achievementChallengeConfig.safeParse(value.config).success
+        ) {
+          ctx.addIssue({ code: 'custom', message: 'invalid challenge draft fields' });
+        }
+      } else if (value.subject === 'event') {
+        const validCode = isCreate
+          ? value.code === undefined || value.code === null
+          : typeof value.code === 'string' && /^event_[a-f0-9]{32}$/.test(value.code);
+        if (
+          !validCode ||
+          (value.year !== undefined && value.year !== null) ||
+          !achievementEventConfig.safeParse(value.config).success
+        ) {
+          ctx.addIssue({ code: 'custom', message: 'invalid independent event draft fields' });
+        }
+      }
+    })
+    .readonly(),
+  achievements_prepare_archive_draft: z
+    .object({
+      draftId: uuid,
+      expectedRevision: revision,
+      reason,
+      idempotencyKey
+    })
+    .strict()
+    .readonly(),
+  achievements_prepare_publication: z
+    .object({
+      draftId: uuid,
+      expectedRevision: revision,
+      expectedConfigHash: sha256Hex,
+      expectedBaseHash: sha256Hex,
+      expectedSourceHash: sha256Hex,
+      reason,
+      idempotencyKey
+    })
+    .strict()
     .readonly()
 } as const;
 
@@ -339,7 +525,14 @@ const phase2RequiredScopes: Readonly<Record<AdminMcpPhase2ToolName, readonly Adm
     feeling_tags_prepare_save: ['admin:tags:manage'],
     venues_get: ['admin:venues:read'],
     venues_prepare_create: ['admin:venues:manage'],
-    venues_prepare_update: ['admin:venues:manage']
+    venues_prepare_update: ['admin:venues:manage'],
+    achievements_get_catalog: ['admin:achievements:manage'],
+    achievements_list_drafts: ['admin:achievements:manage'],
+    achievements_get_draft: ['admin:achievements:manage'],
+    achievements_list_candidates: ['admin:achievements:manage'],
+    achievements_prepare_save_draft: ['admin:achievements:manage'],
+    achievements_prepare_archive_draft: ['admin:achievements:manage'],
+    achievements_prepare_publication: ['admin:achievements:manage']
   });
 
 export const adminMcpPhase2ScopesFor = (
@@ -387,7 +580,21 @@ const phase2Descriptions: Readonly<Record<AdminMcpPhase2ToolName, string>> = Obj
   venues_prepare_create:
     'Prepare a human-approval proposal to create a new practice venue with coordinates, radius, timezone, and active schedule rules.',
   venues_prepare_update:
-    'Prepare a human-approval proposal to update a practice venue with optimistic version locking (code is immutable; regionId/timezone are frozen once attendance exists).'
+    'Prepare a human-approval proposal to update a practice venue with optimistic version locking (code is immutable; regionId/timezone are frozen once attendance exists).',
+  achievements_get_catalog:
+    'Read existing achievement/activity definitions, seasonal templates, practice method codes, and supported timezones before drafting updates.',
+  achievements_list_drafts:
+    'List paginated achievement and activity configuration drafts (draft & archived).',
+  achievements_get_draft:
+    'Get a single achievement/activity draft together with its publication review hashes (configHash, baseHash, sourceHash) and eligibility.',
+  achievements_list_candidates:
+    'List paginated unactivated achievement/activity publication candidates awaiting activation in Web Admin.',
+  achievements_prepare_save_draft:
+    'Prepare a human-approval proposal to create or update an achievement/activity draft (rule, activity, challenge, or independent event). Does NOT activate live rules.',
+  achievements_prepare_archive_draft:
+    'Prepare a human-approval proposal to archive an existing achievement/activity draft with optimistic revision locking.',
+  achievements_prepare_publication:
+    'Prepare a human-approval proposal to seal a publication candidate (awaiting_activation). Final activation is strictly Web-Admin-only and is NOT available via MCP.'
 });
 
 const phase2Annotations: Readonly<
@@ -492,6 +699,48 @@ const phase2Annotations: Readonly<
     openWorldHint: false
   },
   venues_prepare_update: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false
+  },
+  achievements_get_catalog: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false
+  },
+  achievements_list_drafts: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false
+  },
+  achievements_get_draft: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false
+  },
+  achievements_list_candidates: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false
+  },
+  achievements_prepare_save_draft: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false
+  },
+  achievements_prepare_archive_draft: {
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: true,
+    openWorldHint: false
+  },
+  achievements_prepare_publication: {
     readOnlyHint: false,
     destructiveHint: false,
     idempotentHint: true,
