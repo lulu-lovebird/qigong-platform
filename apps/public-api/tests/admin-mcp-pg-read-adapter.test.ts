@@ -123,7 +123,7 @@ describe('restricted Postgres MCP read adapter', () => {
       }),
       ctx.authorization
     );
-    expect(next.after).toBe(id);
+    expect(next).toMatchObject({ after: id });
   });
 
   it('maps entry dates/content only and uses the documented inclusive campaign end', async () => {

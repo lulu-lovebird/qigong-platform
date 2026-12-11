@@ -124,6 +124,8 @@ const setup = (enabledTools: readonly AdminMcpReadToolName[] | null = implemente
                 .slice(0, query.fetchLimit)
             }
           };
+        default:
+          return { status: 'unavailable' };
       }
     });
   const reads = createAdminMcpReadServiceAdapter({ read });
