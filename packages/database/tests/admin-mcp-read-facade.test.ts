@@ -117,7 +117,7 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
     pool = database.pool;
     dispose = () => database.dispose();
     const first = await runMigrations(pool, directory);
-    expect(first.applied.at(-1)).toBe('0083_admin_mcp_phase2_invites.sql');
+    expect(first.applied.at(-1)).toBe('0084_admin_mcp_phase2_tags_venues.sql');
     expect(first.applied).toContain('0064_admin_mcp_read_facade.sql');
     expect(first.applied).toContain('0080_admin_mcp_oidc_principal_resolver.sql');
     expect(first.applied).toContain('0081_admin_mcp_phase1_read_facade.sql');
@@ -292,7 +292,7 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
        FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
        WHERE n.nspname='admin' AND p.proname LIKE 'mcp_read_%'`
     );
-    expect(result.rows).toHaveLength(14);
+    expect(result.rows).toHaveLength(16);
     for (const row of result.rows)
       expect(row).toMatchObject({
         prosecdef: true,
@@ -718,7 +718,7 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
        FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
        WHERE n.nspname='admin' AND p.proname LIKE 'mcp_op_%'`
     );
-    expect(opAcls.rows).toHaveLength(6);
+    expect(opAcls.rows).toHaveLength(8);
     for (const row of opAcls.rows) {
       expect(row).toMatchObject({
         prosecdef: true,
@@ -1270,6 +1270,248 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
         status: 'succeeded',
         result: { inviteId: lineInviteId, channel: 'line', revoked: true, revision: 3 }
       }
+    });
+  });
+
+  it('enforces Phase 2C feeling tags and venue controlled writes with version locking and attendance freeze under real PG16', async () => {
+    const webSessionToken = 'p2c-web-session-' + 'c'.repeat(28);
+    await pool.query(
+      `INSERT INTO admin.sessions(principal_id, token_hash, expires_at)
+       VALUES ($1, public.digest($2, 'sha256'), clock_timestamp() + INTERVAL '1 hour')`,
+      [superPrincipal, webSessionToken]
+    );
+
+    const phase2 = createAdminMcpPhase2Service({
+      pool,
+      publicOrigin: 'https://checkin.baiyinqigong.org'
+    });
+    const makeCtx = () => ({
+      requestId: randomUUID(),
+      signal: new AbortController().signal,
+      authorization: {
+        principalId: superPrincipal,
+        clientId: 'codex-phase2c',
+        principalActive: true as const,
+        isSuperAdmin: true as const,
+        clientAuthorized: true as const,
+        scopes: [
+          'admin:summary:read',
+          'admin:venues:read',
+          'admin:tags:manage',
+          'admin:venues:manage'
+        ],
+        expiresAt: new Date(Date.now() + 60_000).toISOString()
+      }
+    });
+    const decideWeb = async (operationId: string, decision: 'approve' | 'reject' | 'cancel') =>
+      withRequestContext(
+        pool,
+        'qigong_api_runtime',
+        { requestId: randomUUID(), principalId: superPrincipal },
+        (client) =>
+          client.query<{ data: Record<string, unknown> }>(
+            'SELECT admin.mcp_op_decide_for_web($1::text, $2::uuid, $3::text, $4::text, 900) AS data',
+            [webSessionToken, operationId, decision, 'Reviewed Phase 2C']
+          )
+      );
+
+    // 1. Quick Feeling Tags: list -> prepare save (add new tag + keep all existing) -> approve -> commit
+    const initialTagsRes = await phase2.execute('feeling_tags_list', {}, makeCtx());
+    expect(initialTagsRes.ok).toBe(true);
+    if (!initialTagsRes.ok) throw new Error('expected initialTagsRes');
+    const initialVersion = initialTagsRes.data.version as number;
+    const existingTags = initialTagsRes.data.tags as Array<{
+      id: string;
+      nameZhTw: string;
+      nameEn: string;
+      nameZhCn: string | null;
+      active: boolean;
+    }>;
+
+    const prepTags = await phase2.execute(
+      'feeling_tags_prepare_save',
+      {
+        expectedRevision: initialVersion,
+        tags: [
+          ...existingTags.map((t) => ({
+            id: t.id,
+            nameZhTw: t.nameZhTw,
+            nameEn: t.nameEn,
+            ...(t.nameZhCn !== null ? { nameZhCn: t.nameZhCn } : {}),
+            active: t.active
+          })),
+          {
+            nameZhTw: '氣血暢通',
+            nameEn: 'Smooth Qi Flow',
+            nameZhCn: '气血畅通',
+            active: true
+          }
+        ],
+        reason: '新增 MCP 測試快速標籤',
+        idempotencyKey: 'p2c-tags-1'
+      },
+      makeCtx()
+    );
+    expect(prepTags.ok).toBe(true);
+    if (!prepTags.ok) throw new Error('expected prepTags');
+    await decideWeb(prepTags.data.operationId as string, 'approve');
+    const tagsCommit = await phase2.execute(
+      'operations_commit',
+      { operationId: prepTags.data.operationId as string, idempotencyKey: 'p2c-tags-commit-1' },
+      makeCtx()
+    );
+    expect(tagsCommit).toMatchObject({
+      ok: true,
+      data: {
+        status: 'succeeded',
+        result: { version: initialVersion + 1, tagCount: existingTags.length + 1 }
+      }
+    });
+
+    // Stale version conflict on feeling tags
+    const staleTagPrep = await phase2.execute(
+      'feeling_tags_prepare_save',
+      {
+        expectedRevision: initialVersion,
+        tags: [
+          ...existingTags.map((t) => ({
+            id: t.id,
+            nameZhTw: t.nameZhTw,
+            nameEn: t.nameEn,
+            active: t.active
+          })),
+          {
+            nameZhTw: '舊版本測試',
+            nameEn: 'Stale Version Test',
+            active: true
+          }
+        ],
+        reason: 'stale version',
+        idempotencyKey: 'p2c-tags-stale'
+      },
+      makeCtx()
+    );
+    expect(staleTagPrep).toMatchObject({ ok: false, error: { code: 'version_conflict' } });
+
+    // 2. Practice Venues: create -> venues_get -> update -> attendance freeze check
+    const prepVenueCreate = await phase2.execute(
+      'venues_prepare_create',
+      {
+        regionId: region,
+        code: 'tw-mcp-phase2c-park',
+        nameZhTw: 'MCP 測試團練公園',
+        nameEn: 'MCP Test Park',
+        address: '台北市測試路 1 號',
+        latitude: 25.033,
+        longitude: 121.565,
+        radiusMeters: 150,
+        timezone: 'Asia/Taipei',
+        activeTimeRules: { day_of_week: [0, 6], start_time: '06:30', end_time: '09:00' },
+        isActive: true,
+        reason: '新增測試團練場地',
+        idempotencyKey: 'p2c-venue-create-1'
+      },
+      makeCtx()
+    );
+    expect(prepVenueCreate.ok).toBe(true);
+    if (!prepVenueCreate.ok) throw new Error('expected prepVenueCreate');
+    await decideWeb(prepVenueCreate.data.operationId as string, 'approve');
+    const venueCreateCommit = await phase2.execute(
+      'operations_commit',
+      {
+        operationId: prepVenueCreate.data.operationId as string,
+        idempotencyKey: 'p2c-venue-create-commit-1'
+      },
+      makeCtx()
+    );
+    expect(venueCreateCommit.ok).toBe(true);
+    if (!venueCreateCommit.ok) throw new Error('expected venueCreateCommit');
+    const createdVenueId = (venueCreateCommit.data.result as { venueId: string }).venueId;
+
+    const venueGet1 = await phase2.execute('venues_get', { venueId: createdVenueId }, makeCtx());
+    expect(venueGet1).toMatchObject({
+      ok: true,
+      data: {
+        venueId: createdVenueId,
+        code: 'tw-mcp-phase2c-park',
+        version: 1,
+        hasAttendance: false,
+        radiusMeters: 150
+      }
+    });
+
+    // Update radiusMeters & address -> version becomes 2
+    const prepVenueUpdate = await phase2.execute(
+      'venues_prepare_update',
+      {
+        venueId: createdVenueId,
+        expectedRevision: 1,
+        radiusMeters: 200,
+        address: '台北市測試路 2 號',
+        reason: '放寬打卡半徑',
+        idempotencyKey: 'p2c-venue-upd-1'
+      },
+      makeCtx()
+    );
+    expect(prepVenueUpdate.ok).toBe(true);
+    if (!prepVenueUpdate.ok) throw new Error('expected prepVenueUpdate');
+    await decideWeb(prepVenueUpdate.data.operationId as string, 'approve');
+    const venueUpdCommit = await phase2.execute(
+      'operations_commit',
+      {
+        operationId: prepVenueUpdate.data.operationId as string,
+        idempotencyKey: 'p2c-venue-upd-commit-1'
+      },
+      makeCtx()
+    );
+    expect(venueUpdCommit).toMatchObject({
+      ok: true,
+      data: { status: 'succeeded', result: { venueId: createdVenueId, version: 2 } }
+    });
+
+    // Prepare timezone change BEFORE attendance exists, approve it, then insert a real attendance row
+    // -> commit MUST detect attendance freeze and mark operation stale (version_conflict)!
+    const prepTzChange = await phase2.execute(
+      'venues_prepare_update',
+      {
+        venueId: createdVenueId,
+        expectedRevision: 2,
+        timezone: 'Asia/Singapore',
+        reason: '測試已有打卡後禁止變更時區',
+        idempotencyKey: 'p2c-venue-tz-race'
+      },
+      makeCtx()
+    );
+    expect(prepTzChange.ok).toBe(true);
+    if (!prepTzChange.ok) throw new Error('expected prepTzChange');
+    await decideWeb(prepTzChange.data.operationId as string, 'approve');
+
+    const learnerRow = await pool.query<{ id: string }>('SELECT id FROM identity.people LIMIT 1');
+    await pool.query(
+      `INSERT INTO core.field_attendance (
+         person_id, field_id, checkin_method, distance_meters, checkin_at,
+         attendance_date, attendance_timezone, is_test, verification_mode
+       ) VALUES (
+         $1, $2, 'qr_gps', 10.0, '2026-06-06T07:00:00+08:00'::timestamptz,
+         '2026-06-06', 'Asia/Taipei', FALSE, 'standard'
+       )`,
+      [learnerRow.rows[0]!.id, createdVenueId]
+    );
+
+    const frozenCommit = await phase2.execute(
+      'operations_commit',
+      {
+        operationId: prepTzChange.data.operationId as string,
+        idempotencyKey: 'p2c-venue-tz-race-commit'
+      },
+      makeCtx()
+    );
+    expect(frozenCommit).toMatchObject({ ok: false, error: { code: 'version_conflict' } });
+
+    const venueGet2 = await phase2.execute('venues_get', { venueId: createdVenueId }, makeCtx());
+    expect(venueGet2).toMatchObject({
+      ok: true,
+      data: { venueId: createdVenueId, version: 2, timezone: 'Asia/Taipei', hasAttendance: true }
     });
   });
 });

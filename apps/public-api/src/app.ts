@@ -122,7 +122,8 @@ export const adminMcpOidcResolverMigrationVersion = '0080_admin_mcp_oidc_princip
 export const adminMcpPhase1ReadFacadeMigrationVersion = '0081_admin_mcp_phase1_read_facade.sql';
 export const adminMcpPhase2OperationsMigrationVersion = '0082_admin_mcp_phase2_operations.sql';
 export const adminMcpPhase2InvitesMigrationVersion = '0083_admin_mcp_phase2_invites.sql';
-export const maximumMigrationVersion = adminMcpPhase2InvitesMigrationVersion;
+export const adminMcpPhase2TagsVenuesMigrationVersion = '0084_admin_mcp_phase2_tags_venues.sql';
+export const maximumMigrationVersion = adminMcpPhase2TagsVenuesMigrationVersion;
 const isBadgeOrProfileSchema = (version: string | null) =>
   version === practiceBadgeReceiptsMigrationVersion ||
   version === lineProfileChangeOnlyMigrationVersion ||
@@ -141,6 +142,7 @@ const isBadgeOrProfileSchema = (version: string | null) =>
   version === adminMcpOidcResolverMigrationVersion ||
   version === adminMcpPhase1ReadFacadeMigrationVersion ||
   version === adminMcpPhase2OperationsMigrationVersion ||
+  version === adminMcpPhase2InvitesMigrationVersion ||
   version === maximumMigrationVersion;
 const telegramLearnerReviewMigrationVersion = '0059_telegram_learner_review.sql';
 const defaultOffMigrationVersions = new Set([
@@ -180,6 +182,7 @@ const defaultOffMigrationVersions = new Set([
   adminMcpOidcResolverMigrationVersion,
   adminMcpPhase1ReadFacadeMigrationVersion,
   adminMcpPhase2OperationsMigrationVersion,
+  adminMcpPhase2InvitesMigrationVersion,
   maximumMigrationVersion
 ]);
 // HTTP error classes can inherit status/message data (unlike log diagnostics,

@@ -74,6 +74,41 @@ const idempotencyKey = z
 const revision = z.number().int().min(1).max(2_147_483_647);
 const reason = singleLineText(500);
 const inviteChannel = z.enum(['line', 'telegram', 'whatsapp']);
+const optionalSingleLineText = (maximum: number) =>
+  z
+    .string()
+    .max(maximum)
+    .refine((value) => !/[\p{Cc}]/u.test(value))
+    .overwrite((value) => value.trim());
+
+const feelingTagInput = z
+  .object({
+    id: uuid.optional(),
+    nameZhTw: singleLineText(40),
+    nameEn: singleLineText(80),
+    nameZhCn: optionalSingleLineText(40).nullable().optional(),
+    active: z.boolean()
+  })
+  .strict();
+
+const venueCode = z
+  .string()
+  .min(3)
+  .max(64)
+  .regex(/^[a-z][a-z0-9]*(-[a-z0-9]+)+$/);
+
+const venueActiveTimeRules = z
+  .object({
+    day_of_week: z
+      .array(z.number().int().min(0).max(6))
+      .min(1)
+      .max(7)
+      .refine((days) => new Set(days).size === days.length, 'duplicate days of week'),
+    start_time: z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/),
+    end_time: z.string().regex(/^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$/)
+  })
+  .strict()
+  .refine((value) => value.start_time < value.end_time, 'start_time must be earlier than end_time');
 
 const guidanceEntryInput = z
   .object({
@@ -201,6 +236,73 @@ const phase2Inputs = {
       idempotencyKey
     })
     .strict()
+    .readonly(),
+  feeling_tags_list: z.object({}).strict().readonly(),
+  feeling_tags_prepare_save: z
+    .object({
+      expectedRevision: revision,
+      tags: z.array(feelingTagInput).min(1).max(30),
+      reason,
+      idempotencyKey
+    })
+    .strict()
+    .readonly(),
+  venues_get: z
+    .object({
+      venueId: uuid
+    })
+    .strict()
+    .readonly(),
+  venues_prepare_create: z
+    .object({
+      regionId: uuid,
+      code: venueCode,
+      nameZhTw: singleLineText(120),
+      nameEn: singleLineText(120).nullable().optional(),
+      address: optionalSingleLineText(500).default(''),
+      latitude: z.number().min(-90).max(90),
+      longitude: z.number().min(-180).max(180),
+      radiusMeters: z.number().int().min(1).max(5000),
+      timezone,
+      activeTimeRules: venueActiveTimeRules,
+      isActive: z.boolean().default(true),
+      reason,
+      idempotencyKey
+    })
+    .strict()
+    .readonly(),
+  venues_prepare_update: z
+    .object({
+      venueId: uuid,
+      expectedRevision: revision,
+      regionId: uuid.optional(),
+      nameZhTw: singleLineText(120).optional(),
+      nameEn: singleLineText(120).nullable().optional(),
+      address: optionalSingleLineText(500).optional(),
+      latitude: z.number().min(-90).max(90).optional(),
+      longitude: z.number().min(-180).max(180).optional(),
+      radiusMeters: z.number().int().min(1).max(5000).optional(),
+      timezone: timezone.optional(),
+      activeTimeRules: venueActiveTimeRules.optional(),
+      isActive: z.boolean().optional(),
+      reason,
+      idempotencyKey
+    })
+    .strict()
+    .refine(
+      (value) =>
+        value.regionId !== undefined ||
+        value.nameZhTw !== undefined ||
+        value.nameEn !== undefined ||
+        value.address !== undefined ||
+        value.latitude !== undefined ||
+        value.longitude !== undefined ||
+        value.radiusMeters !== undefined ||
+        value.timezone !== undefined ||
+        value.activeTimeRules !== undefined ||
+        value.isActive !== undefined,
+      'at least one venue field must be updated'
+    )
     .readonly()
 } as const;
 
@@ -232,7 +334,12 @@ const phase2RequiredScopes: Readonly<Record<AdminMcpPhase2ToolName, readonly Adm
     guidance_prepare_delete: ['admin:guidance:manage'],
     invites_get_state: ['admin:invites:read'],
     invites_prepare_create: ['admin:invites:manage'],
-    invites_prepare_revoke: ['admin:invites:manage']
+    invites_prepare_revoke: ['admin:invites:manage'],
+    feeling_tags_list: ['admin:tags:manage'],
+    feeling_tags_prepare_save: ['admin:tags:manage'],
+    venues_get: ['admin:venues:read'],
+    venues_prepare_create: ['admin:venues:manage'],
+    venues_prepare_update: ['admin:venues:manage']
   });
 
 export const adminMcpPhase2ScopesFor = (
@@ -270,7 +377,17 @@ const phase2Descriptions: Readonly<Record<AdminMcpPhase2ToolName, string>> = Obj
   invites_prepare_create:
     'Prepare a human-approval proposal to issue a LINE, Telegram, or WhatsApp invitation. After approval and commit, the one-time invite link is revealed only in Web Admin and never returned to MCP.',
   invites_prepare_revoke:
-    'Prepare a human-approval proposal to revoke an existing LINE, Telegram, or WhatsApp invitation with optimistic revision verification.'
+    'Prepare a human-approval proposal to revoke an existing LINE, Telegram, or WhatsApp invitation with optimistic revision verification.',
+  feeling_tags_list:
+    'List all quick feeling tags (zh_TW, en, optional zh_CN, sortOrder, active) and the catalog optimistic version before preparing tag edits.',
+  feeling_tags_prepare_save:
+    'Prepare a human-approval proposal to add, rename, reorder, or disable quick feeling tags (max 30 tags; existing tags cannot be deleted, only deactivated).',
+  venues_get:
+    'Get full configuration, optimistic version, and attendance freeze status (hasAttendance) of a single practice venue.',
+  venues_prepare_create:
+    'Prepare a human-approval proposal to create a new practice venue with coordinates, radius, timezone, and active schedule rules.',
+  venues_prepare_update:
+    'Prepare a human-approval proposal to update a practice venue with optimistic version locking (code is immutable; regionId/timezone are frozen once attendance exists).'
 });
 
 const phase2Annotations: Readonly<
@@ -347,6 +464,36 @@ const phase2Annotations: Readonly<
   invites_prepare_revoke: {
     readOnlyHint: false,
     destructiveHint: true,
+    idempotentHint: true,
+    openWorldHint: false
+  },
+  feeling_tags_list: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false
+  },
+  feeling_tags_prepare_save: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false
+  },
+  venues_get: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false
+  },
+  venues_prepare_create: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false
+  },
+  venues_prepare_update: {
+    readOnlyHint: false,
+    destructiveHint: false,
     idempotentHint: true,
     openWorldHint: false
   }
