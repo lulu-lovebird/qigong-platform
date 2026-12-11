@@ -32,6 +32,7 @@ import {
   type AdminMcpPhase2ToolName
 } from './admin-mcp-write-contract.js';
 import { createAdminMcpPhase2Service } from './admin-mcp-write-service.js';
+import type { InviteTransports } from './channel-invites.js';
 import {
   createAdminMcpPgReadAdapter,
   type AdminMcpCampaignStatusPolicy
@@ -107,6 +108,12 @@ export interface AdminMcpRoutesOptions {
   readonly writeEnabled?: boolean;
   /** HTTPS public origin for Web Admin approval links (defaults to resourceMetadata origin or allowedOrigins[0]). */
   readonly publicOrigin?: string;
+  /** Optional 32-byte AES-256-GCM key for Phase 2B one-time invite reveals. */
+  readonly inviteRevealKey?: Buffer;
+  /** Configured LINE LIFF ID for Phase 2B LINE invite creation. */
+  readonly lineLiffId?: string;
+  /** Configured Telegram/WhatsApp invite transports for Phase 2B channel invite creation. */
+  readonly inviteTransports?: InviteTransports;
 }
 
 const statusCodes: Readonly<Record<AdminMcpPhase2ErrorCode, number>> = Object.freeze({
@@ -246,7 +253,13 @@ export const adminMcpRoutes: FastifyPluginCallback<AdminMcpRoutesOptions> = (
       (metadataDoc ? new URL(metadataDoc.resource).origin : options.allowedOrigins[0]) ??
       'https://checkin.baiyinqigong.org';
     const phase2Service = writeEnabled
-      ? createAdminMcpPhase2Service({ pool: options.pool, publicOrigin: approvalOrigin })
+      ? createAdminMcpPhase2Service({
+          pool: options.pool,
+          publicOrigin: approvalOrigin,
+          ...(options.inviteRevealKey ? { inviteRevealKey: options.inviteRevealKey } : {}),
+          ...(options.lineLiffId ? { lineLiffId: options.lineLiffId } : {}),
+          ...(options.inviteTransports ? { inviteTransports: options.inviteTransports } : {})
+        })
       : undefined;
 
     const verifyPhase2Session = async (

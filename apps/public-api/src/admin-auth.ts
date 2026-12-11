@@ -136,7 +136,8 @@ export const registerAdminRoutes = (
   inviteTransports: InviteTransports = {},
   venueQr?: VenueQrConfig,
   venueSuite: VenueSuiteConfig = {},
-  learnerReviewEnabled = false
+  learnerReviewEnabled = false,
+  adminMcpInviteRevealKey?: Buffer
 ) => {
   app.get('/admin/auth/login', async (request, reply) => {
     const state = token();
@@ -613,7 +614,8 @@ export const registerAdminRoutes = (
         timingSafeEqual(sha256(value), sha256(saved))
       );
     },
-    principalFor
+    principalFor,
+    ...(adminMcpInviteRevealKey ? { inviteRevealKey: adminMcpInviteRevealKey } : {})
   });
 
   registerReviewNotificationRoutes(

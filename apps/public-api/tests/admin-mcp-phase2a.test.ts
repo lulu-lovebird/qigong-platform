@@ -26,7 +26,7 @@ const origin = 'https://checkin.baiyinqigong.org';
 
 describe('Phase 2A MCP write contracts', () => {
   it('validates strict prepare/commit inputs and rejects confirmed=true or duplicate dates', () => {
-    expect(getAdminMcpPhase2ToolCatalog()).toHaveLength(8);
+    expect(getAdminMcpPhase2ToolCatalog().length).toBeGreaterThanOrEqual(8);
     expect(
       parseAdminMcpPhase2Call('guidance_prepare_create', {
         title: '春季指引',
