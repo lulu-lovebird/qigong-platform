@@ -6,7 +6,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   adminMcpLimits,
   getAdminMcpToolCatalog,
-  parseAdminMcpCall,
   type AdminMcpReadToolName,
   type AdminMcpResponse
 } from '../src/admin-mcp-contract.js';
@@ -125,6 +124,8 @@ const setup = (enabledTools: readonly AdminMcpReadToolName[] | null = implemente
                 .slice(0, query.fetchLimit)
             }
           };
+        default:
+          return { status: 'unavailable' };
       }
     });
   const reads = createAdminMcpReadServiceAdapter({ read });
@@ -250,28 +251,32 @@ describe('dispatcher -> bounded read service -> trusted mock backend', () => {
       .map((tool) => tool.name)
       .filter((name): name is AdminMcpReadToolName => name !== 'admin_get_capabilities');
     const { call, read, reads } = setup(all);
-    expect(reads.supportedTools).toEqual(implemented);
+    expect(reads.supportedTools).toEqual(all);
     expect(await call({ tool: 'admin_get_capabilities', arguments: {} })).toMatchObject({
       ok: true,
-      data: { tools: ['admin_get_capabilities', ...implemented] }
+      data: {
+        tools: [
+          'admin_get_capabilities',
+          'learners_search',
+          'learners_get',
+          'applications_list',
+          'guidance_list',
+          'guidance_get',
+          'venues_list',
+          'attendance_search',
+          'attendance_get_summary'
+        ]
+      }
     });
-    for (const tool of ['learners_get', 'operations_commit', '__proto__']) {
-      expect(
-        code(await call({ tool, arguments: tool === 'learners_get' ? { learnerId: id } : {} }))
-      ).toBe('tool_unavailable');
+    for (const tool of ['operations_commit', '__proto__']) {
+      expect(code(await call({ tool, arguments: {} }))).toBe('tool_unavailable');
     }
+    const subset = setup(implemented);
+    expect(code(await subset.call({ tool: 'learners_get', arguments: { learnerId: id } }))).toBe(
+      'tool_unavailable'
+    );
     expect(read).not.toHaveBeenCalled();
-    const ctx: AdminMcpReadContext = {
-      authorization,
-      requestId: id,
-      signal: new AbortController().signal
-    };
-    const unsupported = parseAdminMcpCall({ tool: 'learners_get', arguments: { learnerId: id } });
-    if (unsupported.tool === 'admin_get_capabilities') throw new Error('fixture');
-    await expect(reads.execute(unsupported, ctx)).rejects.toMatchObject({
-      code: 'tool_unavailable'
-    });
-    expect(read).not.toHaveBeenCalled();
+    expect(subset.read).not.toHaveBeenCalled();
   });
   it('keeps reads disabled without switches and scope-filters capabilities', async () => {
     for (const switches of [[], null]) {

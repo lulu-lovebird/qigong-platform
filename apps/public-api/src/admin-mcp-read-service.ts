@@ -15,15 +15,27 @@ import {
   adminMcpImplementedReadTools,
   buildAdminMcpReadQuery,
   decodeAdminMcpReadPage,
+  isPaginatedAdminMcpReadQuery,
   parseAdminMcpReadRequest,
+  type AdminMcpImplementedReadTool,
   type AdminMcpReadRequest,
   type AdminMcpReadQuery
 } from './admin-mcp-read-model.js';
 
-export const adminMcpReadRequiredScopes = Object.freeze({
-  guidance_list: adminMcpScopesFor('guidance_list')[0],
-  guidance_get: adminMcpScopesFor('guidance_get')[0],
-  venues_list: adminMcpScopesFor('venues_list')[0]
+export const adminMcpReadRequiredScopes: Readonly<
+  Record<AdminMcpImplementedReadTool, ReturnType<typeof adminMcpScopesFor>>
+> = Object.freeze({
+  dashboard_get_summary: adminMcpScopesFor('dashboard_get_summary'),
+  learners_search: adminMcpScopesFor('learners_search'),
+  learners_get: adminMcpScopesFor('learners_get'),
+  applications_list: adminMcpScopesFor('applications_list'),
+  invites_list: adminMcpScopesFor('invites_list'),
+  guidance_list: adminMcpScopesFor('guidance_list'),
+  guidance_get: adminMcpScopesFor('guidance_get'),
+  venues_list: adminMcpScopesFor('venues_list'),
+  attendance_search: adminMcpScopesFor('attendance_search'),
+  attendance_get_summary: adminMcpScopesFor('attendance_get_summary'),
+  audit_search: adminMcpScopesFor('audit_search')
 });
 export type AdminMcpReadAdapterResult =
   | Readonly<{ status: 'ok'; data: unknown }>
@@ -128,7 +140,7 @@ export const createAdminMcpReadService = (
         const parsed = parseAdminMcpReadResult(request, {
           ...page,
           asOf: new Date().toISOString(),
-          warnings: ['pagination_not_snapshot']
+          warnings: isPaginatedAdminMcpReadQuery(query) ? ['pagination_not_snapshot'] : []
         });
         const response: AdminMcpResponse = Object.freeze({
           ok: true,

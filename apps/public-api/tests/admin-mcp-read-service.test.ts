@@ -122,10 +122,63 @@ describe('canonical adapter-only bounded read service', () => {
     });
     expect(JSON.stringify([guidance, venueResult])).not.toContain('do-not-return');
     expect(adminMcpReadRequiredScopes).toEqual({
-      guidance_list: 'admin:guidance:read',
-      guidance_get: 'admin:guidance:read',
-      venues_list: 'admin:venues:read'
+      dashboard_get_summary: ['admin:summary:read'],
+      learners_search: ['admin:learners:read'],
+      learners_get: ['admin:learners:read'],
+      applications_list: ['admin:learners:read'],
+      invites_list: ['admin:invites:read'],
+      guidance_list: ['admin:guidance:read'],
+      guidance_get: ['admin:guidance:read'],
+      venues_list: ['admin:venues:read'],
+      attendance_search: ['admin:venues:read', 'admin:learners:read'],
+      attendance_get_summary: ['admin:venues:read'],
+      audit_search: ['admin:audit:read']
     });
+  });
+
+  it('omits pagination warning on non-paginated summaries and enforces dual scopes on attendance_search', async () => {
+    const summaryData = {
+      regionId,
+      ...range,
+      basis: 'all_matching_records',
+      learnerCount: 12,
+      pendingApplicationCount: 2,
+      attendanceCount: 5,
+      practiceCheckinCount: 40,
+      practiceMinutesTotal: 620
+    };
+    const { service, ctx, read } = mockAdapter();
+    read.mockResolvedValue({ status: 'ok', data: summaryData });
+    const fullCtx = {
+      ...ctx,
+      authorization: {
+        ...ctx.authorization,
+        scopes: ['admin:summary:read', 'admin:venues:read']
+      }
+    };
+    const summaryResult = await service.read(
+      { tool: 'dashboard_get_summary', arguments: { regionId, ...range } },
+      fullCtx
+    );
+    expect(summaryResult).toMatchObject({
+      ok: true,
+      warnings: [],
+      nextCursor: null,
+      truncated: false,
+      data: summaryData
+    });
+    // Missing admin:learners:read must deny attendance_search before calling the adapter.
+    read.mockClear();
+    expect(
+      await service.read(
+        {
+          tool: 'attendance_search',
+          arguments: { regionId, ...range, venueId: null, learnerId: null, ...pagination }
+        },
+        fullCtx
+      )
+    ).toMatchObject({ ok: false, error: { code: 'permission_denied' } });
+    expect(read).not.toHaveBeenCalled();
   });
   it.each([
     ...['principalId', 'role', 'session', 'oauthToken'].map((field) => ({
@@ -146,9 +199,9 @@ describe('canonical adapter-only bounded read service', () => {
     });
     expect(read).not.toHaveBeenCalled();
   });
-  it('returns unavailable for known unsupported tools before parsing their arguments', async () => {
+  it('returns unavailable for unknown or write tools before parsing their arguments', async () => {
     const { read, call } = mockAdapter();
-    expect(await call({ tool: 'attendance_get_summary', arguments: {} })).toMatchObject({
+    expect(await call({ tool: 'operations_commit', arguments: {} })).toMatchObject({
       ok: false,
       error: { code: 'tool_unavailable' }
     });

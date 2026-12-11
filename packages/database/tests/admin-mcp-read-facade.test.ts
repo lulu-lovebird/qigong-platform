@@ -14,6 +14,10 @@ const sql = readFileSync(
   new URL('../../../migrations/0064_admin_mcp_read_facade.sql', import.meta.url),
   'utf8'
 );
+const sql0081 = readFileSync(
+  new URL('../../../migrations/0081_admin_mcp_phase1_read_facade.sql', import.meta.url),
+  'utf8'
+);
 const campaignKeys = [
   'id',
   'title',
@@ -59,6 +63,22 @@ describe('0064 source safety contracts (not execution evidence)', () => {
   });
 });
 
+describe('0081 source safety contracts (not execution evidence)', () => {
+  it('has eight pinned definer reads, each guarded by super_admin and bounded', () => {
+    expect(sql0081.match(/CREATE FUNCTION admin\.mcp_read_/g)).toHaveLength(8);
+    expect(sql0081.match(/SECURITY DEFINER SET search_path = pg_catalog/g)).toHaveLength(8);
+    expect(sql0081.match(/IF admin\.is_super_admin\(\) IS NOT TRUE THEN/g)).toHaveLength(8);
+    expect(sql0081.match(/p_fetch_limit NOT BETWEEN 1 AND 51/g)).toHaveLength(5);
+    expect(sql0081).not.toMatch(/\b(?:INSERT|UPDATE|DELETE|TRUNCATE|EXECUTE)\b(?! ON| TO)/);
+    expect(sql0081).toContain('FROM PUBLIC, qigong_worker_runtime');
+    expect(sql0081).toContain('TO qigong_api_runtime');
+    expect(sql0081).not.toMatch(
+      /SELECT \*|to_jsonb\(|jsonb_build_object\([^)]*(?:latitude|longitude|email|phone|token_hash|legal_name|before_data|after_data)/
+    );
+    expect(sql0081).not.toMatch(/DISABLE ROW LEVEL SECURITY|BYPASSRLS|GRANT SELECT/);
+  });
+});
+
 const databaseUrl = process.env.TEST_DATABASE_URL;
 describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facade', () => {
   let pool: Pool;
@@ -95,8 +115,9 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
     pool = database.pool;
     dispose = () => database.dispose();
     const first = await runMigrations(pool, directory);
-    expect(first.applied.at(-1)).toBe('0080_admin_mcp_oidc_principal_resolver.sql');
+    expect(first.applied.at(-1)).toBe('0081_admin_mcp_phase1_read_facade.sql');
     expect(first.applied).toContain('0064_admin_mcp_read_facade.sql');
+    expect(first.applied).toContain('0080_admin_mcp_oidc_principal_resolver.sql');
     expect((await runMigrations(pool, directory)).applied).toEqual([]);
     const regions = await pool.query<{ id: string }>(
       `WITH g AS (
@@ -268,7 +289,7 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
        FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
        WHERE n.nspname='admin' AND p.proname LIKE 'mcp_read_%'`
     );
-    expect(result.rows).toHaveLength(3);
+    expect(result.rows).toHaveLength(11);
     for (const row of result.rows)
       expect(row).toMatchObject({
         prosecdef: true,
@@ -370,5 +391,310 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
         ])
       )
     ).rejects.toMatchObject({ code: '42501' });
+  });
+
+  it('serves all eight 0081 phase-one read tools with 0073 minutes and zero PII under qigong_api_runtime', async () => {
+    const person = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO identity.people(preferred_name, legal_name, status)
+         VALUES ('王小明', 'Secret Legal Name', 'active') RETURNING id`
+      )
+    ).rows[0]!.id;
+    const identity = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO identity.platform_identities(person_id, platform, external_subject_id, display_name)
+         VALUES ($1, 'line', 'U0123456789abcdef0123456789abcdef', '王小明') RETURNING id`,
+        [person]
+      )
+    ).rows[0]!.id;
+    const assignment = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO core.person_region_assignments(person_id, region_id, assignment_type, valid_from, assigned_by_principal_id)
+         VALUES ($1, $2, 'primary', CURRENT_DATE - 30, $3) RETURNING id`,
+        [person, region, superPrincipal]
+      )
+    ).rows[0]!.id;
+    const checkin = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO core.checkins(person_id, submitted_via_identity_id, practice_date, practice_timezone, entry_kind, region_assignment_id)
+         VALUES ($1, $2, '2026-11-10', 'Asia/Taipei', 'regular', $3) RETURNING id`,
+        [person, identity, assignment]
+      )
+    ).rows[0]!.id;
+    await pool.query(
+      `INSERT INTO core.checkin_method_selections(checkin_id, practice_method_id)
+       SELECT $1, id FROM core.practice_methods WHERE code IN ('dayan_chu', 'huichun_chu')`,
+      [checkin]
+    );
+    const pendingApp = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO identity.onboarding_applications(platform, external_subject_id, display_name, learner_name, website_email, phone_e164, requested_region_id, status)
+         VALUES ('whatsapp', '6591234567', '新學員小華', '新學員小華', 'secret@example.invalid', '+6591234567', $1, 'pending') RETURNING id`,
+        [region]
+      )
+    ).rows[0]!.id;
+    const lineInvite = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO platform.line_invites(token_hash, label, region_id, issuer_id, expires_at, max_uses, uses)
+         VALUES (public.digest('mcp-line-invite-active', 'sha256'), 'LINE 測試', $1, $2, clock_timestamp() + interval '7 days', 10, 2) RETURNING id`,
+        [region, superPrincipal]
+      )
+    ).rows[0]!.id;
+    const waInviteRevoked = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO platform.channel_invites(platform, token_hash, label, region_id, issuer_id, expires_at, max_uses, uses, revoked_at)
+         VALUES ('whatsapp', public.digest('mcp-wa-invite-revoked', 'sha256'), 'WA 撤銷', $1, $2, clock_timestamp() + interval '7 days', 5, 1, clock_timestamp()) RETURNING id`,
+        [region, superPrincipal]
+      )
+    ).rows[0]!.id;
+    const realAttendance = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO core.field_attendance(person_id, field_id, checkin_method, distance_meters, checkin_at, attendance_date, attendance_timezone, is_test, verification_mode)
+         VALUES ($1, $2, 'qr_gps', 12.5, '2026-11-15T00:00:00Z', '2026-11-15', 'Asia/Taipei', FALSE, 'standard') RETURNING id`,
+        [person, venueId(2)]
+      )
+    ).rows[0]!.id;
+    // Test/debug attendance must be excluded from MCP summaries and search results.
+    await pool.query(
+      `INSERT INTO core.field_attendance(person_id, field_id, checkin_method, distance_meters, checkin_at, attendance_date, attendance_timezone, is_test, verification_mode)
+       VALUES ($1, $2, 'qr_gps', 999.0, '2026-11-15T00:05:00Z', '2026-11-15', 'Asia/Taipei', TRUE, 'distance_debug')`,
+      [person, venueId(2)]
+    );
+    const auditTarget = randomUUID();
+    const auditEvent = (
+      await pool.query<{ id: string }>(
+        `INSERT INTO audit.events(occurred_at, request_id, actor_principal_id, action, target_type, target_id, scope_type, scope_id, reason, outcome)
+         VALUES ('2026-11-12T04:00:00Z', $1, $2, 'channel_invite.revoke', 'channel_invite', $3, 'region', $4, 'private reason', 'success') RETURNING id`,
+        [randomUUID(), superPrincipal, auditTarget, region]
+      )
+    ).rows[0]!.id;
+
+    const fullCtx: AdminMcpReadContext = {
+      requestId: randomUUID(),
+      signal: new AbortController().signal,
+      authorization: {
+        principalId: superPrincipal,
+        clientId: 'fixture-client',
+        principalActive: true,
+        isSuperAdmin: true,
+        clientAuthorized: true,
+        expiresAt: '2099-01-01T00:00:00Z',
+        scopes: [
+          'admin:summary:read',
+          'admin:learners:read',
+          'admin:invites:read',
+          'admin:guidance:read',
+          'admin:venues:read',
+          'admin:audit:read'
+        ]
+      }
+    };
+    // Adapter without campaignStatus still supports all non-guidance tools.
+    const service = createAdminMcpReadService(createAdminMcpPgReadAdapter(pool));
+
+    const summary = await service.read(
+      { tool: 'dashboard_get_summary', arguments: { regionId: region, ...range } },
+      fullCtx
+    );
+    expect(summary).toMatchObject({
+      ok: true,
+      warnings: [],
+      truncated: false,
+      nextCursor: null,
+      data: {
+        regionId: region,
+        ...range,
+        basis: 'all_matching_records',
+        learnerCount: 1,
+        pendingApplicationCount: 1,
+        attendanceCount: 1,
+        practiceCheckinCount: 1,
+        practiceMinutesTotal: 29
+      }
+    });
+
+    const searched = await service.read(
+      {
+        tool: 'learners_search',
+        arguments: { regionId: region, query: '小明', cursor: null, limit: 10 }
+      },
+      fullCtx
+    );
+    expect(searched).toMatchObject({
+      ok: true,
+      data: { items: [{ learnerId: person, displayName: '王小明', regionId: region }] }
+    });
+    expect(JSON.stringify(searched)).not.toContain('Secret Legal Name');
+
+    const learner = await service.read(
+      { tool: 'learners_get', arguments: { learnerId: person } },
+      fullCtx
+    );
+    expect(learner).toMatchObject({
+      ok: true,
+      warnings: [],
+      data: { learnerId: person, displayName: '王小明', regionId: region }
+    });
+
+    const apps = await service.read(
+      {
+        tool: 'applications_list',
+        arguments: { regionId: region, status: 'pending', cursor: null, limit: 10 }
+      },
+      fullCtx
+    );
+    expect(apps).toMatchObject({
+      ok: true,
+      data: {
+        items: [
+          {
+            applicationId: pendingApp,
+            regionId: region,
+            displayName: '新學員小華',
+            status: 'pending'
+          }
+        ]
+      }
+    });
+    expect(JSON.stringify(apps)).not.toContain('secret@example.invalid');
+    expect(JSON.stringify(apps)).not.toContain('+6591234567');
+
+    const lineInvites = await service.read(
+      {
+        tool: 'invites_list',
+        arguments: { regionId: region, channel: 'line', status: 'active', cursor: null, limit: 10 }
+      },
+      fullCtx
+    );
+    expect(lineInvites).toMatchObject({
+      ok: true,
+      data: {
+        items: [
+          {
+            inviteId: lineInvite,
+            regionId: region,
+            channel: 'line',
+            status: 'active',
+            usedCount: 2,
+            maxUses: 10
+          }
+        ]
+      }
+    });
+
+    const waInvites = await service.read(
+      {
+        tool: 'invites_list',
+        arguments: {
+          regionId: region,
+          channel: 'whatsapp',
+          status: 'revoked',
+          cursor: null,
+          limit: 10
+        }
+      },
+      fullCtx
+    );
+    expect(waInvites).toMatchObject({
+      ok: true,
+      data: {
+        items: [
+          {
+            inviteId: waInviteRevoked,
+            regionId: region,
+            channel: 'whatsapp',
+            status: 'revoked',
+            usedCount: 1,
+            maxUses: 5
+          }
+        ]
+      }
+    });
+
+    const attendance = await service.read(
+      {
+        tool: 'attendance_search',
+        arguments: {
+          regionId: region,
+          ...range,
+          venueId: venueId(2),
+          learnerId: person,
+          cursor: null,
+          limit: 10
+        }
+      },
+      fullCtx
+    );
+    expect(attendance).toMatchObject({
+      ok: true,
+      data: {
+        items: [
+          {
+            attendanceId: realAttendance,
+            learnerId: person,
+            venueId: venueId(2),
+            regionId: region,
+            date: '2026-11-15',
+            method: 'qr_gps'
+          }
+        ]
+      }
+    });
+
+    const attendanceSummary = await service.read(
+      {
+        tool: 'attendance_get_summary',
+        arguments: { regionId: region, ...range, venueId: null }
+      },
+      fullCtx
+    );
+    expect(attendanceSummary).toMatchObject({
+      ok: true,
+      warnings: [],
+      data: {
+        regionId: region,
+        ...range,
+        basis: 'all_matching_records',
+        venueId: null,
+        attendanceCount: 1,
+        learnerCount: 1,
+        attendanceDays: 1
+      }
+    });
+
+    const audits = await service.read(
+      {
+        tool: 'audit_search',
+        arguments: { regionId: region, ...range, targetId: auditTarget, cursor: null, limit: 10 }
+      },
+      fullCtx
+    );
+    expect(audits).toMatchObject({
+      ok: true,
+      data: {
+        items: [
+          {
+            auditId: auditEvent,
+            targetId: auditTarget,
+            regionId: region,
+            action: 'revoke',
+            outcome: 'succeeded'
+          }
+        ]
+      }
+    });
+    expect(JSON.stringify(audits)).not.toContain('private reason');
+
+    // Non-super-admin principal is rejected at the SQL boundary.
+    const masterCtx: AdminMcpReadContext = {
+      ...fullCtx,
+      authorization: { ...fullCtx.authorization, principalId: deniedPrincipals.get('master')! }
+    };
+    expect(
+      await service.read(
+        { tool: 'dashboard_get_summary', arguments: { regionId: region, ...range } },
+        masterCtx
+      )
+    ).toMatchObject({ ok: false, error: { code: 'permission_denied' } });
   });
 });

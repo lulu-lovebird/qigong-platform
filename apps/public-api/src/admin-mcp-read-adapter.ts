@@ -26,11 +26,7 @@ export const createAdminMcpReadServiceAdapter = (
   return Object.freeze({
     supportedTools: adminMcpImplementedReadTools,
     async execute(call: AdminMcpReadCall, context: AdminMcpReadContext) {
-      if (
-        call.tool !== 'guidance_list' &&
-        call.tool !== 'guidance_get' &&
-        call.tool !== 'venues_list'
-      )
+      if (!adminMcpImplementedReadTools.some((tool) => tool === call.tool))
         throw new AdminMcpReadAdapterFailure('tool_unavailable');
       const result = await service.read(call, context);
       if (!result.ok) throw new AdminMcpReadAdapterFailure(result.error.code);

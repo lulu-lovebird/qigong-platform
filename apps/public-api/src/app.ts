@@ -72,6 +72,7 @@ import { venueReportingMigrationVersion } from './venue-reporting-service.js';
 import { adminMcpRoutes, type AdminMcpResourceMetadataOptions } from './admin-mcp-routes.js';
 import type { AdminMcpAuthVerifier } from './admin-mcp-dispatch.js';
 import type { AdminMcpReadToolName } from './admin-mcp-contract.js';
+import { adminMcpImplementedReadTools } from './admin-mcp-read-model.js';
 import type { AdminMcpCampaignStatusPolicy } from './admin-mcp-pg-read-adapter.js';
 import {
   registerWebsiteReportingRoutes,
@@ -118,7 +119,8 @@ export const retireComboJinggongAndAddWujingMigrationVersion =
   '0078_retire_combo_jinggong_and_add_wujing.sql';
 export const wujingInJinggongMigrationVersion = '0079_wujing_in_jinggong_stats_and_badges.sql';
 export const adminMcpOidcResolverMigrationVersion = '0080_admin_mcp_oidc_principal_resolver.sql';
-export const maximumMigrationVersion = adminMcpOidcResolverMigrationVersion;
+export const adminMcpPhase1ReadFacadeMigrationVersion = '0081_admin_mcp_phase1_read_facade.sql';
+export const maximumMigrationVersion = adminMcpPhase1ReadFacadeMigrationVersion;
 const isBadgeOrProfileSchema = (version: string | null) =>
   version === practiceBadgeReceiptsMigrationVersion ||
   version === lineProfileChangeOnlyMigrationVersion ||
@@ -134,6 +136,7 @@ const isBadgeOrProfileSchema = (version: string | null) =>
   version === websiteLearnerRecordsMigrationVersion ||
   version === retireComboJinggongAndAddWujingMigrationVersion ||
   version === wujingInJinggongMigrationVersion ||
+  version === adminMcpOidcResolverMigrationVersion ||
   version === maximumMigrationVersion;
 const telegramLearnerReviewMigrationVersion = '0059_telegram_learner_review.sql';
 const defaultOffMigrationVersions = new Set([
@@ -170,6 +173,7 @@ const defaultOffMigrationVersions = new Set([
   websiteLearnerRecordsMigrationVersion,
   retireComboJinggongAndAddWujingMigrationVersion,
   wujingInJinggongMigrationVersion,
+  adminMcpOidcResolverMigrationVersion,
   maximumMigrationVersion
 ]);
 // HTTP error classes can inherit status/message data (unlike log diagnostics,
@@ -746,7 +750,7 @@ export const buildApp = ({
       pool,
       verifier: adminMcp.verifier,
       allowedOrigins: adminMcp.allowedOrigins ?? ['https://checkin.baiyinqigong.org'],
-      enabledTools: adminMcp.enabledTools ?? ['guidance_list', 'guidance_get', 'venues_list'],
+      enabledTools: adminMcp.enabledTools ?? adminMcpImplementedReadTools,
       campaignStatus:
         adminMcp.campaignStatus ?? ((campaign) => (campaign.isActive ? 'published' : 'archived')),
       ...(adminMcp.resourceMetadata ? { resourceMetadata: adminMcp.resourceMetadata } : {})

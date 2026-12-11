@@ -233,6 +233,29 @@ const learner = z
   .object({ learnerId: uuid, displayName: text(120), regionId: uuid })
   .strict()
   .readonly();
+const application = z
+  .object({
+    applicationId: uuid,
+    regionId: uuid,
+    displayName: text(120),
+    status: z.literal('pending'),
+    submittedAt: timestamp
+  })
+  .strict()
+  .readonly();
+const invite = z
+  .object({
+    inviteId: uuid,
+    regionId: uuid,
+    channel,
+    status: inviteStatus,
+    expiresAt: timestamp,
+    usedCount: count,
+    maxUses: count
+  })
+  .strict()
+  .refine((value) => value.usedCount <= value.maxUses)
+  .readonly();
 const guidance = z
   .object({
     campaignId: uuid,
@@ -249,6 +272,28 @@ const venue = z
   .object({ venueId: uuid, regionId: uuid, name: text(120), active: z.boolean() })
   .strict()
   .readonly();
+const attendance = z
+  .object({
+    attendanceId: uuid,
+    learnerId: uuid,
+    venueId: uuid,
+    regionId: uuid,
+    date,
+    method: attendanceMethod
+  })
+  .strict()
+  .readonly();
+const audit = z
+  .object({
+    auditId: uuid,
+    targetId: uuid,
+    regionId: uuid,
+    occurredAt: timestamp,
+    action: z.enum(['read', 'create', 'update', 'revoke', 'delete']),
+    outcome: z.enum(['succeeded', 'denied', 'failed'])
+  })
+  .strict()
+  .readonly();
 const guidanceEntry = z
   .object({
     date,
@@ -262,15 +307,45 @@ const guidanceEntry = z
   })
   .strict()
   .readonly();
-/** Shared row schemas for the trusted backend boundary and public result validation. */
-export const adminMcpReadRowSchemas = Object.freeze({
-  campaign: guidance,
-  entry: guidanceEntry,
-  venue
-});
 const rows = <Schema extends z.ZodType>(schema: Schema) =>
   z.array(schema).max(adminMcpLimits.maximumRows).readonly();
 const summary = { ...regionalRange, basis: z.literal('all_matching_records') };
+const dashboardSummary = z
+  .object({
+    ...summary,
+    learnerCount: count,
+    pendingApplicationCount: count,
+    attendanceCount: count,
+    practiceCheckinCount: count.optional(),
+    practiceMinutesTotal: count.optional()
+  })
+  .strict()
+  .refine(validRange)
+  .readonly();
+const attendanceSummary = z
+  .object({
+    ...summary,
+    venueId: uuid.nullable(),
+    attendanceCount: count,
+    learnerCount: count,
+    attendanceDays: count
+  })
+  .strict()
+  .refine(validRange)
+  .readonly();
+/** Shared row and summary schemas for the trusted backend boundary and public result validation. */
+export const adminMcpReadRowSchemas = Object.freeze({
+  dashboardSummary,
+  learner,
+  application,
+  invite,
+  campaign: guidance,
+  entry: guidanceEntry,
+  venue,
+  attendance,
+  attendanceSummary,
+  audit
+});
 const outputs = {
   admin_get_capabilities: z
     .object({
@@ -283,56 +358,18 @@ const outputs = {
     })
     .strict()
     .readonly(),
-  dashboard_get_summary: z
-    .object({
-      ...summary,
-      learnerCount: count,
-      pendingApplicationCount: count,
-      attendanceCount: count
-    })
-    .strict()
-    .refine(validRange)
-    .readonly(),
+  dashboard_get_summary: dashboardSummary,
   learners_search: z
     .object({ items: rows(learner) })
     .strict()
     .readonly(),
   learners_get: learner,
   applications_list: z
-    .object({
-      items: rows(
-        z
-          .object({
-            applicationId: uuid,
-            regionId: uuid,
-            displayName: text(120),
-            status: z.literal('pending'),
-            submittedAt: timestamp
-          })
-          .strict()
-          .readonly()
-      )
-    })
+    .object({ items: rows(application) })
     .strict()
     .readonly(),
   invites_list: z
-    .object({
-      items: rows(
-        z
-          .object({
-            inviteId: uuid,
-            regionId: uuid,
-            channel,
-            status: inviteStatus,
-            expiresAt: timestamp,
-            usedCount: count,
-            maxUses: count
-          })
-          .strict()
-          .refine((value) => value.usedCount <= value.maxUses)
-          .readonly()
-      )
-    })
+    .object({ items: rows(invite) })
     .strict()
     .readonly(),
   guidance_list: z
@@ -351,50 +388,12 @@ const outputs = {
     .strict()
     .readonly(),
   attendance_search: z
-    .object({
-      items: rows(
-        z
-          .object({
-            attendanceId: uuid,
-            learnerId: uuid,
-            venueId: uuid,
-            regionId: uuid,
-            date,
-            method: attendanceMethod
-          })
-          .strict()
-          .readonly()
-      )
-    })
+    .object({ items: rows(attendance) })
     .strict()
     .readonly(),
-  attendance_get_summary: z
-    .object({
-      ...summary,
-      venueId: uuid.nullable(),
-      attendanceCount: count,
-      learnerCount: count,
-      attendanceDays: count
-    })
-    .strict()
-    .refine(validRange)
-    .readonly(),
+  attendance_get_summary: attendanceSummary,
   audit_search: z
-    .object({
-      items: rows(
-        z
-          .object({
-            auditId: uuid,
-            targetId: uuid,
-            regionId: uuid,
-            occurredAt: timestamp,
-            action: z.enum(['read', 'create', 'update', 'revoke', 'delete']),
-            outcome: z.enum(['succeeded', 'denied', 'failed'])
-          })
-          .strict()
-          .readonly()
-      )
-    })
+    .object({ items: rows(audit) })
     .strict()
     .readonly()
 } as const;

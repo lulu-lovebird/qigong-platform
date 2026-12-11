@@ -5,7 +5,9 @@ import {
   adminMcpReadMaximumLimit,
   buildAdminMcpReadQuery,
   decodeAdminMcpReadPage,
+  isPaginatedAdminMcpReadQuery,
   parseAdminMcpReadRequest,
+  type AdminMcpPaginatedReadQuery,
   type AdminMcpReadBinding,
   type AdminMcpReadQuery
 } from '../src/admin-mcp-read-model.js';
@@ -33,11 +35,19 @@ const get = { tool: 'guidance_get', arguments: { campaignId: id, ...pagination }
 const venues = { tool: 'venues_list', arguments: { regionId, ...pagination } };
 const query = (input: unknown, identity: AdminMcpReadBinding = binding) =>
   buildAdminMcpReadQuery(parseAdminMcpReadRequest(input), identity);
+const paginatedQuery = (
+  input: unknown,
+  identity: AdminMcpReadBinding = binding
+): AdminMcpPaginatedReadQuery => {
+  const built = query(input, identity);
+  if (!isPaginatedAdminMcpReadQuery(built)) throw new Error('expected paginated query');
+  return built;
+};
 const decode = (input: unknown, selected: AdminMcpReadQuery) =>
   decodeAdminMcpReadPage(input, selected, binding);
-const listQuery = query(list);
-const getQuery = query(get);
-const venueQuery = query(venues);
+const listQuery = paginatedQuery(list);
+const getQuery = paginatedQuery(get);
+const venueQuery = paginatedQuery(venues);
 
 afterEach(() => {
   vi.useRealTimers();
@@ -50,7 +60,7 @@ describe('canonical strict read inputs and authenticated cursors', () => {
     expect(Object.isFrozen(parseAdminMcpReadRequest(list))).toBe(true);
     expect(listQuery).toEqual({ operation: 'guidance_list', ...range, after: null, fetchLimit: 2 });
     expect(
-      query({ ...list, arguments: { ...list.arguments, limit: adminMcpReadMaximumLimit } })
+      paginatedQuery({ ...list, arguments: { ...list.arguments, limit: adminMcpReadMaximumLimit } })
         .fetchLimit
     ).toBe(51);
     expect(query(get)).toMatchObject({ campaignId: id });
@@ -104,7 +114,7 @@ describe('canonical strict read inputs and authenticated cursors', () => {
     const cursor = page.nextCursor;
     expect(cursor).toBeTypeOf('string');
     expect(cursor?.length).toBeLessThanOrEqual(256);
-    expect(query({ ...list, arguments: { ...list.arguments, cursor } }).after).toBe(id);
+    expect(paginatedQuery({ ...list, arguments: { ...list.arguments, cursor } }).after).toBe(id);
     for (const input of [
       { ...get, arguments: { ...get.arguments, cursor } },
       { ...venues, arguments: { ...venues.arguments, cursor } },
@@ -131,7 +141,7 @@ describe('canonical strict read inputs and authenticated cursors', () => {
       getQuery
     );
     expect(
-      query({ ...get, arguments: { ...get.arguments, cursor: getPage.nextCursor } }).after
+      paginatedQuery({ ...get, arguments: { ...get.arguments, cursor: getPage.nextCursor } }).after
     ).toBe('2026-11-01');
     expect(() =>
       query({
@@ -141,7 +151,10 @@ describe('canonical strict read inputs and authenticated cursors', () => {
     ).toThrow();
     const venuePage = decode({ items: [venue(), venue(secondId)] }, venueQuery);
     expect(
-      query({ ...venues, arguments: { ...venues.arguments, cursor: venuePage.nextCursor } }).after
+      paginatedQuery({
+        ...venues,
+        arguments: { ...venues.arguments, cursor: venuePage.nextCursor }
+      }).after
     ).toBe(id);
     expect(() =>
       query({
@@ -162,7 +175,7 @@ describe('canonical strict read inputs and authenticated cursors', () => {
     const payload = JSON.parse(bytes.subarray(32).toString('utf8')) as Record<string, unknown>;
     expect(payload.e).toBe(issued + ttl);
     vi.setSystemTime(issued + ttl - 1);
-    expect(query(next).after).toBe(id);
+    expect(paginatedQuery(next).after).toBe(id);
     vi.setSystemTime(issued + ttl);
     expect(() => query(next)).toThrow('invalid_request');
     vi.setSystemTime(issued - 1);
@@ -185,7 +198,7 @@ describe('canonical strict read inputs and authenticated cursors', () => {
       original
     ).nextCursor;
     expect(
-      query(
+      paginatedQuery(
         { ...list, arguments: { ...list.arguments, cursor } },
         { ...original, principalId: principalId.toUpperCase() }
       ).after
@@ -204,7 +217,7 @@ describe('canonical strict read inputs and authenticated cursors', () => {
       selected
     ).nextCursor;
     expect(
-      query({
+      paginatedQuery({
         ...original,
         arguments: { ...original.arguments, timezone: 'america/new_york', cursor }
       }).after
@@ -223,7 +236,10 @@ describe('allowlisted read mapping and honest pagination', () => {
     const page = decode({ items: [campaign(), campaign(secondId)], token: 'secret' }, listQuery);
     expect(page.data).toEqual({ items: [campaign()] });
     expect(page.truncated).toBe(true);
-    const next = query({ ...list, arguments: { ...list.arguments, cursor: page.nextCursor } });
+    const next = paginatedQuery({
+      ...list,
+      arguments: { ...list.arguments, cursor: page.nextCursor }
+    });
     expect(next.after).toBe(id);
     expect(decode({ items: [campaign(secondId)] }, next)).toEqual({
       data: { items: [campaign(secondId)] },
@@ -246,7 +262,10 @@ describe('allowlisted read mapping and honest pagination', () => {
       getQuery
     );
     expect(page.data).toEqual({ campaign: campaign(), entries: [{ ...entry(), content }] });
-    const next = query({ ...get, arguments: { ...get.arguments, cursor: page.nextCursor } });
+    const next = paginatedQuery({
+      ...get,
+      arguments: { ...get.arguments, cursor: page.nextCursor }
+    });
     expect(next.after).toBe('2026-11-01');
     expect(decode({ campaign: campaign(), entries: [entry('2026-11-02')] }, next).truncated).toBe(
       false
@@ -349,5 +368,70 @@ describe('allowlisted read mapping and honest pagination', () => {
     });
     expect(() => decode({ items: huge }, listQuery)).toThrow('invalid_read_result');
     expect(read).toBe(false);
+  });
+
+  it('supports non-paginated summaries/entities and binds cursors to search/invite/attendance/audit selectors', () => {
+    const summaryQuery = query({
+      tool: 'dashboard_get_summary',
+      arguments: { regionId, ...range }
+    });
+    expect(
+      decode(
+        {
+          regionId,
+          ...range,
+          basis: 'all_matching_records',
+          learnerCount: 5,
+          pendingApplicationCount: 1,
+          attendanceCount: 2,
+          practiceCheckinCount: 8,
+          practiceMinutesTotal: 96,
+          extraSecret: 'strip-me'
+        },
+        summaryQuery
+      )
+    ).toEqual({
+      data: {
+        regionId,
+        ...range,
+        basis: 'all_matching_records',
+        learnerCount: 5,
+        pendingApplicationCount: 1,
+        attendanceCount: 2,
+        practiceCheckinCount: 8,
+        practiceMinutesTotal: 96
+      },
+      truncated: false,
+      nextCursor: null
+    });
+
+    const searchQuery = query({
+      tool: 'learners_search',
+      arguments: { regionId, query: '王', ...pagination }
+    });
+    const searchPage = decode(
+      {
+        items: [
+          { learnerId: id, displayName: '王一', regionId, email: 'strip@example.invalid' },
+          { learnerId: secondId, displayName: '王二', regionId }
+        ]
+      },
+      searchQuery
+    );
+    expect(searchPage.truncated).toBe(true);
+    expect(searchPage.nextCursor).not.toBeNull();
+    // Cursor bound to query '王' must not work for query '李'.
+    expect(() =>
+      query({
+        tool: 'learners_search',
+        arguments: { regionId, query: '李', limit: 1, cursor: searchPage.nextCursor }
+      })
+    ).toThrow('invalid_request');
+    expect(
+      query({
+        tool: 'learners_search',
+        arguments: { regionId, query: '王', limit: 1, cursor: searchPage.nextCursor }
+      })
+    ).toMatchObject({ after: id });
   });
 });
