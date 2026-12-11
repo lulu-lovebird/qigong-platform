@@ -292,7 +292,7 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
        FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
        WHERE n.nspname='admin' AND p.proname LIKE 'mcp_read_%'`
     );
-    expect(result.rows).toHaveLength(13);
+    expect(result.rows).toHaveLength(14);
     for (const row of result.rows)
       expect(row).toMatchObject({
         prosecdef: true,
@@ -718,7 +718,7 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
        FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
        WHERE n.nspname='admin' AND p.proname LIKE 'mcp_op_%'`
     );
-    expect(opAcls.rows).toHaveLength(5);
+    expect(opAcls.rows).toHaveLength(6);
     for (const row of opAcls.rows) {
       expect(row).toMatchObject({
         prosecdef: true,
@@ -1021,10 +1021,12 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
       [superPrincipal, webSessionToken]
     );
 
-    // Ensure an allowed operational invite region ('sg-general') exists
+    // Ensure an allowed operational invite region ('sg-general') exists under the active country region
     const sgRegionRes = await pool.query<{ id: string }>(
-      `INSERT INTO core.regions(code, region_type, name_zh_tw, name_en, active)
-       VALUES ('sg-general', 'operational', '新加坡', 'Singapore', TRUE)
+      `INSERT INTO core.regions(parent_region_id, code, region_type, name_zh_tw, name_en, active)
+       SELECT id, 'sg-general', 'operational', '新加坡', 'Singapore', TRUE
+       FROM core.regions
+       WHERE code = 'mcp-country'
        ON CONFLICT (code) DO UPDATE SET active = TRUE
        RETURNING id`
     );
