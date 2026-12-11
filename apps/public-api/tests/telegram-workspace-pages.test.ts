@@ -103,6 +103,7 @@ interface Badge {
   kind: string;
   configured: boolean;
   threshold: number;
+  methodCodes?: readonly string[];
   awards: ReadonlyArray<{ period: string; earnedAt: string; revoked: boolean }>;
 }
 interface Entry {
@@ -356,7 +357,7 @@ describe('Telegram workspace generated scripts and unsaved private drafts', () =
       (['zh_TW', 'zh_CN', 'en'] as const).map((locale) => ({ channel, locale }))
     )
   )(
-    'renders $channel/$locale alias and original version name as literal text',
+    'renders $channel/$locale badge names as literal text without legacy alias or rule version notices',
     async ({ channel, locale }) => {
       const alias = '大雁功｜雁歸太和 <script>literal</script>';
       const f = fixture('achievements', {
@@ -396,10 +397,88 @@ describe('Telegram workspace generated scripts and unsaved private drafts', () =
       await tick();
       const text = f.texts(f.get('badges'));
       expect(text).toContain(alias);
-      expect(text).toContain('Dayan · 100 days');
       expect(text).toContain('streak_3 · v7');
       expect(text).toContain('Published name 原文 <literal>');
+      for (const omitted of [
+        'Dayan · 100 days',
+        '僅為舊版顯示別名',
+        '仅为旧版显示别名',
+        'Display alias only',
+        '規則版本',
+        '规则版本',
+        'Rule version',
+        '此功法群',
+        'method group'
+      ]) {
+        expect(text).not.toContain(omitted);
+      }
       expect(f.get('badges').children).toHaveLength(3);
+    }
+  );
+  it.each(
+    (['telegram', 'line', 'whatsapp'] as const).flatMap((channel) =>
+      (['zh_TW', 'zh_CN', 'en'] as const).map((locale) => ({ channel, locale }))
+    )
+  )(
+    'renders named method and combo badge descriptions and omits retired combo_jinggong_7 for $channel/$locale',
+    async ({ channel, locale }) => {
+      const f = fixture('achievements', {
+        ...(channel === 'telegram' ? {} : { channel }),
+        locale,
+        badges: [
+          {
+            code: 'method_dayan_7',
+            name: 'Dayan · 7 days',
+            displayName: '大雁功｜雁行入雲',
+            kind: 'method',
+            configured: true,
+            threshold: 7,
+            methodCodes: ['dayan_chu', 'dayan_gao'],
+            ruleVersion: 1,
+            awards: []
+          },
+          {
+            code: 'combo_dayan_7',
+            name: 'Dayan · complete set',
+            displayName: '大雁雙修',
+            kind: 'combo',
+            configured: true,
+            threshold: 1,
+            methodCodes: ['dayan_chu', 'dayan_gao'],
+            ruleVersion: 1,
+            awards: []
+          },
+          {
+            code: 'combo_jinggong_7',
+            name: 'Quiet practice · complete set',
+            displayName: '靜功雙法',
+            kind: 'combo',
+            configured: true,
+            threshold: 1,
+            methodCodes: ['jinggong_zhoutian', 'jinggong_qixing', 'jinggong_songjing'],
+            ruleVersion: 1,
+            awards: []
+          }
+        ]
+      });
+      await tick();
+      const text = f.texts(f.get('badges'));
+      const cards = f.get('badges').children;
+      expect(cards.map((c) => c.dataset.badgeCode)).toEqual(['method_dayan_7', 'combo_dayan_7']);
+      expect(text).not.toContain('靜功雙法');
+      expect(text).not.toContain('靜功雙修');
+      expect(text).not.toContain('此功法群');
+      expect(text).not.toContain('method group');
+      if (locale === 'en') {
+        expect(text).toContain('Cumulative Dayan practice · 7 days');
+        expect(text).toContain('Complete Dayan 1, Dayan 2 on the same day, once per year.');
+      } else if (locale === 'zh_CN') {
+        expect(text).toContain('累计修练「Dayan」7 天');
+        expect(text).toContain('同日完成Dayan 1、Dayan 2，每年可获得一次。');
+      } else {
+        expect(text).toContain('累計修練「Dayan」7 天');
+        expect(text).toContain('同日完成Dayan 1、Dayan 2，每年可獲得一次。');
+      }
     }
   );
   it.each(['zh_TW', 'zh_CN', 'en'] as const)(
@@ -801,7 +880,7 @@ describe('Telegram workspace generated scripts and unsaved private drafts', () =
     ['whatsapp', 'zh_TW'],
     ['whatsapp', 'en']
   ] as const)(
-    'renders all 49 legacy icons independently of award status for %s/%s',
+    'renders all 48 active legacy icons independently of award status for %s/%s (omitting combo_jinggong_7)',
     async (channel, locale) => {
       const badges: Badge[] = Object.keys(badgeIcons).map((code, index) => ({
         code,
@@ -819,6 +898,7 @@ describe('Telegram workspace generated scripts and unsaved private drafts', () =
               ? [{ period: '2026', earnedAt: '2026-10-01T00:00:00Z', revoked: true }]
               : []
       }));
+      const expectedBadges = badges.filter((badge) => badge.code !== 'combo_jinggong_7');
       const before = structuredClone(badges);
       const f = fixture('achievements', {
         locale,
@@ -827,9 +907,9 @@ describe('Telegram workspace generated scripts and unsaved private drafts', () =
       });
       await tick();
       const cards = f.get('badges').children;
-      expect(cards).toHaveLength(49);
+      expect(cards).toHaveLength(48);
       for (const [index, card] of cards.entries()) {
-        const badge = badges[index]!,
+        const badge = expectedBadges[index]!,
           earned = badge.awards.some((a) => !a.revoked),
           heading = card.children[0]!,
           icon = heading.children[0]!;

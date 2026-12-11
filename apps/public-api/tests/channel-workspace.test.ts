@@ -414,7 +414,8 @@ suite('LINE workspace HTTP and private summaries', () => {
     const legacy = await post('/line/workspace/report', { view: 'achievements', locale: 'zh_CN' });
     expect(legacy.statusCode).toBe(200);
     const data = legacy.json<{ badges: { code: string; name: string; displayName?: string }[] }>();
-    expect(data.badges.filter((b) => b.displayName)).toHaveLength(49);
+    expect(data.badges.filter((b) => b.displayName)).toHaveLength(48);
+    expect(data.badges.some((b) => b.code === 'combo_jinggong_7')).toBe(false);
     expect(data.badges.find((b) => b.code === 'method_dayan_100')).toMatchObject({
       name: '大雁功 100 天',
       displayName: '大雁功｜雁归太和'

@@ -224,13 +224,14 @@ suite('WhatsApp cookie sessions at the HTTP boundary', () => {
       401
     );
   });
-  it('shows all49 legacy display aliases only through the authenticated WhatsApp achievement reader', async () => {
+  it('shows all 48 active legacy display aliases only through the authenticated WhatsApp achievement reader', async () => {
     const browser = await login();
     for (const locale of ['zh_TW', 'zh_CN', 'en']) {
       const r = await post('/whatsapp/workspace/report', { view: 'achievements', locale }, browser);
       expect(r.statusCode).toBe(200);
       const data = r.json<{ badges: { code: string; name: string; displayName?: string }[] }>();
-      expect(data.badges.filter((b) => b.displayName)).toHaveLength(49);
+      expect(data.badges.filter((b) => b.displayName)).toHaveLength(48);
+      expect(data.badges.some((b) => b.code === 'combo_jinggong_7')).toBe(false);
       const badge = data.badges.find((b) => b.code === 'method_dayan_100');
       expect(badge?.displayName).toBe(locale === 'zh_CN' ? '大雁功｜雁归太和' : '大雁功｜雁歸太和');
       expect(badge?.name).toBe(locale === 'en' ? 'Dayan · 100 days' : '大雁功 100 天');

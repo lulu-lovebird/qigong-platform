@@ -167,7 +167,7 @@ suite('LINE full learner workspace and private summary', () => {
   it('provides own metrics, typed methods, achievements, month history and masked region rankings', async () => {
     for (const view of ['profile', 'methods', 'history', 'leaderboard', 'achievements'])
       expect(await report(view)).toBeTruthy();
-    expect((await report('achievements')).badges).toHaveLength(49);
+    expect((await report('achievements')).badges).toHaveLength(48);
     await expect(report('profile', 'U' + 'f'.repeat(32))).rejects.toThrow(
       'practice identity unavailable'
     );
@@ -339,7 +339,7 @@ suite('LINE full learner workspace and private summary', () => {
           ['whatsapp', credential, 'achievements', 'en']
         )
       ).rows[0]!.data.badges
-    ).toHaveLength(49);
+    ).toHaveLength(48);
     expect(
       (await query('SELECT * FROM ops.claim_channel_practice_receipts($1,3)', ['whatsapp'], true))
         .rowCount
