@@ -116,7 +116,8 @@ export const editablePrivacyPolicyMigrationVersion = '0076_editable_privacy_poli
 export const websiteLearnerRecordsMigrationVersion = '0077_website_learner_records.sql';
 export const retireComboJinggongAndAddWujingMigrationVersion =
   '0078_retire_combo_jinggong_and_add_wujing.sql';
-export const maximumMigrationVersion = retireComboJinggongAndAddWujingMigrationVersion;
+export const wujingInJinggongMigrationVersion = '0079_wujing_in_jinggong_stats_and_badges.sql';
+export const maximumMigrationVersion = wujingInJinggongMigrationVersion;
 const isBadgeOrProfileSchema = (version: string | null) =>
   version === practiceBadgeReceiptsMigrationVersion ||
   version === lineProfileChangeOnlyMigrationVersion ||
@@ -130,6 +131,7 @@ const isBadgeOrProfileSchema = (version: string | null) =>
   version === adminLearnerDirectoryMigrationVersion ||
   version === editablePrivacyPolicyMigrationVersion ||
   version === websiteLearnerRecordsMigrationVersion ||
+  version === retireComboJinggongAndAddWujingMigrationVersion ||
   version === maximumMigrationVersion;
 const telegramLearnerReviewMigrationVersion = '0059_telegram_learner_review.sql';
 const defaultOffMigrationVersions = new Set([

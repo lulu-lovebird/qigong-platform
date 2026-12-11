@@ -95,7 +95,7 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
     pool = database.pool;
     dispose = () => database.dispose();
     const first = await runMigrations(pool, directory);
-    expect(first.applied.at(-1)).toBe('0078_retire_combo_jinggong_and_add_wujing.sql');
+    expect(first.applied.at(-1)).toBe('0079_wujing_in_jinggong_stats_and_badges.sql');
     expect(first.applied).toContain('0064_admin_mcp_read_facade.sql');
     expect((await runMigrations(pool, directory)).applied).toEqual([]);
     const regions = await pool.query<{ id: string }>(

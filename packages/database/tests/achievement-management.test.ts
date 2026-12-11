@@ -628,4 +628,78 @@ suite('Draft-only global achievement management without award mutation', () => {
     expect(await pending).toBe(false);
     expect((await root.query('SELECT id FROM admin.achievement_config_drafts')).rows).toEqual([]);
   });
+  it('matches preview and evaluation for whole-group wujing_shenghua rollup while rejecting subset configurations', async () => {
+    const p = (
+      await root.query<{ id: string }>(
+        "INSERT INTO identity.people(preferred_name,practice_timezone) VALUES('Wujing preview learner','UTC') RETURNING id"
+      )
+    ).rows[0]!.id;
+    const ident = (
+      await root.query<{ id: string }>(
+        "INSERT INTO identity.platform_identities(person_id,platform,external_subject_id,verified_at) VALUES($1,'telegram','wujing-preview-user',clock_timestamp()-INTERVAL '1 day') RETURNING id",
+        [p]
+      )
+    ).rows[0]!.id;
+    const assignment = (
+      await root.query<{ id: string }>(
+        "INSERT INTO core.person_region_assignments(person_id,region_id,assignment_type,valid_from) VALUES($1,$2,'primary',CURRENT_DATE-30) RETURNING id",
+        [p, region]
+      )
+    ).rows[0]!.id;
+    await root.query(
+      "INSERT INTO identity.person_interaction_channels(person_id,platform_identity_id,activation_source,valid_from) VALUES($1,$2,'onboarding',clock_timestamp()-INTERVAL '1 day')",
+      [p, ident]
+    );
+    for (const offset of [0, 1]) {
+      const checkin = (
+        await root.query<{ id: string }>(
+          "INSERT INTO core.checkins(person_id,submitted_via_identity_id,practice_date,practice_timezone,entry_kind,region_assignment_id,created_at) VALUES($1,$2,$3::date+$4::integer,'UTC','regular',$5,($3::date+$4::integer)+TIME '06:00') RETURNING id",
+          [p, ident, effective, offset, assignment]
+        )
+      ).rows[0]!.id;
+      await root.query(
+        "INSERT INTO core.checkin_method_selections(checkin_id,practice_method_id) SELECT $1,id FROM core.practice_methods WHERE code='wujing_shenghua'",
+        [checkin]
+      );
+    }
+
+    const wholeGroupDraft = await save(
+      'super',
+      null,
+      0,
+      {
+        ...config(2),
+        methodCodes: ['jinggong_zhoutian', 'jinggong_qixing', 'jinggong_songjing']
+      },
+      'rule',
+      'method_jinggong_7'
+    );
+    const wholeGroupPreview = (
+      await invoke<{ data: Preview }>(
+        'super',
+        'SELECT admin.compute_achievement_config_preview($1,1) data',
+        [wholeGroupDraft.id]
+      )
+    ).rows[0]!.data;
+    expect(wholeGroupPreview.counts.qualifyingAsOf).toBe(1);
+    expect(wholeGroupPreview.counts.additionalQualifying).toBe(1);
+
+    const subsetDraft = await save(
+      'super',
+      wholeGroupDraft.id,
+      1,
+      { ...config(2), methodCodes: ['jinggong_zhoutian'] },
+      'rule',
+      'method_jinggong_7'
+    );
+    const subsetPreview = (
+      await invoke<{ data: Preview }>(
+        'super',
+        'SELECT admin.compute_achievement_config_preview($1,2) data',
+        [subsetDraft.id]
+      )
+    ).rows[0]!.data;
+    expect(subsetPreview.counts.qualifyingAsOf).toBe(0);
+    expect(subsetPreview.counts.additionalQualifying).toBe(0);
+  });
 });

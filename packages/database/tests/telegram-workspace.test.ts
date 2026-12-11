@@ -620,4 +620,62 @@ suite('Telegram learner workspace, private summaries and reconciled achievements
     ).toBe(1);
     await expect(runtime.query('SELECT * FROM core.retired_practice_badges')).rejects.toThrow();
   });
+  it('rolls wujing_shenghua into jinggong method_jinggong_* badges and method-analysis mix while keeping check-in position standalone', async () => {
+    for (const offset of [-6, -5, -4, -3]) await seed(offset, ['wujing_shenghua']);
+    for (const offset of [-2, -1]) await seed(offset, ['jinggong_zhoutian']);
+    await seed(0, ['wujing_shenghua', 'jinggong_qixing']);
+
+    const enMix = await report<{ mix: Array<{ code: string; name: string; days: number }> }>(
+      'methods'
+    );
+    expect(enMix.mix).toEqual([{ code: 'jinggong', name: 'Quiet Practice', days: 7 }]);
+
+    const zhMix = (
+      await query<{ data: { mix: Array<{ code: string; name: string; days: number }> } }>(
+        "SELECT platform.telegram_workspace_report($1,'methods','zh_TW') data",
+        [token]
+      )
+    ).rows[0]!.data;
+    expect(zhMix.mix).toEqual([{ code: 'jinggong', name: '靜功', days: 7 }]);
+
+    await query('SELECT ops.reconcile_practice_badges(20)', [], true);
+    const legacyBadges = await report<Profile & { badges: Badge[] }>('achievements');
+    expect(
+      legacyBadges.badges
+        .find((b) => b.code === 'method_jinggong_7')
+        ?.awards.some((a) => !a.revoked)
+    ).toBe(true);
+
+    // Also verify versioned evaluator recognizes wujing_shenghua only for whole-group jinggong rules,
+    // never for partial-leaf subsets.
+    const versionedQualifies = (
+      await pool.query<{ q: boolean }>(
+        "SELECT core._achievement_period_qualifies($1,'method',ARRAY['jinggong_zhoutian','jinggong_qixing','jinggong_songjing'],false,false,7,null,null,'lifetime',clock_timestamp()) q",
+        [person]
+      )
+    ).rows[0]!.q;
+    expect(versionedQualifies).toBe(true);
+    const partialQualifies = (
+      await pool.query<{ q: boolean }>(
+        "SELECT core._achievement_period_qualifies($1,'method',ARRAY['jinggong_zhoutian'],false,false,7,null,null,'lifetime',clock_timestamp()) q",
+        [person]
+      )
+    ).rows[0]!.q;
+    expect(partialQualifies).toBe(false);
+    await expect(
+      runtime.query("SELECT core._achievement_method_any_match($1,ARRAY['dayan_chu'],true)", [
+        randomUUID()
+      ])
+    ).rejects.toThrow();
+
+    const profile = await report<{ methods: Array<{ code: string; groupCode: string }> }>(
+      'profile'
+    );
+    expect(profile.methods.find((m) => m.code === 'wujing_shenghua')?.groupCode).toBe(
+      'wujing_shenghua'
+    );
+    await expect(
+      runtime.query('SELECT * FROM core.practice_method_group_rollups')
+    ).rejects.toThrow();
+  });
 });
