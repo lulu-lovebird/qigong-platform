@@ -31,7 +31,8 @@ export type AdminPage =
   | 'attendance'
   | 'venueWeekendAttendance'
   | 'venueLearnerAttendance'
-  | 'guidance';
+  | 'guidance'
+  | 'mcpOperations';
 
 const nfcNavLabels: Record<AdminLocale, Record<string, string>> = {
   zh_TW: {
@@ -44,7 +45,9 @@ const nfcNavLabels: Record<AdminLocale, Record<string, string>> = {
     venueWeekendAttendance: '團練場出席管理 · 週末出席報表',
     venueLearnerAttendance: '團練場出席管理 · 學員出席歷程',
     navGuidance: '練功指引管理',
-    guidance: '練功指引管理'
+    guidance: '練功指引管理',
+    navMcpOperations: 'MCP 操作核准',
+    mcpOperations: 'MCP 操作核准'
   },
   zh_CN: {
     navFieldSchedule: '团练场出席管理 · 场地设置',
@@ -56,7 +59,9 @@ const nfcNavLabels: Record<AdminLocale, Record<string, string>> = {
     venueWeekendAttendance: '团练场出席管理 · 周末出席报表',
     venueLearnerAttendance: '团练场出席管理 · 学员出席历程',
     navGuidance: '练功指引管理',
-    guidance: '练功指引管理'
+    guidance: '练功指引管理',
+    navMcpOperations: 'MCP 操作核准',
+    mcpOperations: 'MCP 操作核准'
   },
   en: {
     navFieldSchedule: 'Group Practice Attendance · Venues',
@@ -68,7 +73,9 @@ const nfcNavLabels: Record<AdminLocale, Record<string, string>> = {
     venueWeekendAttendance: 'Group Practice Attendance · Weekend Reports',
     venueLearnerAttendance: 'Group Practice Attendance · Learner History',
     navGuidance: 'Practice Guidance Management',
-    guidance: 'Practice Guidance Management'
+    guidance: 'Practice Guidance Management',
+    navMcpOperations: 'MCP Operation Approvals',
+    mcpOperations: 'MCP Operation Approvals'
   }
 };
 
@@ -116,6 +123,11 @@ const navigation: ReadonlyArray<{ page: AdminPage; path: string; label: AdminTex
     page: 'guidance',
     path: '/admin/practice-guidance',
     label: 'navGuidance' as AdminTextKey
+  },
+  {
+    page: 'mcpOperations',
+    path: '/admin/mcp-operations',
+    label: 'navMcpOperations' as AdminTextKey
   }
 ];
 
@@ -138,7 +150,14 @@ const navigationGroups: ReadonlyArray<{
   {
     id: 'settings',
     label: 'navGroupSettings',
-    pages: ['access', 'privacy', 'notifications', 'achievementManagement', 'fieldSchedule']
+    pages: [
+      'access',
+      'privacy',
+      'notifications',
+      'achievementManagement',
+      'fieldSchedule',
+      'mcpOperations'
+    ]
   }
 ];
 const deferredNavigation = (page: AdminPage) =>
@@ -203,7 +222,7 @@ export const renderAdminShell = (
         .flatMap((p) => navigation.filter((item) => item.page === p))
         .filter(
           (item) =>
-            (item.page !== 'access' || canManageAdmins) &&
+            ((item.page !== 'access' && item.page !== 'mcpOperations') || canManageAdmins) &&
             ((item.page !== 'fieldSchedule' && item.page !== 'attendance') ||
               canManageFields ||
               page === 'fieldSchedule' ||

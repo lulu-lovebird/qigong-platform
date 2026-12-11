@@ -120,7 +120,8 @@ export const retireComboJinggongAndAddWujingMigrationVersion =
 export const wujingInJinggongMigrationVersion = '0079_wujing_in_jinggong_stats_and_badges.sql';
 export const adminMcpOidcResolverMigrationVersion = '0080_admin_mcp_oidc_principal_resolver.sql';
 export const adminMcpPhase1ReadFacadeMigrationVersion = '0081_admin_mcp_phase1_read_facade.sql';
-export const maximumMigrationVersion = adminMcpPhase1ReadFacadeMigrationVersion;
+export const adminMcpPhase2OperationsMigrationVersion = '0082_admin_mcp_phase2_operations.sql';
+export const maximumMigrationVersion = adminMcpPhase2OperationsMigrationVersion;
 const isBadgeOrProfileSchema = (version: string | null) =>
   version === practiceBadgeReceiptsMigrationVersion ||
   version === lineProfileChangeOnlyMigrationVersion ||
@@ -137,6 +138,7 @@ const isBadgeOrProfileSchema = (version: string | null) =>
   version === retireComboJinggongAndAddWujingMigrationVersion ||
   version === wujingInJinggongMigrationVersion ||
   version === adminMcpOidcResolverMigrationVersion ||
+  version === adminMcpPhase1ReadFacadeMigrationVersion ||
   version === maximumMigrationVersion;
 const telegramLearnerReviewMigrationVersion = '0059_telegram_learner_review.sql';
 const defaultOffMigrationVersions = new Set([
@@ -174,6 +176,7 @@ const defaultOffMigrationVersions = new Set([
   retireComboJinggongAndAddWujingMigrationVersion,
   wujingInJinggongMigrationVersion,
   adminMcpOidcResolverMigrationVersion,
+  adminMcpPhase1ReadFacadeMigrationVersion,
   maximumMigrationVersion
 ]);
 // HTTP error classes can inherit status/message data (unlike log diagnostics,
@@ -322,6 +325,8 @@ interface AppDependencies {
     enabledTools?: readonly AdminMcpReadToolName[];
     campaignStatus?: AdminMcpCampaignStatusPolicy;
     resourceMetadata?: AdminMcpResourceMetadataOptions;
+    writeEnabled?: boolean;
+    publicOrigin?: string;
   };
   telegramOnboarding?: TelegramOnboardingConfig;
   telegramLearnerReviewEnabled?: boolean;
@@ -753,7 +758,9 @@ export const buildApp = ({
       enabledTools: adminMcp.enabledTools ?? adminMcpImplementedReadTools,
       campaignStatus:
         adminMcp.campaignStatus ?? ((campaign) => (campaign.isActive ? 'published' : 'archived')),
-      ...(adminMcp.resourceMetadata ? { resourceMetadata: adminMcp.resourceMetadata } : {})
+      ...(adminMcp.resourceMetadata ? { resourceMetadata: adminMcp.resourceMetadata } : {}),
+      ...(adminMcp.writeEnabled ? { writeEnabled: true } : {}),
+      ...(adminMcp.publicOrigin ? { publicOrigin: adminMcp.publicOrigin } : {})
     });
   if (telegramOnboarding)
     registerTelegramOnboarding(

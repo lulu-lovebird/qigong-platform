@@ -1,0 +1,448 @@
+/**
+ * Phase 2A controlled write execution service for Admin MCP.
+ * Enforces live super_admin authorization, write scopes, optimistic revision checks,
+ * persistent idempotency, and server-side statement deadlines via qigong_api_runtime.
+ * Developed with ❤️ by Bean, Bird & Badminton Tech Consulting
+ */
+import { withRequestContext } from '@qigong/database';
+import type { Pool } from 'pg';
+import { z } from 'zod';
+import { adminMcpLimits } from './admin-mcp-contract.js';
+import { adminMcpReadContextSchema, type AdminMcpReadContext } from './admin-mcp-dispatch.js';
+import {
+  adminMcpPhase2ScopesFor,
+  canonicalJsonHash,
+  operationTypeRequiredScope,
+  parseAdminMcpPhase2Call,
+  type AdminMcpPhase2ErrorCode,
+  type AdminMcpPhase2Response,
+  type AdminMcpPhase2ToolName
+} from './admin-mcp-write-contract.js';
+
+export interface AdminMcpPhase2ServiceOptions {
+  readonly pool: Pool;
+  /** HTTPS public origin for Web Admin approval links (e.g. https://checkin.baiyinqigong.org). */
+  readonly publicOrigin: string;
+}
+
+const guidanceStateSchema = z
+  .object({
+    campaignId: z.uuid(),
+    revision: z.number().int().min(1),
+    title: z.string(),
+    from: z.iso.date(),
+    until: z.iso.date(),
+    timezone: z.string(),
+    isActive: z.boolean(),
+    entryCount: z.number().int().min(0)
+  })
+  .strict();
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const pgErrorCode = (error: unknown): string | null => {
+  if (typeof error === 'object' && error !== null && 'code' in error) {
+    const code = (error as { code?: unknown }).code;
+    return typeof code === 'string' ? code : null;
+  }
+  return null;
+};
+
+const pgErrorMessage = (error: unknown): string => (error instanceof Error ? error.message : '');
+
+export const createAdminMcpPhase2Service = (options: AdminMcpPhase2ServiceOptions) => {
+  const origin = new URL(options.publicOrigin).origin;
+  const approvalUrlFor = (operationId: string) =>
+    `${origin}/admin/mcp-operations?op=${encodeURIComponent(operationId)}`;
+
+  const decorateOperation = (raw: unknown): Record<string, unknown> => {
+    if (!isRecord(raw) || typeof raw.operationId !== 'string') {
+      throw new Error('invalid_operation_row');
+    }
+    return {
+      ...raw,
+      approvalUrl: approvalUrlFor(raw.operationId)
+    };
+  };
+
+  return Object.freeze({
+    async execute(
+      tool: AdminMcpPhase2ToolName,
+      rawArgs: unknown,
+      rawContext: AdminMcpReadContext
+    ): Promise<AdminMcpPhase2Response> {
+      const parsedCtx = adminMcpReadContextSchema.safeParse(rawContext);
+      const requestId = parsedCtx.success ? parsedCtx.data.requestId : rawContext.requestId;
+      const fail = (code: AdminMcpPhase2ErrorCode): AdminMcpPhase2Response =>
+        Object.freeze({
+          schemaVersion: 1,
+          requestId,
+          ok: false,
+          error: Object.freeze({ code })
+        });
+      const ok = (data: Record<string, unknown>): AdminMcpPhase2Response =>
+        Object.freeze({
+          schemaVersion: 1,
+          requestId,
+          ok: true,
+          data,
+          asOf: new Date().toISOString(),
+          nextCursor: null,
+          truncated: false,
+          warnings: [] as const
+        });
+
+      if (!parsedCtx.success) return fail('permission_denied');
+      const context = parsedCtx.data;
+      const { authorization: auth, signal } = context;
+      if (signal.aborted) return fail('cancelled');
+      if (
+        !auth.principalActive ||
+        !auth.isSuperAdmin ||
+        !auth.clientAuthorized ||
+        Date.parse(auth.expiresAt) <= Date.now()
+      ) {
+        return fail('permission_denied');
+      }
+      const requiredScopes = adminMcpPhase2ScopesFor(tool);
+      if (!requiredScopes.every((scope) => auth.scopes.includes(scope))) {
+        return fail('permission_denied');
+      }
+
+      let call;
+      try {
+        call = parseAdminMcpPhase2Call(tool, rawArgs);
+      } catch {
+        return fail('invalid_request');
+      }
+
+      try {
+        const result = await withRequestContext(
+          options.pool,
+          'qigong_api_runtime',
+          { requestId: context.requestId, principalId: auth.principalId },
+          async (client) => {
+            signal.throwIfAborted();
+            const deadline = Math.max(
+              1,
+              Math.min(adminMcpLimits.timeoutMs, Date.parse(auth.expiresAt) - Date.now())
+            );
+            await client.query(`SELECT set_config('statement_timeout', $1, TRUE)`, [
+              String(deadline)
+            ]);
+
+            switch (call.tool) {
+              case 'regions_list': {
+                const res = await client.query<{ data: unknown }>(
+                  'SELECT admin.mcp_read_regions() AS data'
+                );
+                return ok({ items: res.rows[0]?.data ?? [] });
+              }
+
+              case 'guidance_get_state': {
+                const res = await client.query<{ data: unknown }>(
+                  'SELECT admin.mcp_read_guidance_state($1::uuid) AS data',
+                  [call.arguments.campaignId]
+                );
+                const state = guidanceStateSchema.parse(res.rows[0]?.data);
+                return ok(state);
+              }
+
+              case 'operations_get': {
+                const res = await client.query<{ data: unknown }>(
+                  'SELECT admin.mcp_op_get($1::uuid, $2::text) AS data',
+                  [call.arguments.operationId, auth.clientId]
+                );
+                return ok(decorateOperation(res.rows[0]?.data));
+              }
+
+              case 'guidance_prepare_create': {
+                const args = call.arguments;
+                const payload = {
+                  title: args.title,
+                  from: args.from,
+                  until: args.until,
+                  timezone: args.timezone,
+                  active: args.active,
+                  entries: (args.entries ?? []).map((entry) => ({
+                    date: entry.date,
+                    title: entry.title ?? null,
+                    content: entry.content
+                  }))
+                };
+                const payloadHash = canonicalJsonHash({ type: 'guidance_create', payload });
+                const preview = {
+                  action: 'create_guidance_campaign',
+                  title: payload.title,
+                  from: payload.from,
+                  until: payload.until,
+                  timezone: payload.timezone,
+                  active: payload.active,
+                  entryCount: payload.entries.length,
+                  dates: payload.entries.map((entry) => entry.date)
+                };
+                const res = await client.query<{ data: unknown }>(
+                  `SELECT admin.mcp_op_prepare(
+                    $1::text, $2::text, $3::text, $4::text, $5::uuid, $6::integer,
+                    $7::jsonb, $8::text, $9::jsonb, $10::text, $11::integer
+                  ) AS data`,
+                  [
+                    auth.clientId,
+                    args.idempotencyKey,
+                    'guidance_create',
+                    'practice_guidance_campaign',
+                    null,
+                    null,
+                    JSON.stringify(payload),
+                    payloadHash,
+                    JSON.stringify(preview),
+                    args.reason,
+                    900
+                  ]
+                );
+                return ok(decorateOperation(res.rows[0]?.data));
+              }
+
+              case 'guidance_prepare_update': {
+                const args = call.arguments;
+                const stateRes = await client.query<{ data: unknown }>(
+                  'SELECT admin.mcp_read_guidance_state($1::uuid) AS data',
+                  [args.campaignId]
+                );
+                const current = guidanceStateSchema.parse(stateRes.rows[0]?.data);
+                if (current.revision !== args.expectedRevision) {
+                  return fail('version_conflict');
+                }
+                const nextFrom = args.from ?? current.from;
+                const nextUntil = args.until ?? current.until;
+                const spanDays = (Date.parse(nextUntil) - Date.parse(nextFrom)) / 86_400_000;
+                if (spanDays < 1 || spanDays > 366) {
+                  return fail('invalid_request');
+                }
+                const payload: Record<string, unknown> = {};
+                const changes: Record<string, { before: unknown; after: unknown }> = {};
+                if (args.title !== undefined) {
+                  payload.title = args.title;
+                  changes.title = { before: current.title, after: args.title };
+                }
+                if (args.from !== undefined) {
+                  payload.from = args.from;
+                  changes.from = { before: current.from, after: args.from };
+                }
+                if (args.until !== undefined) {
+                  payload.until = args.until;
+                  changes.until = { before: current.until, after: args.until };
+                }
+                if (args.timezone !== undefined) {
+                  payload.timezone = args.timezone;
+                  changes.timezone = { before: current.timezone, after: args.timezone };
+                }
+                if (args.active !== undefined) {
+                  payload.active = args.active;
+                  changes.active = { before: current.isActive, after: args.active };
+                }
+                const payloadHash = canonicalJsonHash({
+                  type: 'guidance_update',
+                  campaignId: args.campaignId,
+                  expectedRevision: args.expectedRevision,
+                  payload
+                });
+                const preview = {
+                  action: 'update_guidance_campaign',
+                  campaignId: args.campaignId,
+                  campaignTitle: current.title,
+                  expectedRevision: args.expectedRevision,
+                  changes
+                };
+                const res = await client.query<{ data: unknown }>(
+                  `SELECT admin.mcp_op_prepare(
+                    $1::text, $2::text, $3::text, $4::text, $5::uuid, $6::integer,
+                    $7::jsonb, $8::text, $9::jsonb, $10::text, $11::integer
+                  ) AS data`,
+                  [
+                    auth.clientId,
+                    args.idempotencyKey,
+                    'guidance_update',
+                    'practice_guidance_campaign',
+                    args.campaignId,
+                    args.expectedRevision,
+                    JSON.stringify(payload),
+                    payloadHash,
+                    JSON.stringify(preview),
+                    args.reason,
+                    900
+                  ]
+                );
+                return ok(decorateOperation(res.rows[0]?.data));
+              }
+
+              case 'guidance_prepare_import': {
+                const args = call.arguments;
+                const stateRes = await client.query<{ data: unknown }>(
+                  'SELECT admin.mcp_read_guidance_state($1::uuid) AS data',
+                  [args.campaignId]
+                );
+                const current = guidanceStateSchema.parse(stateRes.rows[0]?.data);
+                if (current.revision !== args.expectedRevision) {
+                  return fail('version_conflict');
+                }
+                if (
+                  !args.entries.every(
+                    (entry) => entry.date >= current.from && entry.date < current.until
+                  )
+                ) {
+                  return fail('invalid_request');
+                }
+                const payload = {
+                  overwriteExisting: args.overwriteExisting,
+                  entries: args.entries.map((entry) => ({
+                    date: entry.date,
+                    title: entry.title ?? null,
+                    content: entry.content
+                  }))
+                };
+                const payloadHash = canonicalJsonHash({
+                  type: 'guidance_import',
+                  campaignId: args.campaignId,
+                  expectedRevision: args.expectedRevision,
+                  payload
+                });
+                const preview = {
+                  action: 'import_guidance_entries',
+                  campaignId: args.campaignId,
+                  campaignTitle: current.title,
+                  expectedRevision: args.expectedRevision,
+                  overwriteExisting: args.overwriteExisting,
+                  entryCount: payload.entries.length,
+                  dates: payload.entries.map((entry) => entry.date)
+                };
+                const res = await client.query<{ data: unknown }>(
+                  `SELECT admin.mcp_op_prepare(
+                    $1::text, $2::text, $3::text, $4::text, $5::uuid, $6::integer,
+                    $7::jsonb, $8::text, $9::jsonb, $10::text, $11::integer
+                  ) AS data`,
+                  [
+                    auth.clientId,
+                    args.idempotencyKey,
+                    'guidance_import',
+                    'practice_guidance_campaign',
+                    args.campaignId,
+                    args.expectedRevision,
+                    JSON.stringify(payload),
+                    payloadHash,
+                    JSON.stringify(preview),
+                    args.reason,
+                    900
+                  ]
+                );
+                return ok(decorateOperation(res.rows[0]?.data));
+              }
+
+              case 'guidance_prepare_delete': {
+                const args = call.arguments;
+                const stateRes = await client.query<{ data: unknown }>(
+                  'SELECT admin.mcp_read_guidance_state($1::uuid) AS data',
+                  [args.campaignId]
+                );
+                const current = guidanceStateSchema.parse(stateRes.rows[0]?.data);
+                if (current.revision !== args.expectedRevision) {
+                  return fail('version_conflict');
+                }
+                const payload = { campaignId: args.campaignId };
+                const payloadHash = canonicalJsonHash({
+                  type: 'guidance_delete',
+                  campaignId: args.campaignId,
+                  expectedRevision: args.expectedRevision
+                });
+                const preview = {
+                  action: 'delete_guidance_campaign',
+                  irreversible: true,
+                  campaignId: args.campaignId,
+                  campaignTitle: current.title,
+                  from: current.from,
+                  until: current.until,
+                  timezone: current.timezone,
+                  active: current.isActive,
+                  entryCountToDelete: current.entryCount,
+                  expectedRevision: args.expectedRevision
+                };
+                const res = await client.query<{ data: unknown }>(
+                  `SELECT admin.mcp_op_prepare(
+                    $1::text, $2::text, $3::text, $4::text, $5::uuid, $6::integer,
+                    $7::jsonb, $8::text, $9::jsonb, $10::text, $11::integer
+                  ) AS data`,
+                  [
+                    auth.clientId,
+                    args.idempotencyKey,
+                    'guidance_delete',
+                    'practice_guidance_campaign',
+                    args.campaignId,
+                    args.expectedRevision,
+                    JSON.stringify(payload),
+                    payloadHash,
+                    JSON.stringify(preview),
+                    args.reason,
+                    900
+                  ]
+                );
+                return ok(decorateOperation(res.rows[0]?.data));
+              }
+
+              case 'operations_commit': {
+                const args = call.arguments;
+                const opRes = await client.query<{ data: unknown }>(
+                  'SELECT admin.mcp_op_get($1::uuid, $2::text) AS data',
+                  [args.operationId, auth.clientId]
+                );
+                const existing = opRes.rows[0]?.data;
+                if (!isRecord(existing) || typeof existing.operationType !== 'string') {
+                  return fail('result_unavailable');
+                }
+                const requiredWriteScope = operationTypeRequiredScope(existing.operationType);
+                if (requiredWriteScope === null || !auth.scopes.includes(requiredWriteScope)) {
+                  return fail('permission_denied');
+                }
+
+                if (existing.operationType.startsWith('guidance_')) {
+                  const commitRes = await client.query<{ data: unknown }>(
+                    'SELECT admin.mcp_op_commit_guidance($1::uuid, $2::text, $3::text) AS data',
+                    [args.operationId, auth.clientId, args.idempotencyKey]
+                  );
+                  const outcome = commitRes.rows[0]?.data;
+                  if (!isRecord(outcome)) return fail('outcome_unknown');
+                  if (typeof outcome.errorCode === 'string') {
+                    const code = outcome.errorCode as AdminMcpPhase2ErrorCode;
+                    return fail(code);
+                  }
+                  if (outcome.status === 'succeeded' && isRecord(outcome.operation)) {
+                    return ok(decorateOperation(outcome.operation));
+                  }
+                  return fail('outcome_unknown');
+                }
+
+                return fail('tool_unavailable');
+              }
+            }
+          }
+        );
+        return result;
+      } catch (error) {
+        if (signal.aborted) return fail('cancelled');
+        const code = pgErrorCode(error);
+        const message = pgErrorMessage(error);
+        if (code === '42501') return fail('permission_denied');
+        if (code === 'P0002') return fail('result_unavailable');
+        if (code === '23505' || message.includes('idempotency_conflict'))
+          return fail('idempotency_conflict');
+        if (code === '40001') return fail('version_conflict');
+        if (code === '54000') return fail('rate_limited');
+        if (code === '22023') return fail('invalid_request');
+        if (code === '57014') return fail('timeout');
+        return fail('service_unavailable');
+      }
+    }
+  });
+};
+
+export type AdminMcpPhase2Service = ReturnType<typeof createAdminMcpPhase2Service>;

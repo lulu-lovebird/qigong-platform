@@ -55,7 +55,7 @@ describeWithDatabase('repository migrations', () => {
     const status = await getMigrationStatus(
       pool,
       '0001_platform_baseline.sql',
-      '0081_admin_mcp_phase1_read_facade.sql'
+      '0082_admin_mcp_phase2_operations.sql'
     );
 
     expect(first.applied).toEqual([
@@ -139,13 +139,14 @@ describeWithDatabase('repository migrations', () => {
       '0078_retire_combo_jinggong_and_add_wujing.sql',
       '0079_wujing_in_jinggong_stats_and_badges.sql',
       '0080_admin_mcp_oidc_principal_resolver.sql',
-      '0081_admin_mcp_phase1_read_facade.sql'
+      '0081_admin_mcp_phase1_read_facade.sql',
+      '0082_admin_mcp_phase2_operations.sql'
     ]);
     expect(second.applied).toEqual([]);
     expect(status).toEqual({
-      currentVersion: '0081_admin_mcp_phase1_read_facade.sql',
+      currentVersion: '0082_admin_mcp_phase2_operations.sql',
       minimumVersion: '0001_platform_baseline.sql',
-      maximumVersion: '0081_admin_mcp_phase1_read_facade.sql',
+      maximumVersion: '0082_admin_mcp_phase2_operations.sql',
       ready: true
     });
   });
@@ -209,7 +210,8 @@ describeWithDatabase('repository migrations', () => {
         '0078_retire_combo_jinggong_and_add_wujing.sql',
         '0079_wujing_in_jinggong_stats_and_badges.sql',
         '0080_admin_mcp_oidc_principal_resolver.sql',
-        '0081_admin_mcp_phase1_read_facade.sql'
+        '0081_admin_mcp_phase1_read_facade.sql',
+        '0082_admin_mcp_phase2_operations.sql'
       ]);
       expect((await runMigrations(pool, currentMigrationsDirectory)).applied).toEqual([]);
       expect((await pool.query('SELECT * FROM identity.people ORDER BY id')).rows).toEqual(
@@ -239,7 +241,7 @@ describeWithDatabase('repository migrations', () => {
         await getMigrationStatus(
           pool,
           '0001_platform_baseline.sql',
-          '0081_admin_mcp_phase1_read_facade.sql'
+          '0082_admin_mcp_phase2_operations.sql'
         )
       ).toMatchObject({ ready: true });
       expect(

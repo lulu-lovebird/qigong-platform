@@ -222,7 +222,8 @@ describe('Compact grouped admin navigation', () => {
           '/admin/administrators',
           '/admin/privacy-policy',
           '/admin/notifications',
-          '/admin/achievement-management'
+          '/admin/achievement-management',
+          '/admin/mcp-operations'
         ]
       };
       for (const [key, paths] of Object.entries(expected))

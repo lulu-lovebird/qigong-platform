@@ -7,6 +7,7 @@ import { runMigrations, withRequestContext, type Pool } from '../src/index.js';
 import { createIsolatedTestDatabase } from './test-database.js';
 import { createAdminMcpPgReadAdapter } from '../../../apps/public-api/src/admin-mcp-pg-read-adapter.js';
 import { createAdminMcpReadService } from '../../../apps/public-api/src/admin-mcp-read-service.js';
+import { createAdminMcpPhase2Service } from '../../../apps/public-api/src/admin-mcp-write-service.js';
 import type { AdminMcpReadContext } from '../../../apps/public-api/src/admin-mcp-dispatch.js';
 
 const directory = fileURLToPath(new URL('../../../migrations/', import.meta.url));
@@ -115,9 +116,10 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
     pool = database.pool;
     dispose = () => database.dispose();
     const first = await runMigrations(pool, directory);
-    expect(first.applied.at(-1)).toBe('0081_admin_mcp_phase1_read_facade.sql');
+    expect(first.applied.at(-1)).toBe('0082_admin_mcp_phase2_operations.sql');
     expect(first.applied).toContain('0064_admin_mcp_read_facade.sql');
     expect(first.applied).toContain('0080_admin_mcp_oidc_principal_resolver.sql');
+    expect(first.applied).toContain('0081_admin_mcp_phase1_read_facade.sql');
     expect((await runMigrations(pool, directory)).applied).toEqual([]);
     const regions = await pool.query<{ id: string }>(
       `WITH g AS (
@@ -289,7 +291,7 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
        FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
        WHERE n.nspname='admin' AND p.proname LIKE 'mcp_read_%'`
     );
-    expect(result.rows).toHaveLength(11);
+    expect(result.rows).toHaveLength(13);
     for (const row of result.rows)
       expect(row).toMatchObject({
         prosecdef: true,
@@ -696,5 +698,316 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
         masterCtx
       )
     ).toMatchObject({ ok: false, error: { code: 'permission_denied' } });
+  });
+
+  it('enforces Phase 2A two-step human approval, idempotency, revision locking, client binding, and ACLs under real PG16', async () => {
+    // 1. Verify all 0082 admin.mcp_op_* functions have pinned search_path, SECURITY DEFINER, and runtime-only EXECUTE.
+    const opAcls = await pool.query<{
+      proname: string;
+      prosecdef: boolean;
+      proconfig: string[];
+      api: boolean;
+      worker: boolean;
+      public_execute: boolean;
+    }>(
+      `SELECT p.proname, p.prosecdef, p.proconfig,
+         has_function_privilege('qigong_api_runtime', p.oid, 'EXECUTE') AS api,
+         has_function_privilege('qigong_worker_runtime', p.oid, 'EXECUTE') AS worker,
+         EXISTS(SELECT 1 FROM aclexplode(p.proacl) a WHERE a.grantee=0 AND a.privilege_type='EXECUTE') AS public_execute
+       FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
+       WHERE n.nspname='admin' AND p.proname LIKE 'mcp_op_%'`
+    );
+    expect(opAcls.rows).toHaveLength(5);
+    for (const row of opAcls.rows) {
+      expect(row).toMatchObject({
+        prosecdef: true,
+        proconfig: ['search_path=pg_catalog'],
+        api: true,
+        worker: false,
+        public_execute: false
+      });
+    }
+
+    // Create a real Web Admin session for superPrincipal so mcp_op_decide_for_web validates it authentically.
+    const webSession = 'mcp-phase2a-web-session-token-0123456789abcdef';
+    await pool.query(
+      `INSERT INTO admin.sessions (principal_id, token_hash, expires_at)
+       VALUES ($1, public.digest($2, 'sha256'), clock_timestamp() + interval '1 hour')`,
+      [superPrincipal, webSession]
+    );
+    const decideWeb = (
+      operationId: string,
+      decision: 'approve' | 'reject' | 'cancel',
+      note?: string
+    ) =>
+      withRequestContext(
+        pool,
+        'qigong_api_runtime',
+        { requestId: randomUUID(), principalId: superPrincipal },
+        (client) =>
+          client.query<{ data: Record<string, unknown> }>(
+            'SELECT admin.mcp_op_decide_for_web($1::text, $2::uuid, $3::text, $4::text, 900) AS data',
+            [webSession, operationId, decision, note ?? null]
+          )
+      );
+
+    const phase2 = createAdminMcpPhase2Service({
+      pool,
+      publicOrigin: 'https://checkin.baiyinqigong.org'
+    });
+    const makeCtx = (
+      clientId = 'codex-client',
+      scopes: readonly string[] = [
+        'admin:summary:read',
+        'admin:guidance:read',
+        'admin:guidance:manage'
+      ]
+    ): AdminMcpReadContext => ({
+      requestId: randomUUID(),
+      signal: new AbortController().signal,
+      authorization: {
+        principalId: superPrincipal,
+        clientId,
+        principalActive: true,
+        isSuperAdmin: true,
+        clientAuthorized: true,
+        expiresAt: '2099-01-01T00:00:00Z',
+        scopes
+      }
+    });
+
+    // 2. regions_list returns operational regions
+    const regionsRes = await phase2.execute('regions_list', {}, makeCtx());
+    expect(regionsRes.ok).toBe(true);
+    if (!regionsRes.ok) throw new Error('expected regions');
+    expect(Array.isArray(regionsRes.data.items)).toBe(true);
+    expect(
+      (regionsRes.data.items as { regionId: string }[]).some((r) => r.regionId === region)
+    ).toBe(true);
+
+    // 3. Prepare creating a guidance campaign (no DB mutation yet)
+    const createArgs = {
+      title: 'Phase 2A 測試指引',
+      from: '2027-01-01',
+      until: '2027-01-04',
+      timezone: 'Asia/Taipei',
+      active: false,
+      entries: [{ date: '2027-01-01', title: '第一天', content: '靜心調息，專注當下。' }],
+      reason: 'Phase 2A integration test',
+      idempotencyKey: 'prep-create-1'
+    };
+    const prep1 = await phase2.execute('guidance_prepare_create', createArgs, makeCtx());
+    expect(prep1.ok).toBe(true);
+    if (!prep1.ok) throw new Error('expected prepared');
+    const opId = prep1.data.operationId as string;
+    expect(prep1.data.status).toBe('pending_approval');
+    expect(prep1.data.approvalUrl).toBe(
+      `https://checkin.baiyinqigong.org/admin/mcp-operations?op=${opId}`
+    );
+
+    // Idempotent replay with identical payload returns same operationId; modified payload conflicts.
+    const prepReplay = await phase2.execute('guidance_prepare_create', createArgs, makeCtx());
+    expect(prepReplay).toMatchObject({ ok: true, data: { operationId: opId } });
+    const prepConflict = await phase2.execute(
+      'guidance_prepare_create',
+      { ...createArgs, title: 'Different Title' },
+      makeCtx()
+    );
+    expect(prepConflict).toMatchObject({ ok: false, error: { code: 'idempotency_conflict' } });
+
+    // Commit BEFORE approval fails with approval_required
+    const unapprovedCommit = await phase2.execute(
+      'operations_commit',
+      { operationId: opId, idempotencyKey: 'commit-1' },
+      makeCtx()
+    );
+    expect(unapprovedCommit).toMatchObject({ ok: false, error: { code: 'approval_required' } });
+
+    // Wrong client cannot inspect or commit
+    const wrongClientGet = await phase2.execute(
+      'operations_get',
+      { operationId: opId },
+      makeCtx('other-client')
+    );
+    expect(wrongClientGet).toMatchObject({ ok: false, error: { code: 'result_unavailable' } });
+
+    // Web Admin approves — still MUST NOT create the campaign yet!
+    const approved = await decideWeb(opId, 'approve', 'Looks good');
+    expect(approved.rows[0]?.data).toMatchObject({ status: 'approved' });
+    const countBeforeCommit = await pool.query<{ cnt: number }>(
+      `SELECT count(*)::int AS cnt FROM core.practice_guidance_campaigns WHERE title = 'Phase 2A 測試指引'`
+    );
+    expect(countBeforeCommit.rows[0]?.cnt).toBe(0);
+
+    // Commit executes atomically and creates campaign + entry
+    const committed = await phase2.execute(
+      'operations_commit',
+      { operationId: opId, idempotencyKey: 'commit-1' },
+      makeCtx()
+    );
+    expect(committed.ok).toBe(true);
+    if (!committed.ok) throw new Error('expected committed');
+    expect(committed.data.status).toBe('succeeded');
+    const createdResult = committed.data.result as {
+      campaignId: string;
+      revision: number;
+      entryCount: number;
+    };
+    expect(createdResult.entryCount).toBe(1);
+    const createdCampaignId = createdResult.campaignId;
+
+    // Replay commit with same key succeeds idempotently without duplicate insert; different key conflicts.
+    const commitReplay = await phase2.execute(
+      'operations_commit',
+      { operationId: opId, idempotencyKey: 'commit-1' },
+      makeCtx()
+    );
+    expect(commitReplay).toMatchObject({
+      ok: true,
+      data: { status: 'succeeded', result: createdResult }
+    });
+    const commitConflict = await phase2.execute(
+      'operations_commit',
+      { operationId: opId, idempotencyKey: 'commit-different' },
+      makeCtx()
+    );
+    expect(commitConflict).toMatchObject({ ok: false, error: { code: 'idempotency_conflict' } });
+
+    // 4. Stale revision protection on guidance_prepare_update
+    const state1 = await phase2.execute(
+      'guidance_get_state',
+      { campaignId: createdCampaignId },
+      makeCtx()
+    );
+    expect(state1.ok).toBe(true);
+    if (!state1.ok) throw new Error('expected state');
+    const rev1 = state1.data.revision as number;
+
+    const prepUpdate = await phase2.execute(
+      'guidance_prepare_update',
+      {
+        campaignId: createdCampaignId,
+        expectedRevision: rev1,
+        title: 'Phase 2A 新標題',
+        reason: 'Test stale detection',
+        idempotencyKey: 'prep-update-stale'
+      },
+      makeCtx()
+    );
+    expect(prepUpdate.ok).toBe(true);
+    if (!prepUpdate.ok) throw new Error('expected prepUpdate');
+    const staleOpId = prepUpdate.data.operationId as string;
+    await decideWeb(staleOpId, 'approve');
+
+    // Out-of-band Web Admin edit bumps revision via trigger!
+    await pool.query(
+      `UPDATE core.practice_guidance_campaigns SET title = 'Out-of-band Edit' WHERE id = $1`,
+      [createdCampaignId]
+    );
+    const staleCommit = await phase2.execute(
+      'operations_commit',
+      { operationId: staleOpId, idempotencyKey: 'commit-stale' },
+      makeCtx()
+    );
+    expect(staleCommit).toMatchObject({ ok: false, error: { code: 'version_conflict' } });
+    const staleStatus = await phase2.execute(
+      'operations_get',
+      { operationId: staleOpId },
+      makeCtx()
+    );
+    expect(staleStatus).toMatchObject({ ok: true, data: { status: 'stale' } });
+
+    // 5. guidance_prepare_import + commit, then guidance_prepare_delete + commit
+    const state2 = await phase2.execute(
+      'guidance_get_state',
+      { campaignId: createdCampaignId },
+      makeCtx()
+    );
+    if (!state2.ok) throw new Error('expected state2');
+    const rev2 = state2.data.revision as number;
+    expect(rev2).toBeGreaterThan(rev1);
+
+    const prepImport = await phase2.execute(
+      'guidance_prepare_import',
+      {
+        campaignId: createdCampaignId,
+        expectedRevision: rev2,
+        overwriteExisting: false,
+        entries: [
+          { date: '2027-01-01', content: 'Should be skipped' },
+          { date: '2027-01-02', content: '第二天指引內容' }
+        ],
+        reason: 'Import day 2',
+        idempotencyKey: 'prep-import-1'
+      },
+      makeCtx()
+    );
+    if (!prepImport.ok) throw new Error('expected prepImport');
+    await decideWeb(prepImport.data.operationId as string, 'approve');
+    const importCommit = await phase2.execute(
+      'operations_commit',
+      { operationId: prepImport.data.operationId as string, idempotencyKey: 'commit-import-1' },
+      makeCtx()
+    );
+    expect(importCommit).toMatchObject({
+      ok: true,
+      data: {
+        status: 'succeeded',
+        result: {
+          campaignId: createdCampaignId,
+          insertedCount: 1,
+          updatedCount: 0,
+          skippedCount: 1
+        }
+      }
+    });
+
+    const state3 = await phase2.execute(
+      'guidance_get_state',
+      { campaignId: createdCampaignId },
+      makeCtx()
+    );
+    if (!state3.ok) throw new Error('expected state3');
+    const prepDelete = await phase2.execute(
+      'guidance_prepare_delete',
+      {
+        campaignId: createdCampaignId,
+        expectedRevision: state3.data.revision as number,
+        reason: 'Clean up test campaign',
+        idempotencyKey: 'prep-delete-1'
+      },
+      makeCtx()
+    );
+    if (!prepDelete.ok) throw new Error('expected prepDelete');
+    await decideWeb(prepDelete.data.operationId as string, 'approve');
+
+    // Revoking super_admin AFTER Web Admin approval must block commit!
+    await pool.query(
+      'UPDATE admin.role_grants SET valid_to = clock_timestamp() WHERE principal_id = $1',
+      [superPrincipal]
+    );
+    try {
+      const revokedCommit = await phase2.execute(
+        'operations_commit',
+        { operationId: prepDelete.data.operationId as string, idempotencyKey: 'commit-delete-1' },
+        makeCtx()
+      );
+      expect(revokedCommit).toMatchObject({ ok: false, error: { code: 'permission_denied' } });
+    } finally {
+      await pool.query('UPDATE admin.role_grants SET valid_to = NULL WHERE principal_id = $1', [
+        superPrincipal
+      ]);
+    }
+
+    // Restoring super_admin allows delete commit to succeed cleanly
+    const deleteCommit = await phase2.execute(
+      'operations_commit',
+      { operationId: prepDelete.data.operationId as string, idempotencyKey: 'commit-delete-1' },
+      makeCtx()
+    );
+    expect(deleteCommit).toMatchObject({
+      ok: true,
+      data: { status: 'succeeded', result: { campaignId: createdCampaignId, deletedEntries: 2 } }
+    });
   });
 });
