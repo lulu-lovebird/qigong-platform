@@ -73,6 +73,11 @@ export const runPublicApi = async (
     const { z } = await import('zod');
     const adminMcpEnabled =
       z.enum(['true', 'false']).default('false').parse(source.ADMIN_MCP_ENABLED) === 'true';
+    const adminMcpWriteEnabled =
+      z.enum(['true', 'false']).default('false').parse(source.ADMIN_MCP_WRITE_ENABLED) === 'true';
+    if (adminMcpWriteEnabled && !adminMcpEnabled) {
+      throw new Error('Admin MCP writes require ADMIN_MCP_ENABLED=true');
+    }
     const { telegramLearnerReviewEnabled } = await import('./telegram-learner-review.js');
     const directReviewEnabled = telegramLearnerReviewEnabled(
       source.TELEGRAM_LEARNER_REVIEW_ENABLED
@@ -170,6 +175,7 @@ export const runPublicApi = async (
     if (adminMcpEnabled) {
       const { loadAdminOidcEnvironment } = await import('@qigong/identity');
       const { createAdminMcpOidcVerifier } = await import('./admin-mcp-oidc-verifier.js');
+      const { adminMcpWriteScopes } = await import('./admin-mcp-write-contract.js');
       const oidcEnvironment = loadAdminOidcEnvironment(source);
       const clientId = source.ADMIN_MCP_OIDC_CLIENT_ID;
       const resourceAudience = source.ADMIN_MCP_OIDC_RESOURCE_AUDIENCE;
@@ -182,12 +188,16 @@ export const runPublicApi = async (
           pool,
           issuer: oidcEnvironment.ADMIN_OIDC_ISSUER_URL,
           clientId,
-          resourceAudience
+          resourceAudience,
+          ...(adminMcpWriteEnabled ? { allowedWriteScopes: adminMcpWriteScopes } : {})
         }),
         resourceMetadata: {
           resource: resourceAudience,
           authorizationServers: [oidcEnvironment.ADMIN_OIDC_ISSUER_URL]
-        }
+        },
+        ...(adminMcpWriteEnabled
+          ? { writeEnabled: true, publicOrigin: new URL(resourceAudience).origin }
+          : {})
       };
     }
     phase = 'api_invites_failed';

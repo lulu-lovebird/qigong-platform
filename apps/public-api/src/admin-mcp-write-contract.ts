@@ -1,0 +1,359 @@
+/**
+ * Phase 2 controlled write tool contracts for Admin MCP (opt-in behind ADMIN_MCP_WRITE_ENABLED).
+ * Strict two-step human-in-the-loop flow: prepare -> Web Admin approval -> commit.
+ * Developed with ❤️ by Bean, Bird & Badminton Tech Consulting
+ */
+import { createHash } from 'node:crypto';
+import { z } from 'zod';
+import { adminMcpErrorCodes, adminMcpLimits, adminMcpReadScopes } from './admin-mcp-contract.js';
+
+export const adminMcpWriteScopes = Object.freeze([
+  'admin:guidance:manage',
+  'admin:invites:manage',
+  'admin:tags:manage',
+  'admin:venues:manage',
+  'admin:achievements:manage'
+] as const);
+export type AdminMcpWriteScope = (typeof adminMcpWriteScopes)[number];
+
+export const adminMcpAllScopes = Object.freeze([
+  ...adminMcpReadScopes,
+  ...adminMcpWriteScopes
+] as const);
+export type AdminMcpAnyScope = (typeof adminMcpAllScopes)[number];
+
+export const adminMcpPhase2ExtraErrorCodes = Object.freeze([
+  'approval_required',
+  'proposal_expired',
+  'version_conflict',
+  'idempotency_conflict',
+  'outcome_unknown'
+] as const);
+export const adminMcpPhase2ErrorCodes = Object.freeze([
+  ...adminMcpErrorCodes,
+  ...adminMcpPhase2ExtraErrorCodes
+] as const);
+export type AdminMcpPhase2ErrorCode = (typeof adminMcpPhase2ErrorCodes)[number];
+
+const uuid = z.uuid().toLowerCase();
+const date = z.iso.date().refine((value) => value >= '2000-01-01' && value <= '2200-12-31');
+const timezone = z
+  .string()
+  .min(1)
+  .max(64)
+  .regex(/^[A-Za-z_]+(?:\/[A-Za-z0-9_+-]+)*$/)
+  .refine((value) => {
+    try {
+      new Intl.DateTimeFormat('en', { timeZone: value });
+      return true;
+    } catch {
+      return false;
+    }
+  })
+  .overwrite(
+    (value) => new Intl.DateTimeFormat('en', { timeZone: value }).resolvedOptions().timeZone
+  );
+const singleLineText = (maximum: number) =>
+  z
+    .string()
+    .min(1)
+    .max(maximum)
+    .refine((value) => value.trim().length > 0 && !/[\p{Cc}]/u.test(value))
+    .overwrite((value) => value.trim());
+const multilineGuidanceText = z
+  .string()
+  .min(1)
+  .max(500)
+  .refine((value) => value.trim().length > 0 && !/(?![\r\n\t])\p{Cc}/u.test(value))
+  .overwrite((value) => value.trim());
+const idempotencyKey = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9._:-]+$/);
+const revision = z.number().int().min(1).max(2_147_483_647);
+const reason = singleLineText(500);
+
+const guidanceEntryInput = z
+  .object({
+    date,
+    title: singleLineText(100).nullable().optional(),
+    content: multilineGuidanceText
+  })
+  .strict();
+
+const validCampaignSpan = (from: string, until: string) => {
+  const days = (Date.parse(until) - Date.parse(from)) / 86_400_000;
+  return days >= 1 && days <= 366;
+};
+
+const uniqueEntryDates = (entries: readonly { date: string }[]) =>
+  new Set(entries.map((entry) => entry.date)).size === entries.length;
+
+const phase2Inputs = {
+  regions_list: z.object({}).strict().readonly(),
+  guidance_get_state: z.object({ campaignId: uuid }).strict().readonly(),
+  operations_get: z.object({ operationId: uuid }).strict().readonly(),
+  operations_commit: z
+    .object({
+      operationId: uuid,
+      idempotencyKey
+    })
+    .strict()
+    .readonly(),
+  guidance_prepare_create: z
+    .object({
+      title: singleLineText(150),
+      from: date,
+      until: date,
+      timezone,
+      active: z.boolean().default(false),
+      entries: z
+        .array(guidanceEntryInput)
+        .max(50)
+        .refine(uniqueEntryDates, 'duplicate entry dates')
+        .optional(),
+      reason,
+      idempotencyKey
+    })
+    .strict()
+    .refine((value) => validCampaignSpan(value.from, value.until), 'invalid campaign date range')
+    .refine(
+      (value) =>
+        value.entries === undefined ||
+        value.entries.every((entry) => entry.date >= value.from && entry.date < value.until),
+      'entry dates must fall within [from, until)'
+    )
+    .readonly(),
+  guidance_prepare_update: z
+    .object({
+      campaignId: uuid,
+      expectedRevision: revision,
+      title: singleLineText(150).optional(),
+      from: date.optional(),
+      until: date.optional(),
+      timezone: timezone.optional(),
+      active: z.boolean().optional(),
+      reason,
+      idempotencyKey
+    })
+    .strict()
+    .refine(
+      (value) =>
+        value.title !== undefined ||
+        value.from !== undefined ||
+        value.until !== undefined ||
+        value.timezone !== undefined ||
+        value.active !== undefined,
+      'at least one field must be updated'
+    )
+    .readonly(),
+  guidance_prepare_import: z
+    .object({
+      campaignId: uuid,
+      expectedRevision: revision,
+      entries: z
+        .array(guidanceEntryInput)
+        .min(1)
+        .max(50)
+        .refine(uniqueEntryDates, 'duplicate entry dates'),
+      overwriteExisting: z.boolean().default(false),
+      reason,
+      idempotencyKey
+    })
+    .strict()
+    .readonly(),
+  guidance_prepare_delete: z
+    .object({
+      campaignId: uuid,
+      expectedRevision: revision,
+      reason,
+      idempotencyKey
+    })
+    .strict()
+    .readonly()
+} as const;
+
+export type AdminMcpPhase2ToolName = keyof typeof phase2Inputs;
+
+export type AdminMcpPhase2Call = {
+  [Name in AdminMcpPhase2ToolName]: Readonly<{
+    tool: Name;
+    arguments: z.infer<(typeof phase2Inputs)[Name]>;
+  }>;
+}[AdminMcpPhase2ToolName];
+
+export const adminMcpPhase2ToolNames = Object.freeze(
+  Object.keys(phase2Inputs) as AdminMcpPhase2ToolName[]
+);
+
+export const isAdminMcpPhase2ToolName = (value: string): value is AdminMcpPhase2ToolName =>
+  Object.hasOwn(phase2Inputs, value);
+
+const phase2RequiredScopes: Readonly<Record<AdminMcpPhase2ToolName, readonly AdminMcpAnyScope[]>> =
+  Object.freeze({
+    regions_list: ['admin:summary:read'],
+    guidance_get_state: ['admin:guidance:read'],
+    operations_get: [],
+    operations_commit: [],
+    guidance_prepare_create: ['admin:guidance:manage'],
+    guidance_prepare_update: ['admin:guidance:manage'],
+    guidance_prepare_import: ['admin:guidance:manage'],
+    guidance_prepare_delete: ['admin:guidance:manage']
+  });
+
+export const adminMcpPhase2ScopesFor = (
+  tool: AdminMcpPhase2ToolName
+): readonly AdminMcpAnyScope[] => Object.freeze([...phase2RequiredScopes[tool]]);
+
+export const operationTypeRequiredScope = (operationType: string): AdminMcpWriteScope | null => {
+  if (operationType.startsWith('guidance_')) return 'admin:guidance:manage';
+  if (operationType.startsWith('invite_')) return 'admin:invites:manage';
+  if (operationType.startsWith('feeling_tags_')) return 'admin:tags:manage';
+  if (operationType.startsWith('venue_')) return 'admin:venues:manage';
+  if (operationType.startsWith('achievement_')) return 'admin:achievements:manage';
+  return null;
+};
+
+const phase2Descriptions: Readonly<Record<AdminMcpPhase2ToolName, string>> = Object.freeze({
+  regions_list:
+    'List active operational regions with canonical regionId UUIDs, codes, names, and default timezones.',
+  guidance_get_state:
+    'Get current practice guidance campaign metadata, entry count, and optimistic concurrency revision before preparing updates or imports.',
+  operations_get:
+    'Inspect status, approval URL, expiry, diff preview, and saved result of a prepared Phase 2 operation owned by the current Super Admin and OAuth client.',
+  operations_commit:
+    'Atomically execute a Web-Admin-approved Phase 2 operation bound to the original Super Admin, OAuth client, payload hash, and revision.',
+  guidance_prepare_create:
+    'Prepare a human-approval proposal to create a practice guidance campaign (and optional daily entries). Does not mutate data until approved in Web Admin and committed.',
+  guidance_prepare_update:
+    'Prepare a human-approval proposal to patch specific fields of a practice guidance campaign with optimistic revision verification.',
+  guidance_prepare_import:
+    'Prepare a human-approval proposal to import up to 50 daily guidance entries into an existing campaign with optimistic revision verification.',
+  guidance_prepare_delete:
+    'Prepare a human-approval proposal to permanently delete a practice guidance campaign and its entries, showing full impact for Web Admin approval.'
+});
+
+const phase2Annotations: Readonly<
+  Record<
+    AdminMcpPhase2ToolName,
+    Readonly<{
+      readOnlyHint: boolean;
+      destructiveHint: boolean;
+      idempotentHint: boolean;
+      openWorldHint: boolean;
+    }>
+  >
+> = Object.freeze({
+  regions_list: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false
+  },
+  guidance_get_state: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false
+  },
+  operations_get: {
+    readOnlyHint: true,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false
+  },
+  operations_commit: {
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: true,
+    openWorldHint: false
+  },
+  guidance_prepare_create: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false
+  },
+  guidance_prepare_update: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false
+  },
+  guidance_prepare_import: {
+    readOnlyHint: false,
+    destructiveHint: false,
+    idempotentHint: true,
+    openWorldHint: false
+  },
+  guidance_prepare_delete: {
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: true,
+    openWorldHint: false
+  }
+});
+
+export const getAdminMcpPhase2ToolCatalog = () =>
+  adminMcpPhase2ToolNames.map((name) => ({
+    name,
+    phase: 'controlled_write' as const,
+    description: phase2Descriptions[name],
+    requiredScopes: adminMcpPhase2ScopesFor(name),
+    annotations: phase2Annotations[name],
+    inputSchema: z.toJSONSchema(phase2Inputs[name]),
+    errorCodes: adminMcpPhase2ErrorCodes,
+    limits: adminMcpLimits
+  }));
+
+export const parseAdminMcpPhase2Call = (
+  tool: AdminMcpPhase2ToolName,
+  rawArgs: unknown
+): AdminMcpPhase2Call => {
+  if (typeof rawArgs !== 'object' || rawArgs === null || Array.isArray(rawArgs)) {
+    throw new Error('invalid_request');
+  }
+  const proto: unknown = Object.getPrototypeOf(rawArgs);
+  if (proto !== null && proto !== Object.prototype) {
+    throw new Error('invalid_request');
+  }
+  const args = phase2Inputs[tool].parse(rawArgs);
+  return Object.freeze({ tool, arguments: args }) as AdminMcpPhase2Call;
+};
+
+const canonicalize = (value: unknown): unknown => {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value !== null && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    const sorted: Record<string, unknown> = {};
+    for (const key of Object.keys(record).sort()) {
+      const entry = record[key];
+      if (entry !== undefined) sorted[key] = canonicalize(entry);
+    }
+    return sorted;
+  }
+  return value;
+};
+
+export const canonicalJsonHash = (value: unknown): string =>
+  createHash('sha256')
+    .update(JSON.stringify(canonicalize(value)))
+    .digest('hex');
+
+export type AdminMcpPhase2Response = Readonly<
+  {
+    schemaVersion: 1;
+    requestId: string;
+  } & (
+    | {
+        ok: true;
+        data: Record<string, unknown>;
+        asOf: string;
+        nextCursor: null;
+        truncated: false;
+        warnings: readonly [];
+      }
+    | { ok: false; error: { code: AdminMcpPhase2ErrorCode } }
+  )
+>;

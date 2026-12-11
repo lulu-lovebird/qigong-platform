@@ -10,6 +10,7 @@ import type { Pool } from 'pg';
 import {
   adminMcpLimits,
   adminMcpReadScopes,
+  adminMcpScopesFor,
   getAdminMcpToolCatalog,
   type AdminMcpErrorCode,
   type AdminMcpReadToolName,
@@ -17,10 +18,20 @@ import {
   type AdminMcpToolName
 } from './admin-mcp-contract.js';
 import {
+  adminMcpAuthorizationSchema,
   createAdminMcpDispatcher,
   type AdminMcpAuthVerifier,
   type AdminMcpDispatchDependencies
 } from './admin-mcp-dispatch.js';
+import {
+  adminMcpAllScopes,
+  getAdminMcpPhase2ToolCatalog,
+  isAdminMcpPhase2ToolName,
+  type AdminMcpPhase2ErrorCode,
+  type AdminMcpPhase2Response,
+  type AdminMcpPhase2ToolName
+} from './admin-mcp-write-contract.js';
+import { createAdminMcpPhase2Service } from './admin-mcp-write-service.js';
 import {
   createAdminMcpPgReadAdapter,
   type AdminMcpCampaignStatusPolicy
@@ -92,9 +103,13 @@ export interface AdminMcpRoutesOptions {
   readonly budget?: AdminMcpMemoryBudgetOptions;
   /** Optional RFC 9728 OAuth Protected Resource Metadata for standard remote MCP clients. */
   readonly resourceMetadata?: AdminMcpResourceMetadataOptions;
+  /** Opt-in Phase 2 controlled writes (default false). */
+  readonly writeEnabled?: boolean;
+  /** HTTPS public origin for Web Admin approval links (defaults to resourceMetadata origin or allowedOrigins[0]). */
+  readonly publicOrigin?: string;
 }
 
-const statusCodes: Readonly<Record<AdminMcpErrorCode, number>> = Object.freeze({
+const statusCodes: Readonly<Record<AdminMcpPhase2ErrorCode, number>> = Object.freeze({
   unauthenticated: 401,
   permission_denied: 403,
   invalid_request: 400,
@@ -103,7 +118,12 @@ const statusCodes: Readonly<Record<AdminMcpErrorCode, number>> = Object.freeze({
   service_unavailable: 503,
   timeout: 504,
   cancelled: 408,
-  result_unavailable: 502
+  result_unavailable: 502,
+  approval_required: 409,
+  proposal_expired: 410,
+  version_conflict: 409,
+  idempotency_conflict: 409,
+  outcome_unknown: 503
 });
 const failure = (code: AdminMcpErrorCode): AdminMcpResponse => ({
   schemaVersion: 1,
@@ -164,13 +184,14 @@ export const adminMcpRoutes: FastifyPluginCallback<AdminMcpRoutesOptions> = (
         return origin;
       })
     );
+    const writeEnabled = options.writeEnabled === true;
     const metadataDoc = options.resourceMetadata
       ? Object.freeze({
           resource: validateHttpsMetadataUrl(options.resourceMetadata.resource),
           authorization_servers:
             options.resourceMetadata.authorizationServers.map(validateHttpsMetadataUrl),
           bearer_methods_supported: ['header'] as const,
-          scopes_supported: [...adminMcpReadScopes]
+          scopes_supported: writeEnabled ? [...adminMcpAllScopes] : [...adminMcpReadScopes]
         })
       : undefined;
     if (metadataDoc && metadataDoc.authorization_servers.length === 0) {
@@ -207,14 +228,80 @@ export const adminMcpRoutes: FastifyPluginCallback<AdminMcpRoutesOptions> = (
       app.get('/.well-known/oauth-protected-resource/mcp/admin', serveMetadata);
     }
 
+    const consumeBudget = createAdminMcpMemoryBudget(options.budget);
     const dispatch = createAdminMcpDispatcher({
       verifier: options.verifier,
       reads: createAdminMcpReadServiceAdapter(
         createAdminMcpPgReadAdapter(options.pool, options.campaignStatus)
       ),
-      consumeBudget: createAdminMcpMemoryBudget(options.budget),
+      consumeBudget,
       ...(options.enabledTools === undefined ? {} : { enabledTools: options.enabledTools })
     });
+    const enabledReadToolSet = new Set<AdminMcpToolName>([
+      'admin_get_capabilities',
+      ...(options.enabledTools ?? [])
+    ]);
+    const approvalOrigin =
+      options.publicOrigin ??
+      (metadataDoc ? new URL(metadataDoc.resource).origin : options.allowedOrigins[0]) ??
+      'https://checkin.baiyinqigong.org';
+    const phase2Service = writeEnabled
+      ? createAdminMcpPhase2Service({ pool: options.pool, publicOrigin: approvalOrigin })
+      : undefined;
+
+    const verifyPhase2Session = async (
+      credential: string,
+      signal: AbortSignal
+    ): Promise<
+      | { ok: true; context: Parameters<typeof consumeBudget>[0] }
+      | { ok: false; response: AdminMcpPhase2Response }
+    > => {
+      const requestId = randomUUID();
+      const fail = (code: AdminMcpPhase2ErrorCode): AdminMcpPhase2Response =>
+        Object.freeze({ schemaVersion: 1, requestId, ok: false, error: Object.freeze({ code }) });
+      if (signal.aborted) return { ok: false, response: fail('cancelled') };
+      let verified;
+      try {
+        verified = await options.verifier.verifyCurrentAuthorization(
+          Object.freeze({ credential, requestId, signal })
+        );
+      } catch {
+        return { ok: false, response: fail(signal.aborted ? 'cancelled' : 'unauthenticated') };
+      }
+      if (verified === null) return { ok: false, response: fail('unauthenticated') };
+      const parsed = adminMcpAuthorizationSchema.safeParse(verified);
+      if (!parsed.success || Date.parse(parsed.data.expiresAt) <= Date.now()) {
+        return { ok: false, response: fail('permission_denied') };
+      }
+      const context = Object.freeze({ authorization: parsed.data, requestId, signal });
+      let allowed = false;
+      try {
+        allowed = await consumeBudget(context);
+      } catch {
+        return { ok: false, response: fail(signal.aborted ? 'cancelled' : 'service_unavailable') };
+      }
+      if (!allowed) return { ok: false, response: fail('rate_limited') };
+      return { ok: true, context };
+    };
+
+    const dispatchPhase2 = async (
+      tool: AdminMcpPhase2ToolName,
+      rawArgs: unknown,
+      credential: string,
+      signal: AbortSignal
+    ): Promise<AdminMcpPhase2Response> => {
+      if (!phase2Service) {
+        return {
+          schemaVersion: 1,
+          requestId: randomUUID(),
+          ok: false,
+          error: { code: 'tool_unavailable' }
+        };
+      }
+      const session = await verifyPhase2Session(credential, signal);
+      if (!session.ok) return session.response;
+      return phase2Service.execute(tool, rawArgs, session.context);
+    };
 
     app.route({
       method: ['GET', 'POST'],
@@ -292,7 +379,9 @@ export const adminMcpRoutes: FastifyPluginCallback<AdminMcpRoutesOptions> = (
               typeof rpc.id === 'string' || (typeof rpc.id === 'number' && Number.isFinite(rpc.id))
                 ? rpc.id
                 : null;
-            const sendAuthError = (response: Extract<AdminMcpResponse, { ok: false }>) => {
+            const sendAuthError = (
+              response: Extract<AdminMcpResponse | AdminMcpPhase2Response, { ok: false }>
+            ) => {
               const status = statusCodes[response.error.code];
               if (status === 401) reply.header('WWW-Authenticate', wwwAuthenticate);
               if (status === 429) reply.header('Retry-After', '1');
@@ -361,6 +450,40 @@ export const adminMcpRoutes: FastifyPluginCallback<AdminMcpRoutesOptions> = (
             }
 
             if (method === 'tools/list') {
+              if (writeEnabled) {
+                const session = await verifyPhase2Session(credential, controller.signal);
+                if (!session.ok) {
+                  return sendAuthError(
+                    session.response as Extract<AdminMcpPhase2Response, { ok: false }>
+                  );
+                }
+                const scopes = session.context.authorization.scopes;
+                const readTools = getAdminMcpToolCatalog()
+                  .filter(
+                    ({ name }) =>
+                      enabledReadToolSet.has(name) &&
+                      adminMcpScopesFor(name).every((scope) => scopes.includes(scope))
+                  )
+                  .map(({ name, inputSchema, annotations }) => ({
+                    name,
+                    description: mcpToolDescriptions[name],
+                    inputSchema,
+                    annotations
+                  }));
+                const phase2Tools = getAdminMcpPhase2ToolCatalog()
+                  .filter(({ requiredScopes }) =>
+                    requiredScopes.every((scope) => scopes.includes(scope))
+                  )
+                  .map(({ name, description, inputSchema, annotations }) => ({
+                    name,
+                    description,
+                    inputSchema,
+                    annotations
+                  }));
+                return reply
+                  .code(200)
+                  .send({ jsonrpc: '2.0', id, result: { tools: [...readTools, ...phase2Tools] } });
+              }
               const caps = await verifySession();
               if (!caps.ok) return sendAuthError(caps);
               const data: Record<string, unknown> = isPlainRecord(caps.data) ? caps.data : {};
@@ -394,11 +517,14 @@ export const adminMcpRoutes: FastifyPluginCallback<AdminMcpRoutesOptions> = (
                   error: { code: -32602, message: 'Invalid params' }
                 });
               }
-              const response = await dispatch(
-                { tool: name, arguments: rawArgs ?? {} },
-                credential,
-                controller.signal
-              );
+              const response: AdminMcpResponse | AdminMcpPhase2Response =
+                writeEnabled && isAdminMcpPhase2ToolName(name)
+                  ? await dispatchPhase2(name, rawArgs ?? {}, credential, controller.signal)
+                  : await dispatch(
+                      { tool: name, arguments: rawArgs ?? {} },
+                      credential,
+                      controller.signal
+                    );
               if (!response.ok) {
                 if (
                   response.error.code === 'unauthenticated' ||
@@ -450,13 +576,29 @@ export const adminMcpRoutes: FastifyPluginCallback<AdminMcpRoutesOptions> = (
               .send({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } });
           }
 
-          const response = await dispatch(
-            request.method === 'GET'
-              ? { tool: 'admin_get_capabilities', arguments: {} }
-              : request.body,
-            credential,
-            controller.signal
-          );
+          const legacyBody =
+            request.method === 'POST' &&
+            writeEnabled &&
+            isPlainRecord(request.body) &&
+            typeof request.body.tool === 'string' &&
+            isAdminMcpPhase2ToolName(request.body.tool) &&
+            Object.keys(request.body).every((key) => key === 'tool' || key === 'arguments')
+              ? { tool: request.body.tool, arguments: request.body.arguments }
+              : null;
+          const response: AdminMcpResponse | AdminMcpPhase2Response = legacyBody
+            ? await dispatchPhase2(
+                legacyBody.tool,
+                legacyBody.arguments,
+                credential,
+                controller.signal
+              )
+            : await dispatch(
+                request.method === 'GET'
+                  ? { tool: 'admin_get_capabilities', arguments: {} }
+                  : request.body,
+                credential,
+                controller.signal
+              );
           const status = response.ok ? 200 : statusCodes[response.error.code];
           if (status === 401) reply.header('WWW-Authenticate', wwwAuthenticate);
           if (status === 429) reply.header('Retry-After', '1');

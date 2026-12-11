@@ -13,7 +13,7 @@ const venueFiles = [
 describe('unpublished venue renumber integration (static, not deployment evidence)', () => {
   it('keeps one artifact per number, including the published invitation migration', () => {
     const files = readdirSync(directory).filter((file) => /^\d{4}_[a-z0-9_]+\.sql$/.test(file));
-    expect(files).toHaveLength(81);
+    expect(files).toHaveLength(82);
     expect(new Set(files.map((file) => file.slice(0, 4))).size).toBe(files.length);
     expect(files.sort().slice(46, 51)).toEqual(['0047_channel_invitations.sql', ...venueFiles]);
     expect(files.slice(51)).toEqual([
@@ -46,7 +46,8 @@ describe('unpublished venue renumber integration (static, not deployment evidenc
       '0078_retire_combo_jinggong_and_add_wujing.sql',
       '0079_wujing_in_jinggong_stats_and_badges.sql',
       '0080_admin_mcp_oidc_principal_resolver.sql',
-      '0081_admin_mcp_phase1_read_facade.sql'
+      '0081_admin_mcp_phase1_read_facade.sql',
+      '0082_admin_mcp_phase2_operations.sql'
     ]);
   });
 

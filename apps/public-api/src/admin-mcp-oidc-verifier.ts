@@ -8,6 +8,7 @@ import {
   adminMcpReadScopes,
   type AdminMcpReadScope
 } from './admin-mcp-contract.js';
+import { adminMcpWriteScopes, type AdminMcpWriteScope } from './admin-mcp-write-contract.js';
 import { adminMcpAuthorizationSchema, type AdminMcpAuthVerifier } from './admin-mcp-dispatch.js';
 
 export interface AdminMcpOidcVerifierOptions {
@@ -21,6 +22,8 @@ export interface AdminMcpOidcVerifierOptions {
   readonly allowedClientIds?: readonly string[];
   /** Defaults to all canonical MCP read scopes. */
   readonly requiredScopes?: readonly AdminMcpReadScope[];
+  /** Optional opt-in Phase 2 write scopes passed through to authorization when present in token. */
+  readonly allowedWriteScopes?: readonly AdminMcpWriteScope[];
   readonly jwksUri?: string;
   readonly fetchJwks?: (url: string) => Promise<{ keys: JsonWebKey[] }>;
 }
@@ -182,6 +185,11 @@ export const createAdminMcpOidcVerifier = (
     .array(z.enum(adminMcpReadScopes))
     .min(1)
     .parse(options.requiredScopes ?? adminMcpReadScopes);
+  const allowedWrites = z
+    .array(z.enum(adminMcpWriteScopes))
+    .max(adminMcpWriteScopes.length)
+    .parse(options.allowedWriteScopes ?? []);
+  const recognizedScopes: readonly string[] = [...adminMcpReadScopes, ...allowedWrites];
   const jwksUri = trustedUrl(options.jwksUri ?? new URL('/oauth2/jwks', issuer).href);
   const fetchJwks = options.fetchJwks ?? fetchDefaultJwks;
   let cache: { keys: z.infer<typeof jwksSchema>['keys']; expiresAt: number } | undefined;
@@ -223,7 +231,7 @@ export const createAdminMcpOidcVerifier = (
         const signature = decode(signaturePart);
         const audiences = typeof claims.aud === 'string' ? [claims.aud] : claims.aud;
         const parsedClientId = claims.client_id;
-        const scopes = adminMcpReadScopes.filter((scope) => claims.scope.includes(scope));
+        const scopes = recognizedScopes.filter((scope) => claims.scope.includes(scope));
         const unexpired = () => claims.exp * 1000 > Date.now();
         if (
           claims.iss !== issuer ||
