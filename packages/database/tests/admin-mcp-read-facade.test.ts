@@ -1379,7 +1379,12 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
             nameZhTw: t.nameZhTw,
             nameEn: t.nameEn,
             active: t.active
-          }))
+          })),
+          {
+            nameZhTw: '舊版本測試',
+            nameEn: 'Stale Version Test',
+            active: true
+          }
         ],
         reason: 'stale version',
         idempotencyKey: 'p2c-tags-stale'
@@ -1484,11 +1489,11 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
     const learnerRow = await pool.query<{ id: string }>('SELECT id FROM identity.people LIMIT 1');
     await pool.query(
       `INSERT INTO core.field_attendance (
-         person_id, field_id, attendance_date, attendance_timezone,
-         checkin_at, checkin_method
+         person_id, field_id, checkin_method, distance_meters, checkin_at,
+         attendance_date, attendance_timezone, is_test, verification_mode
        ) VALUES (
-         $1, $2, '2026-06-06', 'Asia/Taipei',
-         '2026-06-06T07:00:00+08:00'::timestamptz, 'qr_gps'
+         $1, $2, 'qr_gps', 10.0, '2026-06-06T07:00:00+08:00'::timestamptz,
+         '2026-06-06', 'Asia/Taipei', FALSE, 'standard'
        )`,
       [learnerRow.rows[0]!.id, createdVenueId]
     );
