@@ -13,7 +13,7 @@ const venueFiles = [
 describe('unpublished venue renumber integration (static, not deployment evidence)', () => {
   it('keeps one artifact per number, including the published invitation migration', () => {
     const files = readdirSync(directory).filter((file) => /^\d{4}_[a-z0-9_]+\.sql$/.test(file));
-    expect(files).toHaveLength(77);
+    expect(files).toHaveLength(78);
     expect(new Set(files.map((file) => file.slice(0, 4))).size).toBe(files.length);
     expect(files.sort().slice(46, 51)).toEqual(['0047_channel_invitations.sql', ...venueFiles]);
     expect(files.slice(51)).toEqual([
@@ -42,7 +42,8 @@ describe('unpublished venue renumber integration (static, not deployment evidenc
       '0074_whatsapp_community_notes.sql',
       '0075_admin_learner_directory.sql',
       '0076_editable_privacy_policy.sql',
-      '0077_website_learner_records.sql'
+      '0077_website_learner_records.sql',
+      '0078_retire_combo_jinggong_and_add_wujing.sql'
     ]);
   });
 

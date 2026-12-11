@@ -299,7 +299,8 @@ suite('Telegram workspace HTTP, bot menu and durable delivery integration', () =
       }>;
     }>();
     expect(data.versioned).toBe(true);
-    expect(data.badges.filter((b) => b.displayName)).toHaveLength(49);
+    expect(data.badges.filter((b) => b.displayName)).toHaveLength(48);
+    expect(data.badges.some((b) => b.code === 'combo_jinggong_7')).toBe(false);
     expect(
       data.badges.find((b) => b.code === 'method_dayan_100' && b.ruleVersion === 1)
     ).toMatchObject({ name: 'Dayan · 100 days', displayName: '大雁功｜雁歸太和' });
@@ -521,7 +522,11 @@ suite('Telegram workspace HTTP, bot menu and durable delivery integration', () =
         .json<{ badges: { code: string }[] }>()
         .badges.map((b) => b.code)
         .sort()
-    ).toEqual(Object.keys(badgeIcons).sort());
+    ).toEqual(
+      Object.keys(badgeIcons)
+        .filter((code) => code !== 'combo_jinggong_7')
+        .sort()
+    );
     expect(
       earned
         .json<{ badges: { code: string; awards: { revoked: boolean }[] }[] }>()

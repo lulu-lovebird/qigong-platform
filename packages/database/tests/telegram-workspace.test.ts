@@ -370,7 +370,8 @@ suite('Telegram learner workspace, private summaries and reconciled achievements
     const audit = (await pool.query('SELECT * FROM audit.practice_badge_changes')).rowCount;
     await report('achievements');
     expect((await pool.query('SELECT * FROM audit.practice_badge_changes')).rowCount).toBe(audit);
-    expect(first.badges).toHaveLength(49);
+    expect(first.badges).toHaveLength(48);
+    expect(first.badges.some((b) => b.code === 'combo_jinggong_7')).toBe(false);
   });
   it('never treats makeup submission timestamps as qualifying morning or night practice', async () => {
     for (let offset = -4; offset <= 0; offset++)
@@ -560,5 +561,63 @@ suite('Telegram learner workspace, private summaries and reconciled achievements
     expect(
       (await pool.query('SELECT practice_date,practice_timezone FROM core.checkins')).rows
     ).toEqual(before);
+  });
+  it('retires combo_jinggong_7 from evaluation and learner views, keeps history intact, and adds wujing_shenghua between guishou and zhengyang', async () => {
+    const profile = await report<Profile & { methods: Array<{ code: string; name: string }> }>(
+      'profile'
+    );
+    const methodCodes = profile.methods.map((m) => m.code);
+    expect(methodCodes).toContain('wujing_shenghua');
+    expect(profile.methods.find((m) => m.code === 'wujing_shenghua')?.name).toBe('Wujing Shenghua');
+    const zhProfile = (
+      await query<{ data: { methods: Array<{ code: string; name: string }> } }>(
+        "SELECT platform.telegram_workspace_report($1,'profile','zh_TW') data",
+        [token]
+      )
+    ).rows[0]!.data;
+    expect(zhProfile.methods.find((m) => m.code === 'wujing_shenghua')?.name).toBe('五靜昇華');
+    expect(methodCodes.indexOf('wujing_shenghua')).toBeGreaterThan(
+      methodCodes.indexOf('guishou_fengxiang_guishuo')
+    );
+    expect(methodCodes.indexOf('wujing_shenghua')).toBeLessThan(
+      methodCodes.indexOf('zhengyang_morning')
+    );
+
+    await seed(0, ['jinggong_zhoutian', 'jinggong_qixing', 'jinggong_songjing']);
+    await query('SELECT ops.reconcile_practice_badges(20)', [], true);
+    expect(
+      (
+        await pool.query(
+          "SELECT 1 FROM core.person_practice_badges WHERE person_id=$1 AND badge_code='combo_jinggong_7'",
+          [person]
+        )
+      ).rowCount
+    ).toBe(0);
+
+    await pool.query(
+      "INSERT INTO core.person_practice_badges(person_id,badge_code,period,rule_version) VALUES($1,'combo_jinggong_7','2026',1)",
+      [person]
+    );
+    const legacyAchievements = await report<Profile & { badges: Badge[] }>('achievements');
+    expect(legacyAchievements.badges).toHaveLength(48);
+    expect(legacyAchievements.badges.some((b) => b.code === 'combo_jinggong_7')).toBe(false);
+
+    const versionedAchievements = (
+      await query<{ data: { badges: Badge[] } }>(
+        'SELECT platform.telegram_versioned_achievements($1,$2) data',
+        [token, 'zh_TW']
+      )
+    ).rows[0]!.data;
+    expect(versionedAchievements.badges).toHaveLength(48);
+    expect(versionedAchievements.badges.some((b) => b.code === 'combo_jinggong_7')).toBe(false);
+    expect(
+      (
+        await pool.query(
+          "SELECT 1 FROM core.person_practice_badges WHERE person_id=$1 AND badge_code='combo_jinggong_7'",
+          [person]
+        )
+      ).rowCount
+    ).toBe(1);
+    await expect(runtime.query('SELECT * FROM core.retired_practice_badges')).rejects.toThrow();
   });
 });

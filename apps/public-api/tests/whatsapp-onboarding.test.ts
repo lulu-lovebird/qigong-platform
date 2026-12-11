@@ -406,7 +406,7 @@ describeWithDatabase('WhatsApp restricted-role onboarding and practice', () => {
           headers: origin,
           payload: { token: checkinToken, locale: 'en', ...payload }
         });
-      expect((await request('methods')).json().methods).toHaveLength(22);
+      expect((await request('methods')).json().methods).toHaveLength(23);
       expect(
         (await request('submit', { methods: ['dayan_chu', 'dayan_chu'], makeup: false })).statusCode
       ).toBe(409);

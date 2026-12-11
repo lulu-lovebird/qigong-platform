@@ -425,7 +425,7 @@ describeWithDatabase('separate Telegram onboarding webhook', () => {
       payload: { token }
     });
     expect(methods.statusCode).toBe(200);
-    expect(methods.json().methods).toHaveLength(22);
+    expect(methods.json().methods).toHaveLength(23);
     expect(
       methods.json().methods.find((method: { code: string }) => method.code === 'dayan_chu')
     ).toMatchObject({ name_en: expect.any(String), parent_name_en: 'Dayan Qigong' });
@@ -448,7 +448,12 @@ describeWithDatabase('separate Telegram onboarding webhook', () => {
       );
       expect(methodRows.find((row) => row.parent_code === parent)?.parent_name_zh_tw).toBeTruthy();
     }
-    expect(methodRows.filter((row) => row.parent_code === null)).toHaveLength(5);
+    expect(methodRows.filter((row) => row.parent_code === null)).toHaveLength(6);
+    const codes = methodRows.map((row) => row.code);
+    expect(codes.indexOf('wujing_shenghua')).toBeGreaterThan(
+      codes.indexOf('guishou_fengxiang_guishuo')
+    );
+    expect(codes.indexOf('wujing_shenghua')).toBeLessThan(codes.indexOf('zhengyang_morning'));
     const history = (value: string | undefined) =>
       app.inject({
         method: 'POST',
