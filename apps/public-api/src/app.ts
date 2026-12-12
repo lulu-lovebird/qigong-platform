@@ -129,7 +129,9 @@ export const adminAchievementPhase2IconsMigrationVersion =
 export const globalLearnerLeaderboardMigrationVersion = '0087_global_learner_leaderboard.sql';
 export const achievementVersionCatalogPerfMigrationVersion =
   '0088_achievement_version_catalog_perf.sql';
-export const maximumMigrationVersion = achievementVersionCatalogPerfMigrationVersion;
+export const privacyPolicyMySharesCopyMigrationVersion =
+  '0089_update_privacy_policy_my_shares_copy.sql';
+export const maximumMigrationVersion = privacyPolicyMySharesCopyMigrationVersion;
 const isBadgeOrProfileSchema = (version: string | null) =>
   version === practiceBadgeReceiptsMigrationVersion ||
   version === lineProfileChangeOnlyMigrationVersion ||
@@ -152,6 +154,8 @@ const isBadgeOrProfileSchema = (version: string | null) =>
   version === adminMcpPhase2TagsVenuesMigrationVersion ||
   version === adminMcpPhase2AchievementsMigrationVersion ||
   version === adminAchievementPhase2IconsMigrationVersion ||
+  version === globalLearnerLeaderboardMigrationVersion ||
+  version === achievementVersionCatalogPerfMigrationVersion ||
   version === maximumMigrationVersion;
 const telegramLearnerReviewMigrationVersion = '0059_telegram_learner_review.sql';
 const defaultOffMigrationVersions = new Set([
@@ -195,6 +199,8 @@ const defaultOffMigrationVersions = new Set([
   adminMcpPhase2TagsVenuesMigrationVersion,
   adminMcpPhase2AchievementsMigrationVersion,
   adminAchievementPhase2IconsMigrationVersion,
+  globalLearnerLeaderboardMigrationVersion,
+  achievementVersionCatalogPerfMigrationVersion,
   maximumMigrationVersion
 ]);
 // HTTP error classes can inherit status/message data (unlike log diagnostics,
