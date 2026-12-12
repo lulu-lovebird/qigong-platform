@@ -930,4 +930,24 @@ describe('Draft management genuine inline controller', () => {
     expect(f.get('management-warning').textContent).toContain('started');
     expect(f.get('management-publish').disabled).toBe(true);
   });
+  it('shows inline error, focuses, and scrolls to reason when preparing publication with an empty reason', async () => {
+    const f = fixture();
+    await settle();
+    await enableRuntime(f);
+    await open(f);
+    const reasonEl = f.get('management-reason');
+    const errEl = f.get('management-action-error');
+    expect(errEl.hidden).toBe(true);
+    reasonEl.value = '   ';
+    await click(f.get('management-prepare-publication'));
+    expect(errEl.hidden).toBe(false);
+    expect(errEl.textContent).toContain('preparation reason');
+    expect(f.get('status').textContent).toContain('preparation reason');
+    expect(reasonEl.focus).toHaveBeenCalled();
+    expect(reasonEl.reportValidity).toHaveBeenCalled();
+    expect(reasonEl.scrollIntoView).toHaveBeenCalled();
+    reasonEl.value = 'Ready to publish';
+    await reasonEl.listeners.get('input')?.({ preventDefault: () => {} });
+    expect(errEl.hidden).toBe(true);
+  });
 });
