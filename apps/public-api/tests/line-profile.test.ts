@@ -11,7 +11,7 @@ const subject = 'U' + 'a'.repeat(32),
   };
 afterEach(() => vi.unstubAllGlobals());
 describe('Server-verified LINE display metadata', () => {
-  it('uses global masked leaderboard copy on both LINE and WhatsApp', () => {
+  it('discloses global source nicknames on both LINE and WhatsApp', () => {
     const html = renderChannelWorkspacePage(
       { platform: 'line', liffId: '123-profile' },
       'leaderboard'
@@ -20,6 +20,7 @@ describe('Server-verified LINE display metadata', () => {
     expect(html).toContain('所有地區、所有平台共同排名');
     const wa = renderChannelWorkspacePage({ platform: 'whatsapp' }, 'leaderboard');
     expect(wa).toContain('所有地區、所有平台共同排名');
+    for (const page of [html, wa]) expect(page).toContain('來源平台暱稱');
   });
   it('takes a nickname only from the verified endpoint response bound to the exact channel and subject', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(claims));
