@@ -315,7 +315,7 @@ suite('Telegram learner workspace, private summaries and reconciled achievements
       'invalid workspace query'
     );
   });
-  it('masks the same-region leaderboard and excludes other-region and revoked accounts', async () => {
+  it('masks the global leaderboard and includes other regions but excludes revoked accounts', async () => {
     await seed(-1);
     const other = await learner();
     await seed(-1, ['dayan_chu'], other);
@@ -335,7 +335,7 @@ suite('Telegram learner workspace, private summaries and reconciled achievements
       rows: { rank: number; self: boolean; label: string }[];
       ownRank: number;
     }>('leaderboard', token, 'all');
-    expect(data.rows).toHaveLength(2);
+    expect(data.rows).toHaveLength(3);
     expect(data.ownRank).toBe(1);
     expect(data.rows.every((r) => r.rank === 1)).toBe(true);
     expect(data.rows.find((r) => r.self)?.label).toBe('You');

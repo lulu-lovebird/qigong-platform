@@ -191,9 +191,13 @@ suite('LINE verified nickname display without authorization or identity changes'
       scope: string;
       rows: Array<{ self: boolean; label: string; days: number }>;
     }>();
-    expect(data.scope).toBe('same_region_line_nicknames');
+    expect(data.scope).toBe('global_masked');
+    expect(data.rows).toHaveLength(3);
+    expect(r.body).not.toContain('TG分享暱稱');
     expect(data.rows.find((v) => v.self)?.label).toBe('LINE自己😀（你）');
-    expect(data.rows.find((v) => !v.self)?.label).toBe('匿名學員');
+    expect(
+      data.rows.filter((v) => !v.self).every((v) => /^匿名學員 [0-9a-f]{8}$/.test(v.label))
+    ).toBe(true);
     for (const forbidden of ['申請表真實姓名', uid, peerUid, viewer, peer])
       expect(r.body).not.toContain(forbidden);
     expect(

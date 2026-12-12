@@ -318,7 +318,12 @@ describe('Journal generated pages and unsaved-edit behavior', () => {
       expect(html.indexOf('workspaceCredential=')).toBeLessThan(
         html.indexOf('src="https://telegram.org')
       );
-      expect(html).toContain('Bean, Bird &amp; Badminton Tech Consulting');
+      expect(html).toContain(
+        locale === 'en'
+          ? '<footer>Baiyin Qigong Check-in Buddy</footer>'
+          : '<footer>白雁氣功打卡小幫手</footer>'
+      );
+      expect(html).not.toContain('Badminton Tech Consulting');
     }
   );
   it.each(['en', 'zh_TW'] as const)(

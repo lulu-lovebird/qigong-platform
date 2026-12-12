@@ -327,7 +327,12 @@ suite('Telegram workspace HTTP, bot menu and durable delivery integration', () =
         expect(response.headers['cache-control']).toBe('no-store');
         expect(response.headers['referrer-policy']).toBe('no-referrer');
         expect(response.headers['content-security-policy']).toContain("connect-src 'self'");
-        expect(response.body).toContain('Bean, Bird &amp; Badminton Tech Consulting');
+        expect(response.body).toContain(
+          lang === 'en'
+            ? '<footer>Baiyin Qigong Check-in Buddy</footer>'
+            : '<footer>白雁氣功打卡小幫手</footer>'
+        );
+        expect(response.body).not.toContain('Badminton Tech Consulting');
         expect(response.body).not.toContain(token);
       }
   });

@@ -117,7 +117,7 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
     pool = database.pool;
     dispose = () => database.dispose();
     const first = await runMigrations(pool, directory);
-    expect(first.applied.at(-1)).toBe('0086_admin_achievement_phase2_icons.sql');
+    expect(first.applied.at(-1)).toBe('0087_global_learner_leaderboard.sql');
     expect(first.applied).toContain('0064_admin_mcp_read_facade.sql');
     expect(first.applied).toContain('0080_admin_mcp_oidc_principal_resolver.sql');
     expect(first.applied).toContain('0081_admin_mcp_phase1_read_facade.sql');

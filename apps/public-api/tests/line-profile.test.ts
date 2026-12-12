@@ -11,15 +11,15 @@ const subject = 'U' + 'a'.repeat(32),
   };
 afterEach(() => vi.unstubAllGlobals());
 describe('Server-verified LINE display metadata', () => {
-  it('replaces both server-rendered and browser-configured ranking privacy text only on LINE', () => {
+  it('uses global masked leaderboard copy on both LINE and WhatsApp', () => {
     const html = renderChannelWorkspacePage(
       { platform: 'line', liffId: '123-profile' },
       'leaderboard'
     );
-    expect(html).toContain('已驗證 LINE 暱稱');
-    expect(html).not.toContain('其他人的身份以代號遮罩');
+    expect(html).not.toContain('已驗證 LINE 暱稱');
+    expect(html).toContain('所有地區、所有平台共同排名');
     const wa = renderChannelWorkspacePage({ platform: 'whatsapp' }, 'leaderboard');
-    expect(wa).toContain('其他人的身份以代號遮罩');
+    expect(wa).toContain('所有地區、所有平台共同排名');
   });
   it('takes a nickname only from the verified endpoint response bound to the exact channel and subject', async () => {
     const fetch = vi.fn<typeof globalThis.fetch>(async () => Response.json(claims));

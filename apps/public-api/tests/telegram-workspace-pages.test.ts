@@ -1396,7 +1396,12 @@ describe('Telegram workspace generated scripts and unsaved private drafts', () =
         const f = fixture(page, { locale });
         await tick();
         expect(f.fetchMock).toHaveBeenCalled();
-        expect(f.html).toContain('Bean, Bird &amp; Badminton Tech Consulting');
+        expect(f.html).toContain(
+          locale === 'en'
+            ? '<footer>Baiyin Qigong Check-in Buddy</footer>'
+            : '<footer>白雁氣功打卡小幫手</footer>'
+        );
+        expect(f.html).not.toContain('Badminton Tech Consulting');
         expect(f.history.replaceState).toHaveBeenCalledWith(null, '', '/telegram/checkin?lang=en');
         expect(f.html).not.toContain('innerHTML');
       }
