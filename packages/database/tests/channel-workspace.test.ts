@@ -260,7 +260,7 @@ suite('LINE full learner workspace and private summary', () => {
     const ranking = await report('leaderboard');
     expect(JSON.stringify(ranking)).not.toContain('Outside private name');
     expect(ranking.rows).toHaveLength(2);
-    expect(ranking.scope).toBe('global_masked');
+    expect(ranking.scope).toBe('global_source_nicknames');
     await pool.query(
       'UPDATE identity.person_interaction_channels SET valid_to=CURRENT_TIMESTAMP WHERE person_id=$1 AND valid_to IS NULL',
       [outside.person]
@@ -386,6 +386,24 @@ suite('LINE full learner workspace and private summary', () => {
     expect(board.rows).toHaveLength(2);
     expect(board.rows.find((r) => !r.self)?.label).toMatch(/^Anonymous learner [0-9a-f]{8}$/);
     expect(board.rows.every((r) => r.days === 1)).toBe(true);
+    await query('SELECT platform.refresh_verified_whatsapp_profile($1,$2,clock_timestamp())', [
+      phone,
+      'Cloud Bird'
+    ]);
+    await query('SELECT platform.refresh_verified_line_profile($1,$2)', [token, 'Lotus']);
+    for (const [platform, proof, peer] of [
+      ['whatsapp', credential, 'Lotus'],
+      ['line', token, 'Cloud Bird']
+    ] as const) {
+      const ranked = (
+        await query<{ data: { rows: { label: string; self: boolean; days: number }[] } }>(
+          "SELECT platform.channel_workspace_report($1,$2,'leaderboard','en','all') data",
+          [platform, proof]
+        )
+      ).rows[0]!.data;
+      expect(ranked.rows).toHaveLength(2);
+      expect(ranked.rows.find((r) => !r.self)).toMatchObject({ label: peer, days: 1 });
+    }
     expect(
       (
         await query<{ data: { badges: unknown[] } }>(

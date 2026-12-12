@@ -184,6 +184,29 @@ suite('LINE verified nickname display without authorization or identity changes'
   afterEach(async () => {
     for (const cleanup of cleanups.reverse()) await cleanup();
   });
+  it('uses the verified source nickname across platforms, never the application or sharing alias', async () => {
+    await query('SELECT platform.refresh_verified_line_profile($1,$2)', [peerUid, '山茶花']);
+    expect((await miniapp('Blue Lotus')).statusCode).toBe(200);
+    const read = async () =>
+      (await post('/line/workspace/report', { view: 'leaderboard', period: 'all' }))
+        .json<{ rows: { label: string }[] }>()
+        .rows.map((r) => r.label);
+    const names = await read();
+    expect(names).toContain('山茶花');
+    expect(names).toContain('Blue Lotus');
+    expect(names).not.toContain('TG分享暱稱');
+    for (const unsafe of [
+      'test@example.invalid',
+      '+65 9876 5432',
+      '０９１２３４５６７８',
+      peerUid
+    ]) {
+      await query('SELECT platform.refresh_verified_line_profile($1,$2)', [peerUid, unsafe]);
+      const updated = await read();
+      expect(updated).not.toContain(unsafe);
+      expect(updated.some((name) => /^匿名學員 [0-9a-f]{8}$/.test(name))).toBe(true);
+    }
+  });
   it('displays the verified own nickname and anonymous peer without legal-name or ID fallback', async () => {
     const r = await post('/line/workspace/report', { view: 'leaderboard' });
     expect(r.statusCode, r.body).toBe(200);
@@ -191,7 +214,7 @@ suite('LINE verified nickname display without authorization or identity changes'
       scope: string;
       rows: Array<{ self: boolean; label: string; days: number }>;
     }>();
-    expect(data.scope).toBe('global_masked');
+    expect(data.scope).toBe('global_source_nicknames');
     expect(data.rows).toHaveLength(3);
     expect(r.body).not.toContain('TG分享暱稱');
     expect(data.rows.find((v) => v.self)?.label).toBe('LINE自己😀（你）');
@@ -594,6 +617,7 @@ suite('LINE verified nickname display without authorization or identity changes'
     const r = await post('/line/workspace/report', { view: 'leaderboard' });
     expect(r.statusCode, r.body).toBe(200);
     expect(r.body).not.toContain('Peer private until acceptance');
+    expect(r.body).not.toContain('TG private until acceptance');
     expect(r.body).toContain('匿名學員');
     const feed = await post('/line/journal/feed', { cursor: null });
     expect(feed.statusCode).toBe(200);

@@ -60,7 +60,7 @@ const en = {
   learner: 'Learner',
   ownRank: 'Your rank',
   rankingPrivacy:
-    'All regions and platforms · UTC+8. Each learner counts once per practice date. Other learners are shown by code. Ties share a rank. Up to 30 learners; your rank is shown separately.',
+    'All regions and platforms · UTC+8. Each learner counts once per practice date. Learners across all regions and platforms can see your verified platform nickname. A code is used when the nickname cannot be shown. Ties share a rank. Up to 30 learners; your rank is shown separately.',
   range: 'Practice-date range',
   days30: 'Last 30 days',
   days90: 'Last 90 days',
@@ -171,7 +171,7 @@ const zh: Record<TextKey, string> = {
   learner: '學員',
   ownRank: '我的名次',
   rankingPrivacy:
-    '所有地區、所有平台共同排名（UTC+8）。每位學員同一天只計一次，其他學員以代號顯示。同天數並列，最多列出 30 位，另顯示自己的名次。',
+    '所有地區、所有平台共同排名（UTC+8）。每位學員同一天只計一次，各地區、各平台的學員都能看到你的來源平台暱稱；無法顯示時以代號代替。同天數並列，最多列出 30 位，另顯示自己的名次。',
   range: '練功日期範圍',
   days30: '最近 30 天',
   days90: '最近 90 天',
@@ -230,6 +230,6 @@ export const telegramWorkspaceTexts = (locale: LearnerLocale): Record<TextKey, s
       ? {
           ...uiDictionary(locale, zh),
           rankingPrivacy:
-            '所有地区、所有平台共同排名（UTC+8）。每位学员同一天只计一次，其他学员以代号显示。同天数并列，最多列出 30 位，另显示自己的名次。'
+            '所有地区、所有平台共同排名（UTC+8）。每位学员同一天只计一次，各地区、各平台的学员都能看到你的来源平台昵称；无法显示时以代号代替。同天数并列，最多列出 30 位，另显示自己的名次。'
         }
       : zh;

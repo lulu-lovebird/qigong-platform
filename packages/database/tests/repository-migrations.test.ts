@@ -55,7 +55,7 @@ describeWithDatabase('repository migrations', () => {
     const status = await getMigrationStatus(
       pool,
       '0001_platform_baseline.sql',
-      '0089_update_privacy_policy_my_shares_copy.sql'
+      '0090_global_source_nicknames.sql'
     );
 
     expect(first.applied).toEqual([
@@ -147,13 +147,14 @@ describeWithDatabase('repository migrations', () => {
       '0086_admin_achievement_phase2_icons.sql',
       '0087_global_learner_leaderboard.sql',
       '0088_achievement_version_catalog_perf.sql',
-      '0089_update_privacy_policy_my_shares_copy.sql'
+      '0089_update_privacy_policy_my_shares_copy.sql',
+      '0090_global_source_nicknames.sql'
     ]);
     expect(second.applied).toEqual([]);
     expect(status).toEqual({
-      currentVersion: '0089_update_privacy_policy_my_shares_copy.sql',
+      currentVersion: '0090_global_source_nicknames.sql',
       minimumVersion: '0001_platform_baseline.sql',
-      maximumVersion: '0089_update_privacy_policy_my_shares_copy.sql',
+      maximumVersion: '0090_global_source_nicknames.sql',
       ready: true
     });
   });
@@ -225,7 +226,8 @@ describeWithDatabase('repository migrations', () => {
         '0086_admin_achievement_phase2_icons.sql',
         '0087_global_learner_leaderboard.sql',
         '0088_achievement_version_catalog_perf.sql',
-        '0089_update_privacy_policy_my_shares_copy.sql'
+        '0089_update_privacy_policy_my_shares_copy.sql',
+        '0090_global_source_nicknames.sql'
       ]);
       expect((await runMigrations(pool, currentMigrationsDirectory)).applied).toEqual([]);
       expect((await pool.query('SELECT * FROM identity.people ORDER BY id')).rows).toEqual(
@@ -255,7 +257,7 @@ describeWithDatabase('repository migrations', () => {
         await getMigrationStatus(
           pool,
           '0001_platform_baseline.sql',
-          '0089_update_privacy_policy_my_shares_copy.sql'
+          '0090_global_source_nicknames.sql'
         )
       ).toMatchObject({ ready: true });
       expect(
