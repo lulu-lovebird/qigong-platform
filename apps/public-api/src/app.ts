@@ -126,7 +126,10 @@ export const adminMcpPhase2TagsVenuesMigrationVersion = '0084_admin_mcp_phase2_t
 export const adminMcpPhase2AchievementsMigrationVersion = '0085_admin_mcp_phase2_achievements.sql';
 export const adminAchievementPhase2IconsMigrationVersion =
   '0086_admin_achievement_phase2_icons.sql';
-export const maximumMigrationVersion = '0087_global_learner_leaderboard.sql';
+export const globalLearnerLeaderboardMigrationVersion = '0087_global_learner_leaderboard.sql';
+export const achievementVersionCatalogPerfMigrationVersion =
+  '0088_achievement_version_catalog_perf.sql';
+export const maximumMigrationVersion = achievementVersionCatalogPerfMigrationVersion;
 const isBadgeOrProfileSchema = (version: string | null) =>
   version === practiceBadgeReceiptsMigrationVersion ||
   version === lineProfileChangeOnlyMigrationVersion ||
