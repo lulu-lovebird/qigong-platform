@@ -253,13 +253,45 @@ suite('LINE full learner workspace and private summary', () => {
     const changed = await save(randomUUID(), a.version, 'Correction');
     expect(changed.version).toBeGreaterThan(a.version);
   });
-  it('restricts learner ranking to approved users in the same region', async () => {
+  it('includes approved learners from other regions without exposing their names', async () => {
     await seed(0);
     const outside = await learner(otherRegion, 'Outside private name');
     await seed(0, ['dayan_chu'], outside);
     const ranking = await report('leaderboard');
     expect(JSON.stringify(ranking)).not.toContain('Outside private name');
-    expect(ranking.rows).toHaveLength(1);
+    expect(ranking.rows).toHaveLength(2);
+    expect(ranking.scope).toBe('global_masked');
+    await pool.query(
+      'UPDATE identity.person_interaction_channels SET valid_to=CURRENT_TIMESTAMP WHERE person_id=$1 AND valid_to IS NULL',
+      [outside.person]
+    );
+    await pool.query("UPDATE identity.people SET status='suspended' WHERE id=$1", [outside.person]);
+    expect((await report('leaderboard')).rows).toHaveLength(1);
+    await expect(
+      query("SELECT platform.global_learner_leaderboard('line',$1,'en','all')", [token])
+    ).rejects.toThrow('permission denied');
+  });
+  it('returns a tied global top 30 and keeps the viewer rank outside the visible rows', async () => {
+    await seed(0);
+    for (let i = 0; i < 30; i++) {
+      const peer = await learner(otherRegion);
+      await seed(0, ['dayan_chu'], peer);
+      await seed(-1, ['dayan_chu'], peer);
+    }
+    const board = (
+      await query<{
+        data: {
+          ownRank: number;
+          ownDays: number;
+          rows: { rank: number; days: number; self: boolean }[];
+        };
+      }>("SELECT platform.channel_workspace_report('line',$1,'leaderboard','en','all') data", [
+        token
+      ])
+    ).rows[0]!.data;
+    expect(board.rows).toHaveLength(30);
+    expect(board.rows.every((r) => r.rank === 1 && r.days === 2 && !r.self)).toBe(true);
+    expect(board).toMatchObject({ ownRank: 31, ownDays: 1 });
   });
   it('requires confirmed timezone and denies direct tables and arbitrary-person helpers', async () => {
     await expect(save()).rejects.toThrow('workspace timezone unconfirmed');
@@ -344,6 +376,16 @@ suite('LINE full learner workspace and private summary', () => {
       )
     ).rows[0]!.data;
     expect(saved.receiptQueued).toBe(false);
+    await seed(0);
+    const board = (
+      await query<{ data: { rows: { self: boolean; days: number; label: string }[] } }>(
+        "SELECT platform.channel_workspace_report('whatsapp',$1,'leaderboard','en','all') data",
+        [credential]
+      )
+    ).rows[0]!.data;
+    expect(board.rows).toHaveLength(2);
+    expect(board.rows.find((r) => !r.self)?.label).toMatch(/^Anonymous learner [0-9a-f]{8}$/);
+    expect(board.rows.every((r) => r.days === 1)).toBe(true);
     expect(
       (
         await query<{ data: { badges: unknown[] } }>(

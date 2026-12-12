@@ -190,7 +190,7 @@ suite('Telegram Mini App independent capabilities', () => {
       'permission denied'
     );
   });
-  it('retains own-only history and region scope across independent launches', async () => {
+  it('retains own-only history while showing masked global ranks across independent launches', async () => {
     await seed(0);
     const outside = await learner(otherRegion);
     await seed(0, ['dayan_chu'], outside);
@@ -205,11 +205,13 @@ suite('Telegram Mini App independent capabilities', () => {
     expect(profile.entries).toHaveLength(1);
     const rank = (
       await query<{ data: { rows: unknown[] } }>(
-        "SELECT platform.telegram_workspace_report($1,'leaderboard','en') data",
+        "SELECT platform.telegram_workspace_report($1,'leaderboard','en','all') data",
         [fresh]
       )
     ).rows[0]!.data;
-    expect(rank.rows).toHaveLength(1);
+    expect(rank.rows).toHaveLength(2);
+    expect(JSON.stringify(rank.rows)).not.toContain(outside.person);
+    expect(JSON.stringify(rank.rows)).toContain('Anonymous learner ');
   });
   it('still rejects expired capabilities and suspended identities', async () => {
     await pool.query(

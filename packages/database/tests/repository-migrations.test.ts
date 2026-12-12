@@ -55,7 +55,7 @@ describeWithDatabase('repository migrations', () => {
     const status = await getMigrationStatus(
       pool,
       '0001_platform_baseline.sql',
-      '0087_update_privacy_policy_my_shares_copy.sql'
+      '0089_update_privacy_policy_my_shares_copy.sql'
     );
 
     expect(first.applied).toEqual([
@@ -145,13 +145,15 @@ describeWithDatabase('repository migrations', () => {
       '0084_admin_mcp_phase2_tags_venues.sql',
       '0085_admin_mcp_phase2_achievements.sql',
       '0086_admin_achievement_phase2_icons.sql',
-      '0087_update_privacy_policy_my_shares_copy.sql'
+      '0087_global_learner_leaderboard.sql',
+      '0088_achievement_version_catalog_perf.sql',
+      '0089_update_privacy_policy_my_shares_copy.sql'
     ]);
     expect(second.applied).toEqual([]);
     expect(status).toEqual({
-      currentVersion: '0087_update_privacy_policy_my_shares_copy.sql',
+      currentVersion: '0089_update_privacy_policy_my_shares_copy.sql',
       minimumVersion: '0001_platform_baseline.sql',
-      maximumVersion: '0087_update_privacy_policy_my_shares_copy.sql',
+      maximumVersion: '0089_update_privacy_policy_my_shares_copy.sql',
       ready: true
     });
   });
@@ -221,7 +223,9 @@ describeWithDatabase('repository migrations', () => {
         '0084_admin_mcp_phase2_tags_venues.sql',
         '0085_admin_mcp_phase2_achievements.sql',
         '0086_admin_achievement_phase2_icons.sql',
-        '0087_update_privacy_policy_my_shares_copy.sql'
+        '0087_global_learner_leaderboard.sql',
+        '0088_achievement_version_catalog_perf.sql',
+        '0089_update_privacy_policy_my_shares_copy.sql'
       ]);
       expect((await runMigrations(pool, currentMigrationsDirectory)).applied).toEqual([]);
       expect((await pool.query('SELECT * FROM identity.people ORDER BY id')).rows).toEqual(
@@ -251,7 +255,7 @@ describeWithDatabase('repository migrations', () => {
         await getMigrationStatus(
           pool,
           '0001_platform_baseline.sql',
-          '0087_update_privacy_policy_my_shares_copy.sql'
+          '0089_update_privacy_policy_my_shares_copy.sql'
         )
       ).toMatchObject({ ready: true });
       expect(

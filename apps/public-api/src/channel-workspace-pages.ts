@@ -38,11 +38,7 @@ export const renderChannelWorkspacePage = (
       : renderTelegramWorkspacePage(page, lang, { communityNotes: true })
   )
     .replace(telegramWorkspaceBootstrap, 'CHANNEL_AUTH_BOOTSTRAP')
-    .replaceAll('/telegram/', '/' + channel.platform + '/')
-    .replace(
-      '<footer>Developed with ❤️ by Bean, Bird &amp; Badminton Tech Consulting</footer>',
-      '<footer>' + lineUiText(lang, '白雁氣功｜氣功打卡小幫手') + '</footer>'
-    );
+    .replaceAll('/telegram/', '/' + channel.platform + '/');
   if (channel.platform === 'whatsapp') {
     const authorDisclosure =
       lang === 'en'
@@ -205,22 +201,6 @@ export const renderChannelWorkspacePage = (
           'const lineDelivered=await sendLineSavedReceipt(result);writing=false;setBusy(false);if(!lineDelivered)return;if(!preserved&&!dirty()&&closeMiniapp())return;'
         );
       }
-    }
-    if (page === 'leaderboard') {
-      const original = telegramWorkspaceTexts(lang),
-        rankingPrivacy =
-          lang === 'en'
-            ? 'Shows verified LINE nicknames of approved LINE learners in the same region. Anonymous learner is used when unavailable; application names, email and phone are never used. Names do not determine identity or permissions. Up to 30 learners; equal days share a rank.'
-            : uiText(
-                lang,
-                '僅顯示同地區已核准 LINE 學員的已驗證 LINE 暱稱；尚未取得暱稱時顯示匿名學員，不使用申請表姓名、Email 或電話。暱稱只是顯示資訊，不影響身份或權限。最多列出30位，同天數並列。'
-              );
-      html = html
-        .replace(
-          'workspaceText=' + JSON.stringify(original),
-          'workspaceText=' + JSON.stringify({ ...original, rankingPrivacy })
-        )
-        .replaceAll(original.rankingPrivacy, rankingPrivacy);
     }
     // All three presentation languages are supported; the verified LINE subject remains unchanged.
   }

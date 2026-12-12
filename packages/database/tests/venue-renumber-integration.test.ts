@@ -13,7 +13,7 @@ const venueFiles = [
 describe('unpublished venue renumber integration (static, not deployment evidence)', () => {
   it('keeps one artifact per number, including the published invitation migration', () => {
     const files = readdirSync(directory).filter((file) => /^\d{4}_[a-z0-9_]+\.sql$/.test(file));
-    expect(files).toHaveLength(87);
+    expect(files).toHaveLength(89);
     expect(new Set(files.map((file) => file.slice(0, 4))).size).toBe(files.length);
     expect(files.sort().slice(46, 51)).toEqual(['0047_channel_invitations.sql', ...venueFiles]);
     expect(files.slice(51)).toEqual([
@@ -52,7 +52,9 @@ describe('unpublished venue renumber integration (static, not deployment evidenc
       '0084_admin_mcp_phase2_tags_venues.sql',
       '0085_admin_mcp_phase2_achievements.sql',
       '0086_admin_achievement_phase2_icons.sql',
-      '0087_update_privacy_policy_my_shares_copy.sql'
+      '0087_global_learner_leaderboard.sql',
+      '0088_achievement_version_catalog_perf.sql',
+      '0089_update_privacy_policy_my_shares_copy.sql'
     ]);
   });
 

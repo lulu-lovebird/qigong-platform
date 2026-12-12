@@ -137,7 +137,13 @@ describe('version-bound window catalog SQL (STATIC guards, not PG execution)', (
       "count(*)=86 AND max(version)='0086_admin_achievement_phase2_icons.sql' AND bool_or(version='0085_admin_mcp_phase2_achievements.sql')"
     );
     expect(sql).toContain(
-      "count(*)=87 AND max(version)='0087_update_privacy_policy_my_shares_copy.sql' AND bool_or(version='0086_admin_achievement_phase2_icons.sql')"
+      "count(*)=87 AND max(version)='0087_global_learner_leaderboard.sql' AND bool_or(version='0086_admin_achievement_phase2_icons.sql')"
+    );
+    expect(sql).toContain(
+      "count(*)=88 AND max(version)='0088_achievement_version_catalog_perf.sql' AND bool_or(version='0087_global_learner_leaderboard.sql')"
+    );
+    expect(sql).toContain(
+      "count(*)=89 AND max(version)='0089_update_privacy_policy_my_shares_copy.sql' AND bool_or(version='0088_achievement_version_catalog_perf.sql')"
     );
     expect(sql).toContain("AND bool_or(version='0065_whatsapp_venue_authority.sql') THEN 4");
     expect(sql).toContain(
