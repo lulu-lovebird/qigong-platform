@@ -162,7 +162,7 @@ suite('isolated PG16/17 history: full migration chain + real nonowner RLS', () =
     expect(files).toHaveLength(82);
     const result = await runMigrations(owner, migrations, 'synthetic-history-only');
     expect(result.applied).toEqual(files);
-    expect(result.currentVersion).toBe('0086_admin_achievement_phase2_icons.sql');
+    expect(result.currentVersion).toBe('0087_update_privacy_policy_my_shares_copy.sql');
     expect((await runMigrations(owner, migrations)).applied).toEqual([]);
     expect((await owner.query('SELECT 1 FROM core.field_attendance')).rowCount).toBe(0);
     expect((await owner.query('SELECT 1 FROM platform.venue_history_context')).rowCount).toBe(0);

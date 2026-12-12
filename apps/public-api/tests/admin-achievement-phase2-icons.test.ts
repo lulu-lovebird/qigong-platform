@@ -106,7 +106,8 @@ pgSuite('Phase 2 achievement custom icon PG16 integration', () => {
     pool = db.pool;
     dispose = () => db.dispose();
     const migrated = await runMigrations(pool, migrationsDir);
-    expect(migrated.applied.at(-1)).toBe('0086_admin_achievement_phase2_icons.sql');
+    expect(migrated.applied).toContain('0086_admin_achievement_phase2_icons.sql');
+    expect(migrated.applied.at(-1)).toBe('0087_update_privacy_policy_my_shares_copy.sql');
 
     await pool.query('UPDATE ops.versioned_achievement_control SET enabled = TRUE');
     principalId = (
