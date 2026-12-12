@@ -60,7 +60,7 @@ const en = {
   learner: 'Learner',
   ownRank: 'Your rank',
   rankingPrivacy:
-    'Approved Telegram learners in your current region only. Other identities are masked; private notes are never shown. Ties share a rank. Up to 30 learners.',
+    'All regions and platforms · UTC+8. Each learner counts once per practice date. Other learners are shown by code. Ties share a rank. Up to 30 learners; your rank is shown separately.',
   range: 'Practice-date range',
   days30: 'Last 30 days',
   days90: 'Last 90 days',
@@ -171,7 +171,7 @@ const zh: Record<TextKey, string> = {
   learner: '學員',
   ownRank: '我的名次',
   rankingPrivacy:
-    '僅顯示目前同地區已核准的 Telegram 學員，其他人的身份以代號遮罩，不顯示私密心得。同天數並列名次，最多列出 30 位。',
+    '所有地區、所有平台共同排名（UTC+8）。每位學員同一天只計一次，其他學員以代號顯示。同天數並列，最多列出 30 位，另顯示自己的名次。',
   range: '練功日期範圍',
   days30: '最近 30 天',
   days90: '最近 90 天',
@@ -224,4 +224,12 @@ const zh: Record<TextKey, string> = {
   noMethods: '目前沒有可用功法。'
 };
 export const telegramWorkspaceTexts = (locale: LearnerLocale): Record<TextKey, string> =>
-  locale === 'en' ? en : uiDictionary(locale, zh);
+  locale === 'en'
+    ? en
+    : locale === 'zh_CN'
+      ? {
+          ...uiDictionary(locale, zh),
+          rankingPrivacy:
+            '所有地区、所有平台共同排名（UTC+8）。每位学员同一天只计一次，其他学员以代号显示。同天数并列，最多列出 30 位，另显示自己的名次。'
+        }
+      : zh;
