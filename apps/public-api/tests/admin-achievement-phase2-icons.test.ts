@@ -201,16 +201,17 @@ pgSuite('Phase 2 achievement custom icon PG16 integration', () => {
             badges: Array<{ code: string; icon?: string | null; description?: string | null }>;
           };
         }>("SELECT admin.achievement_version_catalog('zh_TW', NULL, NULL, '', NULL) AS data");
-        const learnerBadges = await client.query<{
-          data: Array<{ code: string; icon?: string | null; description?: string | null }>;
-        }>("SELECT platform._achievement_version_badges($1, 'zh_TW') AS data", [personId]);
         return {
           code: draftRes.rows[0]!.data.code,
-          adminBadges: adminCat.rows[0]!.data.badges,
-          learnerBadges: learnerBadges.rows[0]!.data
+          adminBadges: adminCat.rows[0]!.data.badges
         };
       }
     );
+
+    const learnerBadgesRes = await pool.query<{
+      data: Array<{ code: string; icon?: string | null; description?: string | null }>;
+    }>("SELECT platform._achievement_version_badges($1, 'zh_TW') AS data", [personId]);
+    const learnerBadges = learnerBadgesRes.rows[0]!.data;
 
     const adminBadge = saved.adminBadges.find((b) => b.code === saved.code);
     expect(adminBadge).toMatchObject({
@@ -219,7 +220,7 @@ pgSuite('Phase 2 achievement custom icon PG16 integration', () => {
       description: '八月連續完成 14 天打卡'
     });
 
-    const learnerBadge = saved.learnerBadges.find((b) => b.code === saved.code);
+    const learnerBadge = learnerBadges.find((b) => b.code === saved.code);
     expect(learnerBadge).toMatchObject({
       code: saved.code,
       icon: '🏮',
