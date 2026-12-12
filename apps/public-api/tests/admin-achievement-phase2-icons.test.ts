@@ -106,7 +106,7 @@ pgSuite('Phase 2 achievement custom icon PG16 integration', () => {
     pool = db.pool;
     dispose = () => db.dispose();
     const migrated = await runMigrations(pool, migrationsDir);
-    expect(migrated.applied.at(-1)).toBe('0087_global_learner_leaderboard.sql');
+    expect(migrated.applied.at(-1)).toBe('0088_achievement_version_catalog_perf.sql');
 
     await pool.query('UPDATE ops.versioned_achievement_control SET enabled = TRUE');
     principalId = (
