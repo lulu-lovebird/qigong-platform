@@ -117,11 +117,16 @@ const achievementDate = z.iso
   .refine((value) => value >= '2000-01-01' && value <= '2201-12-31');
 const achievementText = (max: number) =>
   z.string().refine((value) => [...value].length <= max && !value.includes('\0'));
+const achievementBadgeIcon = z
+  .string()
+  .trim()
+  .refine((value) => [...value].length >= 1 && [...value].length <= 16 && !/[\p{Cc}]/u.test(value));
 const achievementCommonConfig = {
   nameZhTw: achievementText(160).refine((value) => value.trim().length > 0),
   nameZhCn: achievementText(160).default(''),
   nameEn: achievementText(160).default(''),
   description: achievementText(2000).default(''),
+  icon: achievementBadgeIcon.optional(),
   effectiveDate: achievementDate
 };
 const achievementRuleConfig = z

@@ -16,11 +16,16 @@ export const achievementKinds = [
   'summer',
   'winter'
 ] as const;
+const badgeIcon = z
+  .string()
+  .trim()
+  .refine((value) => [...value].length >= 1 && [...value].length <= 16 && !/[\p{Cc}]/u.test(value));
 const common = {
   nameZhTw: text(160).refine((value) => value.trim().length > 0),
   nameZhCn: text(160).default(''),
   nameEn: text(160).default(''),
   description: text(2000).default(''),
+  icon: badgeIcon.optional(),
   effectiveDate: date
 };
 export const ruleDraftConfigSchema = z

@@ -2,7 +2,7 @@ import { localeSchema, uiText, uiTemplate } from './ui-localization.js';
 import { randomUUID } from 'node:crypto';
 import { withRequestContext, type Pool } from '@qigong/database';
 import { z } from 'zod';
-import { badgeIcons, fallbackBadgeIcon } from './badge-icons.js';
+import { resolveBadgeIcon } from './badge-icons.js';
 import { legacyBadgeDisplayName } from './legacy-badge-names.js';
 import { resolveGuidanceImageUrl, resolveGuidancePublicOrigin } from './guidance-images.js';
 
@@ -19,6 +19,7 @@ const payloadSchema = z.object({
         .object({
           code: z.string().min(1).max(80),
           name: z.string().min(1),
+          icon: z.string().nullable().optional(),
           period: z.string().min(1).max(80),
           ruleVersion: z.number().int().positive().optional()
         })
@@ -113,7 +114,7 @@ export const buildTelegramPracticeSummary = (input: unknown) => {
           ? ''
           : ' (' + badge.period + (!english && /^\d{4}$/.test(badge.period) ? '年' : '') + ')';
       const version = badge.ruleVersion && badge.ruleVersion > 1 ? ' · v' + badge.ruleVersion : '';
-      const line = (badgeIcons[badge.code] ?? fallbackBadgeIcon) + ' ' + name + period + version;
+      const line = resolveBadgeIcon(badge.code, badge.icon) + ' ' + name + period + version;
       if (message.length + line.length + 1 + 120 > 4000) break;
       message += '\n' + line;
       shown++;
