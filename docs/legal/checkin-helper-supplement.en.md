@@ -29,7 +29,7 @@ Application and contact details do not appear on learner leaderboards or reflect
 
 **Learner sharing:** Where a field says that reflections are shared with learners, submitting a new reflection can make it visible to other eligible learners without a separate Publish step. Depending on the feature, they may also see your nickname, practice date and region, methods, selected feelings and practice statistics. Leave that field blank if you do not wish to share. Publishing this policy does not make older private reflections visible.
 
-Rankings, badges and statistics are shown within the scope stated on the page. Chat receipts may include a summary, achievements and guidance, but not the text of a private reflection. Sharing within the learner community is not publication on the open internet. Someone who knows you may nevertheless recognize you. You may manage or withdraw shares on supported pages, but cannot recall screenshots or copies others already hold. This policy does not authorize selling learner data, using it for advertising or AI model training, or allowing arbitrary external systems to read it.
+Rankings, badges and statistics are shown within the scope stated on the page. Chat receipts may include a summary, achievements and guidance, but not the text of a private reflection. Sharing within the learner community is not publication on the open internet. Someone who knows you may nevertheless recognize you, and screenshots or copies others already hold cannot be recalled. This policy does not authorize selling learner data, using it for advertising or AI model training, or allowing arbitrary external systems to read it.
 
 ## 4. Differences between chat platforms
 

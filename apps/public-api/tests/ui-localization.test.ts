@@ -49,8 +49,10 @@ describe('Three-locale UI boundary', () => {
     expect(learnerPrivacyDocument('zh_CN')).toBe(learnerPrivacyDocument('zh_TW'));
     expect(learnerPrivacyVersion).toBe('baiyin-checkin-supplement-v1');
     expect(learnerPrivacyHash).toBe(
-      '1170bb34752f2b2484d0715f3fefa1474bd8fbb2345f82f575f358d6f7f65e82'
+      '71bc6a2aefb73e3c0010259f063f1cd445b95ff77a9801c2c4661e8a0301c4aa'
     );
+    expect(learnerPrivacyDocument('zh_TW')).not.toContain('可在支援的頁面管理或撤下分享');
+    expect(learnerPrivacyDocument('en')).not.toContain('You may manage or withdraw shares');
   });
   it('accepts only the canonical three codes, never treating a locale as a region or SQL identifier', () => {
     expect(supportedLocales).toEqual(['zh_TW', 'zh_CN', 'en']);

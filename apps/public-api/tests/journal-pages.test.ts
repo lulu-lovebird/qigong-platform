@@ -377,61 +377,43 @@ describe('Journal generated pages and unsaved-edit behavior', () => {
       expect(f.confirm).not.toHaveBeenCalled();
     }
   );
+  it.each(['zh_TW', 'zh_CN', 'en'] as const)(
+    'hides the My sharing tab entry across Telegram, LINE, and WhatsApp in %s',
+    (locale) => {
+      const t = journalTexts(locale);
+      for (const html of [
+        renderLearnerJournalPage(locale),
+        renderChannelWorkspacePage({ platform: 'line', liffId: '123-profile' }, 'journal', locale),
+        renderChannelWorkspacePage({ platform: 'whatsapp' }, 'journal', locale)
+      ]) {
+        const markup = html.split('<script>')[0]!;
+        expect(markup).not.toContain('id="show-mine"');
+        expect(markup).not.toContain(`>${t.mine}<`);
+        expect(markup).toContain('id="show-feed"');
+        expect(markup).toContain(`>${t.feed}<`);
+        expect(html).not.toContain("$('show-mine')");
+      }
+      const waMarkup = renderChannelWorkspacePage(
+        { platform: 'whatsapp' },
+        'journal',
+        locale
+      ).split('<script>')[0]!;
+      expect(waMarkup).toContain('id="whatsapp-author-disclosure"');
+    }
+  );
   it.each(['en', 'zh_TW'] as const)(
-    'requires explicit sharing selections and preserves other card drafts in %s',
+    'renders the shared feed and reloads cleanly without the show-mine button in %s',
     async (locale) => {
       const f = fixture('learner', locale);
       await settle();
       expect(f.texts(f.get('journal-entries'))).toContain('<script>Shared note</script>');
-      await f.get('show-mine').onclick?.();
-      await settle();
-      const cards = f.get('journal-entries').children;
-      const controls = f.descendants(cards[0]!, 'input');
-      expect(controls.slice(1).every((e) => !e.checked)).toBe(true);
-      const buttons = f.descendants(cards[0]!, 'button');
-      await buttons[0]!.onclick?.();
-      expect(f.get('journal-status').textContent).toBe(f.t.invalid);
-      controls[0]!.value = 'My alias';
-      controls[0]!.oninput?.();
-      controls[1]!.checked = true;
-      await controls[1]!.onchange?.();
-      const other = f.descendants(cards[1]!, 'input')[0]!;
-      other.value = 'Other draft';
-      other.oninput?.();
-      await buttons[0]!.onclick?.();
-      const request = f.fetchMock.mock.calls.find((c) => requestPath(c[0]).endsWith('/publish'))!;
-      expect(jsonBody(request[1]?.body)).toMatchObject({
-        alias: 'My alias',
-        shareNote: true,
-        shareFeelings: false,
-        externalEnabled: false,
-        active: true,
-        version: 0
-      });
-      expect(other.value).toBe('Other draft');
-      expect(f.app.enableClosingConfirmation).toHaveBeenCalled();
-    }
-  );
-  it.each(['en', 'zh_TW'] as const)(
-    'preserves sharing values on failed writes and cancelled cross-view navigation in %s',
-    async (locale) => {
-      const f = fixture('learner', locale);
-      await settle();
-      await f.get('show-mine').onclick?.();
-      await settle();
-      const card = f.get('journal-entries').children[0]!,
-        inputs = f.descendants(card, 'input');
-      inputs[0]!.value = 'Keep alias';
-      inputs[0]!.oninput?.();
-      inputs[1]!.checked = true;
-      await inputs[1]!.onchange?.();
-      f.fetchMock.mockResolvedValueOnce(new Response('{}', { status: 409 }));
-      await f.descendants(card, 'button')[0]!.onclick?.();
-      expect(inputs[0]!.value).toBe('Keep alias');
-      f.confirm.mockReturnValue(false);
+      expect(f.get('show-feed').disabled).toBe(false);
       await f.get('show-feed').onclick?.();
-      expect(f.get('journal-entries').children[0]).toBe(card);
-      expect(f.get('journal-status').textContent).toBe(f.t.conflict);
+      await settle();
+      expect(
+        f.fetchMock.mock.calls.filter((c) => requestPath(c[0]).endsWith('/feed'))
+      ).toHaveLength(2);
+      expect(f.fetchMock.mock.calls.some((c) => requestPath(c[0]).endsWith('/own'))).toBe(false);
     }
   );
 });
