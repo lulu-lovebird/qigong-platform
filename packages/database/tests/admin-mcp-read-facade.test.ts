@@ -117,7 +117,7 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
     pool = database.pool;
     dispose = () => database.dispose();
     const first = await runMigrations(pool, directory);
-    expect(first.applied.at(-1)).toBe('0084_admin_mcp_phase2_tags_venues.sql');
+    expect(first.applied.at(-1)).toBe('0085_admin_mcp_phase2_achievements.sql');
     expect(first.applied).toContain('0064_admin_mcp_read_facade.sql');
     expect(first.applied).toContain('0080_admin_mcp_oidc_principal_resolver.sql');
     expect(first.applied).toContain('0081_admin_mcp_phase1_read_facade.sql');
@@ -292,7 +292,7 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
        FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
        WHERE n.nspname='admin' AND p.proname LIKE 'mcp_read_%'`
     );
-    expect(result.rows).toHaveLength(16);
+    expect(result.rows).toHaveLength(20);
     for (const row of result.rows)
       expect(row).toMatchObject({
         prosecdef: true,
@@ -718,7 +718,7 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
        FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
        WHERE n.nspname='admin' AND p.proname LIKE 'mcp_op_%'`
     );
-    expect(opAcls.rows).toHaveLength(8);
+    expect(opAcls.rows).toHaveLength(9);
     for (const row of opAcls.rows) {
       expect(row).toMatchObject({
         prosecdef: true,
@@ -1512,6 +1512,257 @@ describe.runIf(Boolean(databaseUrl))('0064 real PostgreSQL restricted read facad
     expect(venueGet2).toMatchObject({
       ok: true,
       data: { venueId: createdVenueId, version: 2, timezone: 'Asia/Taipei', hasAttendance: true }
+    });
+  });
+
+  it('enforces Phase 2D achievement draft & publication candidate writes without activating rules under real PG16', async () => {
+    const webSessionToken = 'p2d-web-session-' + 'd'.repeat(28);
+    await pool.query(
+      `INSERT INTO admin.sessions(principal_id, token_hash, expires_at)
+       VALUES ($1, public.digest($2, 'sha256'), clock_timestamp() + INTERVAL '1 hour')`,
+      [superPrincipal, webSessionToken]
+    );
+
+    const phase2 = createAdminMcpPhase2Service({
+      pool,
+      publicOrigin: 'https://checkin.baiyinqigong.org'
+    });
+    const makeCtx = () => ({
+      requestId: randomUUID(),
+      signal: new AbortController().signal,
+      authorization: {
+        principalId: superPrincipal,
+        clientId: 'codex-phase2d',
+        principalActive: true as const,
+        isSuperAdmin: true as const,
+        clientAuthorized: true as const,
+        scopes: ['admin:summary:read', 'admin:achievements:manage'],
+        expiresAt: new Date(Date.now() + 60_000).toISOString()
+      }
+    });
+    const decideWeb = async (operationId: string, decision: 'approve' | 'reject' | 'cancel') =>
+      withRequestContext(
+        pool,
+        'qigong_api_runtime',
+        { requestId: randomUUID(), principalId: superPrincipal },
+        (client) =>
+          client.query<{ data: Record<string, unknown> }>(
+            'SELECT admin.mcp_op_decide_for_web($1::text, $2::uuid, $3::text, $4::text, 900) AS data',
+            [webSessionToken, operationId, decision, 'Reviewed Phase 2D']
+          )
+      );
+
+    // 1. Read catalog
+    const catalogRes = await phase2.execute('achievements_get_catalog', {}, makeCtx());
+    expect(catalogRes.ok).toBe(true);
+    if (!catalogRes.ok) throw new Error('expected catalogRes');
+    expect(Array.isArray(catalogRes.data.definitions)).toBe(true);
+
+    // 2. Create an independent event draft (future effectiveDate so it is eligible for publication candidate)
+    const futureYear = new Date().getUTCFullYear() + 2;
+    const startDate = `${futureYear}-07-01`;
+    const endDate = `${futureYear}-07-31`;
+    const prepCreate = await phase2.execute(
+      'achievements_prepare_save_draft',
+      {
+        expectedRevision: 0,
+        subject: 'event',
+        code: null,
+        year: null,
+        config: {
+          nameZhTw: 'MCP 測試夏季築基',
+          nameZhCn: 'MCP 测试夏季筑基',
+          nameEn: 'MCP Test Summer Event',
+          description: '由 MCP 建立並於 Web Admin 核准之活動草稿',
+          effectiveDate: startDate,
+          startDate,
+          endDate,
+          timezone: 'Asia/Taipei',
+          requiredDays: 14,
+          continuous: false
+        },
+        reason: '建立測試活動草稿',
+        idempotencyKey: 'p2d-create-1'
+      },
+      makeCtx()
+    );
+    expect(prepCreate.ok).toBe(true);
+    if (!prepCreate.ok) throw new Error('expected prepCreate');
+    await decideWeb(prepCreate.data.operationId as string, 'approve');
+    const createCommit = await phase2.execute(
+      'operations_commit',
+      { operationId: prepCreate.data.operationId as string, idempotencyKey: 'p2d-create-commit-1' },
+      makeCtx()
+    );
+    expect(createCommit.ok).toBe(true);
+    if (!createCommit.ok) throw new Error('expected createCommit');
+    const draftResult = createCommit.data.result as {
+      draftId: string;
+      code: string;
+      revision: number;
+    };
+    expect(draftResult.revision).toBe(1);
+    expect(draftResult.code).toMatch(/^event_[a-f0-9]{32}$/);
+
+    // 3. List & get draft + publicationReview
+    const listDrafts = await phase2.execute('achievements_list_drafts', { page: 1 }, makeCtx());
+    expect(listDrafts.ok).toBe(true);
+
+    const getDraft1 = await phase2.execute(
+      'achievements_get_draft',
+      { draftId: draftResult.draftId },
+      makeCtx()
+    );
+    expect(getDraft1.ok).toBe(true);
+    if (!getDraft1.ok) throw new Error('expected getDraft1');
+    const review1 = getDraft1.data.publicationReview as {
+      revision: number;
+      configHash: string;
+      baseHash: string;
+      sourceHash: string;
+      eligible: boolean;
+    };
+    expect(review1.eligible).toBe(true);
+
+    // 4. Update draft (revision 1 -> 2)
+    const prepUpdate = await phase2.execute(
+      'achievements_prepare_save_draft',
+      {
+        draftId: draftResult.draftId,
+        expectedRevision: 1,
+        subject: 'event',
+        code: draftResult.code,
+        year: null,
+        config: {
+          nameZhTw: 'MCP 測試夏季築基（更新版）',
+          nameZhCn: 'MCP 测试夏季筑基（更新版）',
+          nameEn: 'MCP Test Summer Event v2',
+          description: '更新門檻為 21 天',
+          effectiveDate: startDate,
+          startDate,
+          endDate,
+          timezone: 'Asia/Taipei',
+          requiredDays: 21,
+          continuous: true
+        },
+        reason: '調整達標天數',
+        idempotencyKey: 'p2d-update-1'
+      },
+      makeCtx()
+    );
+    expect(prepUpdate.ok).toBe(true);
+    if (!prepUpdate.ok) throw new Error('expected prepUpdate');
+    await decideWeb(prepUpdate.data.operationId as string, 'approve');
+    const updateCommit = await phase2.execute(
+      'operations_commit',
+      { operationId: prepUpdate.data.operationId as string, idempotencyKey: 'p2d-update-commit-1' },
+      makeCtx()
+    );
+    expect(updateCommit).toMatchObject({
+      ok: true,
+      data: { status: 'succeeded', result: { draftId: draftResult.draftId, revision: 2 } }
+    });
+
+    // 5. Prepare publication candidate (awaiting_activation ONLY — NEVER activated!)
+    const getDraft2 = await phase2.execute(
+      'achievements_get_draft',
+      { draftId: draftResult.draftId },
+      makeCtx()
+    );
+    if (!getDraft2.ok) throw new Error('expected getDraft2');
+    const review2 = getDraft2.data.publicationReview as {
+      revision: number;
+      configHash: string;
+      baseHash: string;
+      sourceHash: string;
+      eligible: boolean;
+    };
+    expect(review2.revision).toBe(2);
+    expect(review2.eligible).toBe(true);
+
+    const prepPub = await phase2.execute(
+      'achievements_prepare_publication',
+      {
+        draftId: draftResult.draftId,
+        expectedRevision: review2.revision,
+        expectedConfigHash: review2.configHash,
+        expectedBaseHash: review2.baseHash,
+        expectedSourceHash: review2.sourceHash,
+        reason: '建立候選發布版本待 Web Admin 正式啟用',
+        idempotencyKey: 'p2d-pub-1'
+      },
+      makeCtx()
+    );
+    expect(prepPub.ok).toBe(true);
+    if (!prepPub.ok) throw new Error('expected prepPub');
+    await decideWeb(prepPub.data.operationId as string, 'approve');
+    const pubCommit = await phase2.execute(
+      'operations_commit',
+      { operationId: prepPub.data.operationId as string, idempotencyKey: 'p2d-pub-commit-1' },
+      makeCtx()
+    );
+    expect(pubCommit).toMatchObject({
+      ok: true,
+      data: {
+        status: 'succeeded',
+        result: {
+          draftId: draftResult.draftId,
+          code: draftResult.code,
+          state: 'awaiting_activation',
+          activationEnabled: false
+        }
+      }
+    });
+
+    // Verify NO live rule version was activated in core.achievement_rule_versions!
+    const liveRuleCount = await pool.query<{ count: string }>(
+      'SELECT count(*)::text AS count FROM core.achievement_rule_versions WHERE badge_code = $1',
+      [draftResult.code]
+    );
+    expect(liveRuleCount.rows[0]!.count).toBe('0');
+
+    // List candidates includes the newly prepared candidate
+    const listCandidates = await phase2.execute(
+      'achievements_list_candidates',
+      { page: 1 },
+      makeCtx()
+    );
+    expect(listCandidates.ok).toBe(true);
+    if (listCandidates.ok) {
+      const rows = listCandidates.data.rows as Array<{ code: string; state: string }>;
+      expect(
+        rows.some((r) => r.code === draftResult.code && r.state === 'awaiting_activation')
+      ).toBe(true);
+    }
+
+    // 6. Archive draft
+    const prepArchive = await phase2.execute(
+      'achievements_prepare_archive_draft',
+      {
+        draftId: draftResult.draftId,
+        expectedRevision: 2,
+        reason: '測試封存草稿',
+        idempotencyKey: 'p2d-archive-1'
+      },
+      makeCtx()
+    );
+    expect(prepArchive.ok).toBe(true);
+    if (!prepArchive.ok) throw new Error('expected prepArchive');
+    await decideWeb(prepArchive.data.operationId as string, 'approve');
+    const archiveCommit = await phase2.execute(
+      'operations_commit',
+      {
+        operationId: prepArchive.data.operationId as string,
+        idempotencyKey: 'p2d-archive-commit-1'
+      },
+      makeCtx()
+    );
+    expect(archiveCommit).toMatchObject({
+      ok: true,
+      data: {
+        status: 'succeeded',
+        result: { draftId: draftResult.draftId, revision: 3, state: 'archived' }
+      }
     });
   });
 });

@@ -1,11 +1,9 @@
-# Admin MCP：Authgear Portal 與遠端 MCP 客戶端設置指南（Batch 1）
+# Admin MCP：Authgear Portal 與遠端 MCP 客戶端設置指南（Phase 1 + Phase 2）
 
-本指南對應 [admin-mcp-v1.md](../architecture/admin-mcp-v1.md) 與 [admin-mcp-client-acceptance.md](admin-mcp-client-acceptance.md)，涵蓋 Batch 1 完成的：
+本指南對應 [admin-mcp-v1.md](../architecture/admin-mcp-v1.md) 與 [admin-mcp-client-acceptance.md](admin-mcp-client-acceptance.md)，涵蓋：
 
-- **獨立 OAuth Client ＋ 專屬 API Resource Audience 驗證**（`ADMIN_MCP_OIDC_RESOURCE_AUDIENCE`）
-- **RLS 相容的即時 Super Admin 驗證**（`0080_admin_mcp_oidc_principal_resolver.sql`）
-- **RFC 9728 OAuth Protected Resource Metadata**（`/.well-known/oauth-protected-resource/mcp/admin`）
-- **標準 MCP Streamable HTTP（JSON-RPC 2.0）**：`initialize`、`notifications/initialized`、`ping`、`tools/list`、`tools/call`
+- **Phase 1（唯讀）**：獨立 OAuth Client ＋ API Resource Audience（`ADMIN_MCP_OIDC_RESOURCE_AUDIENCE`）、RLS 相容即時 Super Admin 驗證（`0080`–`0081`）、RFC 9728 Metadata、標準 MCP Streamable HTTP（12 項唯讀工具）
+- **Phase 2（受控寫入，預設關閉，需明確啟用 `ADMIN_MCP_WRITE_ENABLED=true`）**：兩段式真人核准引擎（`0082`–`0085`）、Web Admin `/admin/mcp-operations` 審批介面，涵蓋練功指引、邀請碼（10 分鐘一次性 AES-256-GCM 領取）、快速標籤、團練場場地設定，以及活動與成就草稿／候選發布（**正式啟用僅限 Web Admin**）
 
 > **安全隔離提醒**：
 > Admin MCP 使用的是**平台管理員專用 Authgear Project（`ADMIN_OIDC_ISSUER_URL`）**，與白雁官網 Website API 的獨立 Authgear Project（`garden-c63pyd.authgear.cloud`）完全隔離；兩邊憑證、Client ID 與 API Resource 嚴格禁止混用。
@@ -112,4 +110,53 @@ MCP 端點：`https://checkin.baiyinqigong.org/mcp/admin`（`POST`，`Content-Ty
 ## 4. 權限與緊急停用
 
 - **即時權限生效**：每次呼叫都會在 PostgreSQL 透過 `admin.mcp_resolve_super_admin` 即時檢查該登入帳號是否仍為 `active` 且具有效 global `super_admin` grant，**不快取角色狀態**；在 Web Admin 停用管理員或撤銷 grant 後立即失效。
-- **緊急關閉**：於 `/etc/qigong-platform/api.env` 設 `ADMIN_MCP_ENABLED=false` 並重啟 `qigong-platform-api`，或在 Authgear Portal 停用該 MCP OAuth Client。
+- **緊急關閉**：於 `/etc/qigong-platform/api.env` 設 `ADMIN_MCP_ENABLED=false`（或僅關閉寫入 `ADMIN_MCP_WRITE_ENABLED=false`）並重啟 `qigong-platform-api`，或在 Authgear Portal 停用該 MCP OAuth Client。
+
+---
+
+## 5. Phase 2 受控寫入啟用步驟（Opt-In）
+
+Phase 2 寫入工具由 `ADMIN_MCP_WRITE_ENABLED` 控管（預設 `false`）。所有寫入皆採嚴格**兩段式真人審批流程**：`*_prepare_*`（產生 15 分鐘提案）→ 真人於 Web Admin `/admin/mcp-operations` 檢視純文字 diff 並按 **Approve**（15 分鐘核准執行視窗）→ 原 AI 助理呼叫 `operations_commit`。
+
+### Step 1：在 Authgear Portal 新增 5 個 Phase 2 寫入 Scopes
+
+於管理員 Authgear Project 的 `Qigong Admin MCP v1` API Resource（`https://checkin.baiyinqigong.org/mcp/admin`）新增以下 5 個 Scopes，並授權給獨立的 MCP Client（`ADMIN_MCP_OIDC_CLIENT_ID`）：
+
+| Scope                       | 對應功能模組                                | 安全邊界                                                                |
+| --------------------------- | ------------------------------------------- | ----------------------------------------------------------------------- |
+| `admin:guidance:manage`     | 練功指引（建立／更新／匯入／刪除）          | 樂觀鎖 `revision`、單次最多匯入 50 筆                                   |
+| `admin:invites:manage`      | LINE / Telegram / WhatsApp 邀請碼建立與撤銷 | **原始 token／連結絕不回傳給 AI/MCP**；限 Web Admin 10 分鐘內一次性領取 |
+| `admin:tags:manage`         | 快速標籤設定                                | 最多 30 個、既有標籤僅可停用不可刪除、版本樂觀鎖                        |
+| `admin:venues:manage`       | 團練場場地建立與更新                        | `code` 不可變更、已有打卡後鎖定 `regionId`/`timezone`、禁止硬刪除       |
+| `admin:achievements:manage` | 活動與成就草稿及候選發布建立                | **僅開放至候選發布（`awaiting_activation`），正式啟用僅限 Web Admin**   |
+
+> 若某次只需要開放部分寫入能力（例如僅開放練功指引與快速標籤），可僅於 Authgear 勾選對應的 Scope。
+
+### Step 2：設定 `/etc/qigong-platform/api.env`
+
+在套用 migrations `0082`–`0085`（務必以 `postgres` 身分執行，使 `SECURITY DEFINER` 函數由 `postgres` 擁有）後，於 `/etc/qigong-platform/api.env` 加入：
+
+```dotenv
+ADMIN_MCP_WRITE_ENABLED=true
+# 32-byte AES-256-GCM 一次性邀請連結加密金鑰（用 `openssl rand -hex 32` 產生，切勿提交到 git）
+ADMIN_MCP_INVITE_REVEAL_KEY=<64-char-hex-key>
+```
+
+重啟並驗證 Discovery 已列出全部 11 個 Scopes（6 唯讀 + 5 寫入）：
+
+```bash
+systemctl restart qigong-platform-api
+curl -fsS https://checkin.baiyinqigong.org/.well-known/oauth-protected-resource/mcp/admin | jq .scopes_supported
+```
+
+### Step 3：MCP 客戶端重新授權
+
+在 Authgear 新增寫入 Scopes 後，MCP 客戶端（如 Codex）需重新完成一次 OAuth 登入，以取得包含新 Scopes 的 Access Token。
+
+### Step 4：Web Admin 審批與領取操作
+
+1. AI 助理呼叫任一 `*_prepare_*` 工具後，會回傳 `approvalUrl`（`https://checkin.baiyinqigong.org/admin/mcp-operations?op=<operationId>`）。
+2. 真人 Super Admin 登入 Web Admin 開啟該頁面，檢視純文字變更預覽並點擊 **核准（Approve）** 或 **拒絕（Reject）**（GET 頁面零副作用；決策動作受 session + CSRF + Origin 保護）。
+3. 核准後通知原 AI 助理執行 `operations_commit(operationId, idempotencyKey)`。
+4. 若為**建立邀請碼**，請回到 Web Admin `/admin/mcp-operations` 該筆操作卡片，於 10 分鐘內點擊 **「領取邀請連結（一次性）」** 複製連結（領取後密文立即自資料庫清除）。
+5. 若為**活動與成就候選發布**，請前往 Web Admin `/admin/achievement-management` 進行最終檢視與正式啟用。

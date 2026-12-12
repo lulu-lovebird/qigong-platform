@@ -112,6 +112,37 @@ const venueDetailSchema = z
   })
   .strict();
 
+const achievementDraftEnvelopeSchema = z
+  .object({
+    draft: z
+      .object({
+        id: z.uuid(),
+        subject: z.enum(['rule', 'activity', 'challenge', 'event']),
+        code: z.string(),
+        year: z.number().int().nullable(),
+        config: z.record(z.string(), z.unknown()),
+        revision: z.number().int().min(1),
+        state: z.enum(['draft', 'archived'])
+      })
+      .loose(),
+    publicationReview: z
+      .object({
+        draftId: z.uuid(),
+        revision: z.number().int().min(1),
+        subject: z.enum(['rule', 'activity', 'challenge', 'event']),
+        code: z.string(),
+        year: z.number().int().nullable(),
+        configHash: z.string().regex(/^[a-f0-9]{64}$/),
+        baseHash: z.string().regex(/^[a-f0-9]{64}$/),
+        sourceHash: z.string().regex(/^[a-f0-9]{64}$/),
+        effectiveDate: z.iso.date(),
+        eligible: z.boolean(),
+        blockedReason: z.string().nullable()
+      })
+      .loose()
+  })
+  .strict();
+
 const guidanceStateSchema = z
   .object({
     campaignId: z.uuid(),
@@ -922,6 +953,228 @@ export const createAdminMcpPhase2Service = (options: AdminMcpPhase2ServiceOption
                 return ok(decorateOperation(res.rows[0]?.data));
               }
 
+              case 'achievements_get_catalog': {
+                const res = await client.query<{ data: unknown }>(
+                  'SELECT admin.mcp_read_achievement_catalog() AS data'
+                );
+                if (!isRecord(res.rows[0]?.data)) return fail('result_unavailable');
+                return ok(res.rows[0].data);
+              }
+
+              case 'achievements_list_drafts': {
+                const res = await client.query<{ data: unknown }>(
+                  'SELECT admin.mcp_read_achievement_drafts($1::integer) AS data',
+                  [call.arguments.page]
+                );
+                if (!isRecord(res.rows[0]?.data)) return fail('result_unavailable');
+                return ok(res.rows[0].data);
+              }
+
+              case 'achievements_get_draft': {
+                const res = await client.query<{ data: unknown }>(
+                  'SELECT admin.mcp_read_achievement_draft($1::uuid) AS data',
+                  [call.arguments.draftId]
+                );
+                const envelope = achievementDraftEnvelopeSchema.parse(res.rows[0]?.data);
+                return ok(envelope);
+              }
+
+              case 'achievements_list_candidates': {
+                const res = await client.query<{ data: unknown }>(
+                  'SELECT admin.mcp_read_achievement_candidates($1::integer) AS data',
+                  [call.arguments.page]
+                );
+                if (!isRecord(res.rows[0]?.data)) return fail('result_unavailable');
+                return ok(res.rows[0].data);
+              }
+
+              case 'achievements_prepare_save_draft': {
+                const args = call.arguments;
+                const draftId = args.draftId ?? null;
+                let beforeConfig: Record<string, unknown> | null = null;
+                if (draftId !== null) {
+                  const existingRes = await client.query<{ data: unknown }>(
+                    'SELECT admin.mcp_read_achievement_draft($1::uuid) AS data',
+                    [draftId]
+                  );
+                  const existing = achievementDraftEnvelopeSchema.parse(existingRes.rows[0]?.data);
+                  if (
+                    existing.draft.state !== 'draft' ||
+                    existing.draft.revision !== args.expectedRevision
+                  ) {
+                    return fail('version_conflict');
+                  }
+                  if (
+                    existing.draft.subject !== args.subject ||
+                    existing.draft.code !== (args.code ?? null) ||
+                    existing.draft.year !== (args.year ?? null)
+                  ) {
+                    return fail('invalid_request');
+                  }
+                  beforeConfig = existing.draft.config;
+                }
+                const payload = {
+                  expectedRevision: args.expectedRevision,
+                  subject: args.subject,
+                  code: args.code ?? null,
+                  year: args.year ?? null,
+                  config: args.config
+                };
+                const payloadHash = canonicalJsonHash({
+                  type: 'achievement_save_draft',
+                  draftId,
+                  payload
+                });
+                const preview = {
+                  action:
+                    draftId === null ? 'create_achievement_draft' : 'update_achievement_draft',
+                  draftId,
+                  subject: args.subject,
+                  code: args.code ?? null,
+                  year: args.year ?? null,
+                  expectedRevision: args.expectedRevision,
+                  ...(beforeConfig ? { beforeConfig } : {}),
+                  afterConfig: args.config,
+                  activationPolicy: 'draft_only_no_live_effect'
+                };
+                const res = await client.query<{ data: unknown }>(
+                  `SELECT admin.mcp_op_prepare(
+                    $1::text, $2::text, $3::text, $4::text, $5::uuid, $6::integer,
+                    $7::jsonb, $8::text, $9::jsonb, $10::text, $11::integer
+                  ) AS data`,
+                  [
+                    auth.clientId,
+                    args.idempotencyKey,
+                    'achievement_save_draft',
+                    'achievement_draft',
+                    draftId,
+                    draftId === null ? null : args.expectedRevision,
+                    JSON.stringify(payload),
+                    payloadHash,
+                    JSON.stringify(preview),
+                    args.reason,
+                    900
+                  ]
+                );
+                return ok(decorateOperation(res.rows[0]?.data));
+              }
+
+              case 'achievements_prepare_archive_draft': {
+                const args = call.arguments;
+                const existingRes = await client.query<{ data: unknown }>(
+                  'SELECT admin.mcp_read_achievement_draft($1::uuid) AS data',
+                  [args.draftId]
+                );
+                const existing = achievementDraftEnvelopeSchema.parse(existingRes.rows[0]?.data);
+                if (
+                  existing.draft.state !== 'draft' ||
+                  existing.draft.revision !== args.expectedRevision
+                ) {
+                  return fail('version_conflict');
+                }
+                const payload = { draftId: args.draftId };
+                const payloadHash = canonicalJsonHash({
+                  type: 'achievement_archive_draft',
+                  draftId: args.draftId,
+                  expectedRevision: args.expectedRevision
+                });
+                const preview = {
+                  action: 'archive_achievement_draft',
+                  draftId: args.draftId,
+                  subject: existing.draft.subject,
+                  code: existing.draft.code,
+                  year: existing.draft.year,
+                  expectedRevision: args.expectedRevision
+                };
+                const res = await client.query<{ data: unknown }>(
+                  `SELECT admin.mcp_op_prepare(
+                    $1::text, $2::text, $3::text, $4::text, $5::uuid, $6::integer,
+                    $7::jsonb, $8::text, $9::jsonb, $10::text, $11::integer
+                  ) AS data`,
+                  [
+                    auth.clientId,
+                    args.idempotencyKey,
+                    'achievement_archive_draft',
+                    'achievement_draft',
+                    args.draftId,
+                    args.expectedRevision,
+                    JSON.stringify(payload),
+                    payloadHash,
+                    JSON.stringify(preview),
+                    args.reason,
+                    900
+                  ]
+                );
+                return ok(decorateOperation(res.rows[0]?.data));
+              }
+
+              case 'achievements_prepare_publication': {
+                const args = call.arguments;
+                const existingRes = await client.query<{ data: unknown }>(
+                  'SELECT admin.mcp_read_achievement_draft($1::uuid) AS data',
+                  [args.draftId]
+                );
+                const existing = achievementDraftEnvelopeSchema.parse(existingRes.rows[0]?.data);
+                const rev = existing.publicationReview;
+                if (
+                  rev.revision !== args.expectedRevision ||
+                  rev.configHash !== args.expectedConfigHash ||
+                  rev.baseHash !== args.expectedBaseHash ||
+                  rev.sourceHash !== args.expectedSourceHash
+                ) {
+                  return fail('version_conflict');
+                }
+                if (!rev.eligible) {
+                  return fail(
+                    rev.blockedReason === 'source_changed' ? 'version_conflict' : 'invalid_request'
+                  );
+                }
+                const payload = {
+                  expectedConfigHash: args.expectedConfigHash,
+                  expectedBaseHash: args.expectedBaseHash,
+                  expectedSourceHash: args.expectedSourceHash
+                };
+                const payloadHash = canonicalJsonHash({
+                  type: 'achievement_prepare_publication',
+                  draftId: args.draftId,
+                  expectedRevision: args.expectedRevision,
+                  payload
+                });
+                const preview = {
+                  action: 'prepare_achievement_publication_candidate',
+                  draftId: args.draftId,
+                  subject: rev.subject,
+                  code: rev.code,
+                  year: rev.year,
+                  effectiveDate: rev.effectiveDate,
+                  expectedRevision: args.expectedRevision,
+                  expectedConfigHash: args.expectedConfigHash,
+                  expectedBaseHash: args.expectedBaseHash,
+                  expectedSourceHash: args.expectedSourceHash,
+                  activationPolicy: 'web_admin_only_not_activated_by_mcp'
+                };
+                const res = await client.query<{ data: unknown }>(
+                  `SELECT admin.mcp_op_prepare(
+                    $1::text, $2::text, $3::text, $4::text, $5::uuid, $6::integer,
+                    $7::jsonb, $8::text, $9::jsonb, $10::text, $11::integer
+                  ) AS data`,
+                  [
+                    auth.clientId,
+                    args.idempotencyKey,
+                    'achievement_prepare_publication',
+                    'achievement_publication_candidate',
+                    args.draftId,
+                    args.expectedRevision,
+                    JSON.stringify(payload),
+                    payloadHash,
+                    JSON.stringify(preview),
+                    args.reason,
+                    900
+                  ]
+                );
+                return ok(decorateOperation(res.rows[0]?.data));
+              }
+
               case 'operations_commit': {
                 const args = call.arguments;
                 const opRes = await client.query<{ data: unknown }>(
@@ -1057,6 +1310,27 @@ export const createAdminMcpPhase2Service = (options: AdminMcpPhase2ServiceOption
                 ) {
                   const commitRes = await client.query<{ data: unknown }>(
                     'SELECT admin.mcp_op_commit_venue($1::uuid, $2::text, $3::text) AS data',
+                    [args.operationId, auth.clientId, args.idempotencyKey]
+                  );
+                  const outcome = commitRes.rows[0]?.data;
+                  if (!isRecord(outcome)) return fail('outcome_unknown');
+                  if (typeof outcome.errorCode === 'string') {
+                    const code = outcome.errorCode as AdminMcpPhase2ErrorCode;
+                    return fail(code);
+                  }
+                  if (outcome.status === 'succeeded' && isRecord(outcome.operation)) {
+                    return ok(decorateOperation(outcome.operation));
+                  }
+                  return fail('outcome_unknown');
+                }
+
+                if (
+                  existing.operationType === 'achievement_save_draft' ||
+                  existing.operationType === 'achievement_archive_draft' ||
+                  existing.operationType === 'achievement_prepare_publication'
+                ) {
+                  const commitRes = await client.query<{ data: unknown }>(
+                    'SELECT admin.mcp_op_commit_achievement($1::uuid, $2::text, $3::text) AS data',
                     [args.operationId, auth.clientId, args.idempotencyKey]
                   );
                   const outcome = commitRes.rows[0]?.data;
