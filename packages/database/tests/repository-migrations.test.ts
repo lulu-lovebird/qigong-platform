@@ -55,7 +55,7 @@ describeWithDatabase('repository migrations', () => {
     const status = await getMigrationStatus(
       pool,
       '0001_platform_baseline.sql',
-      '0085_admin_mcp_phase2_achievements.sql'
+      '0086_admin_achievement_phase2_icons.sql'
     );
 
     expect(first.applied).toEqual([
@@ -143,13 +143,14 @@ describeWithDatabase('repository migrations', () => {
       '0082_admin_mcp_phase2_operations.sql',
       '0083_admin_mcp_phase2_invites.sql',
       '0084_admin_mcp_phase2_tags_venues.sql',
-      '0085_admin_mcp_phase2_achievements.sql'
+      '0085_admin_mcp_phase2_achievements.sql',
+      '0086_admin_achievement_phase2_icons.sql'
     ]);
     expect(second.applied).toEqual([]);
     expect(status).toEqual({
-      currentVersion: '0085_admin_mcp_phase2_achievements.sql',
+      currentVersion: '0086_admin_achievement_phase2_icons.sql',
       minimumVersion: '0001_platform_baseline.sql',
-      maximumVersion: '0085_admin_mcp_phase2_achievements.sql',
+      maximumVersion: '0086_admin_achievement_phase2_icons.sql',
       ready: true
     });
   });
@@ -217,7 +218,8 @@ describeWithDatabase('repository migrations', () => {
         '0082_admin_mcp_phase2_operations.sql',
         '0083_admin_mcp_phase2_invites.sql',
         '0084_admin_mcp_phase2_tags_venues.sql',
-        '0085_admin_mcp_phase2_achievements.sql'
+        '0085_admin_mcp_phase2_achievements.sql',
+        '0086_admin_achievement_phase2_icons.sql'
       ]);
       expect((await runMigrations(pool, currentMigrationsDirectory)).applied).toEqual([]);
       expect((await pool.query('SELECT * FROM identity.people ORDER BY id')).rows).toEqual(
@@ -247,7 +249,7 @@ describeWithDatabase('repository migrations', () => {
         await getMigrationStatus(
           pool,
           '0001_platform_baseline.sql',
-          '0085_admin_mcp_phase2_achievements.sql'
+          '0086_admin_achievement_phase2_icons.sql'
         )
       ).toMatchObject({ ready: true });
       expect(

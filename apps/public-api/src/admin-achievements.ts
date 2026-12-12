@@ -67,6 +67,8 @@ export const achievementCatalogSchema = z.object({
       activationState: z.enum(['scheduled', 'published', 'cancelled']).optional(),
       name: z.string(),
       displayName: z.string().optional(),
+      description: z.string().nullable().optional(),
+      icon: z.string().nullable().optional(),
       threshold: z.number().int().positive(),
       methodCodes: z.array(z.string()),
       ruleVersion: z.number().int().positive(),

@@ -3,6 +3,41 @@
 // Do not use icons to determine eligibility or award status.
 export const fallbackBadgeIcon = '🏅';
 
+export const curatedActivityBadgeIcons = Object.freeze([
+  '🏅',
+  '🌟',
+  '🔥',
+  '🐢',
+  '☀️',
+  '❄️',
+  '🪷',
+  '🌿',
+  '🕊️',
+  '💎',
+  '🏆',
+  '👑',
+  '🌅',
+  '🌙',
+  '🎉',
+  '🏮',
+  '💫',
+  '🌈',
+  '🪨',
+  '🍃'
+] as const);
+
+export const resolveBadgeIcon = (code: string, customIcon?: string | null): string => {
+  if (typeof customIcon === 'string') {
+    const trimmed = customIcon.trim();
+    if (trimmed.length > 0) return trimmed;
+  }
+  return Object.hasOwn(badgeIcons, code)
+    ? badgeIcons[code]!
+    : Object.hasOwn(venueBadgeIcons, code)
+      ? venueBadgeIcons[code]!
+      : fallbackBadgeIcon;
+};
+
 export const venueBadgeIcons: Readonly<Record<string, string>> = Object.freeze({
   venue_first_step: '🚩',
   venue_total_5: '🥉',
