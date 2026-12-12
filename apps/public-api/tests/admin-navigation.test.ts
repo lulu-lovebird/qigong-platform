@@ -2,7 +2,7 @@ import vm from 'node:vm';
 import { setImmediate } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
 import { renderAdminShell, type AdminPage } from '../src/admin-dashboard.js';
-import { adminTexts, type AdminLocale } from '../src/admin-locale.js';
+import type { AdminLocale } from '../src/admin-locale.js';
 type Event = { target: { closest: (selector: string) => Node | null }; preventDefault: () => void };
 type Handler = (event: Event) => unknown;
 interface Node {
@@ -123,6 +123,7 @@ const fixture = (
                     canReadJournal: options.allowed ?? false,
                     canManageTags: options.allowed ?? false,
                     canManageLearners: options.allowed ?? false,
+                    canImportRoster: options.allowed ?? false,
                     canReadShared: options.allowed ?? false,
                     canPublishPrivacy: options.allowed ?? false
                   }
@@ -190,7 +191,7 @@ describe('Compact grouped admin navigation', () => {
     expect(html).toContain('.access-error:empty { min-height:0; margin:0; }');
   });
   it.each(['zh_TW', 'zh_CN', 'en'] as const)(
-    'preserves ordered routes and three-language group names in %s',
+    'preserves ordered routes and reveals granted navigation links in %s',
     async (locale) => {
       const f = fixture(locale, { allowed: true, admin: true });
       await settle();
@@ -230,32 +231,66 @@ describe('Compact grouped admin navigation', () => {
         expect(f.groups.get(key)?.links.map((link) => link.href)).toEqual(
           paths.map((path) => path + '?lang=' + locale)
         );
-      const t = adminTexts(locale);
-      for (const title of [
-        t.navGroupReports,
-        t.navGroupLearners,
-        t.navGroupJournal,
-        t.navGroupSettings
-      ])
-        expect(f.html).toContain(title);
       expect(f.html).toContain('aria-current="page"');
       expect(f.html).toContain('aria-labelledby="nav-group-journal"');
       expect(f.groups.get('journal')?.hidden).toBe(false);
+      expect(f.links.filter((link) => link.dataset.journalNav && link.hidden)).toEqual([]);
     }
   );
-  it('starts capability-dependent groups hidden and never renders the admin-access link without the existing server grant', async () => {
-    const f = fixture();
-    expect(f.groups.get('journal')?.hidden).toBe(true);
-    await settle();
-    expect(f.groups.get('journal')?.hidden).toBe(true);
-    expect(
-      f.links
-        .filter((link) => link.dataset.journalNav || link.dataset.invites)
-        .every((link) => link.hidden)
-    ).toBe(true);
-    expect(f.links.some((link) => link.href.startsWith('/admin/administrators'))).toBe(false);
-    expect(f.groups.get('settings')?.links.some((link) => !link.hidden)).toBe(true);
-  });
+  const sidebarCopy: Record<AdminLocale, string> = {
+    en: `Bai Yin Qigong | Student Portal
+      Reports | Overview | Leaderboard | Achievements | Practice Analysis | Group Practice Attendance · Reports
+      Student Management | Pending Applications | Access Rights | Import Students | LINE invitations | Telegram / WhatsApp invitations | Practice Guides
+      Insights & Tags | Practice Feed | Check-in History | Edit feeling tags
+      Settings | Admin access | Privacy policy management | Notifications | Activity and achievement management | Group Practice Attendance · Venues | MCP Operation Approvals
+      GP Attendance | Venues | Weekend Attendance | Attendance History | Personnel / CSV
+      Log Out`,
+    zh_TW: `白雁氣功 | 學員與練功管理平台
+      報表與分析 | 總覽 | 排行榜 | 成就榜 | 功法分析 | 團練場出席管理 · 出席報表
+      學員管理 | 待審核學員 | 學員使用資格 | 學員名單匯入 | LINE 學員邀請 | Telegram／WhatsApp邀請 | 練功指引管理
+      心得與標籤 | 練功心得流 | 共享打卡歷史 | 編輯快速標籤
+      系統與個人設定 | 管理員權限 | 隱私權政策管理 | 我的通知設定 | 活動與成就管理 | 團練場出席管理 · 場地設定 | MCP 操作核准
+      團練場出席管理 | 場地設定 | 週末出席報表 | 學員出席歷程 | 人員／CSV
+      登出`,
+    zh_CN: `白雁气功 | 学员与练功管理平台
+      报表与分析 | 总览 | 排行榜 | 成就榜 | 功法分析 | 团练场出席管理 · 出席报表
+      学员管理 | 待审核学员 | 学员使用资格 | 學員名單匯入 | LINE 学员邀请 | Telegram／WhatsApp邀请 | 练功指引管理
+      心得与标签 | 练功心得流 | 共享打卡历史 | 编辑快速标签
+      系统与个人设定 | 管理员权限 | 隐私权政策管理 | 我的通知设定 | 活动与成就管理 | 团练场出席管理 · 场地设置 | MCP 操作核准
+      团练场出席管理 | 场地设置 | 周末出席报表 | 学员出席历程 | 人员／CSV
+      登出`
+  };
+  it.each(['zh_TW', 'zh_CN', 'en'] as const)(
+    'renders the exact ordered sidebar copy in %s',
+    (locale) => {
+      const html = renderAdminShell('overview', '', '', locale, true, true);
+      const sidebar = /<aside class="sidebar">([\s\S]*?)<\/aside>/.exec(html)?.[1];
+      if (!sidebar) throw new Error('Missing sidebar');
+      const labels = Array.from(
+        sidebar.matchAll(
+          /<(?:span class="brand-title-text"|small|summary class="nav-group-title"[^>]*|a [^>]*|button id="logout"[^>]*)>([^<]+)</g
+        ),
+        ([, label]) => label
+      );
+      expect(labels).toEqual(sidebarCopy[locale].split(/[|\n]/).map((label) => label.trim()));
+    }
+  );
+  it.each(['zh_TW', 'zh_CN', 'en'] as const)(
+    'starts capability-dependent groups hidden and requires the existing admin-access grant in %s',
+    async (locale) => {
+      const f = fixture(locale);
+      expect(f.groups.get('journal')?.hidden).toBe(true);
+      await settle();
+      expect(f.groups.get('journal')?.hidden).toBe(true);
+      expect(
+        f.links
+          .filter((link) => link.dataset.journalNav || link.dataset.invites)
+          .every((link) => link.hidden)
+      ).toBe(true);
+      expect(f.links.some((link) => link.href.startsWith('/admin/administrators'))).toBe(false);
+      expect(f.groups.get('settings')?.links.some((link) => !link.hidden)).toBe(true);
+    }
+  );
   it('requires an independent channel-invitation capability and fails closed', async () => {
     const granted = fixture('en', { channelInvites: true });
     const denied = fixture('en', { allowed: true, channelInvites: false });
