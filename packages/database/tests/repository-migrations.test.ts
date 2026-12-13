@@ -55,7 +55,7 @@ describeWithDatabase('repository migrations', () => {
     const status = await getMigrationStatus(
       pool,
       '0001_platform_baseline.sql',
-      '0091_telegram_optional_locale.sql'
+      '0092_telegram_optional_locale.sql'
     );
 
     expect(first.applied).toEqual([
@@ -149,13 +149,14 @@ describeWithDatabase('repository migrations', () => {
       '0088_achievement_version_catalog_perf.sql',
       '0089_update_privacy_policy_my_shares_copy.sql',
       '0090_global_source_nicknames.sql',
-      '0091_telegram_optional_locale.sql'
+      '0091_update_practice_method_english_names.sql',
+      '0092_telegram_optional_locale.sql'
     ]);
     expect(second.applied).toEqual([]);
     expect(status).toEqual({
-      currentVersion: '0091_telegram_optional_locale.sql',
+      currentVersion: '0092_telegram_optional_locale.sql',
       minimumVersion: '0001_platform_baseline.sql',
-      maximumVersion: '0091_telegram_optional_locale.sql',
+      maximumVersion: '0092_telegram_optional_locale.sql',
       ready: true
     });
     const optionalLocaleContract = await pool.query<{
@@ -266,7 +267,8 @@ describeWithDatabase('repository migrations', () => {
         '0088_achievement_version_catalog_perf.sql',
         '0089_update_privacy_policy_my_shares_copy.sql',
         '0090_global_source_nicknames.sql',
-        '0091_telegram_optional_locale.sql'
+        '0091_update_practice_method_english_names.sql',
+        '0092_telegram_optional_locale.sql'
       ]);
       expect((await runMigrations(pool, currentMigrationsDirectory)).applied).toEqual([]);
       expect((await pool.query('SELECT * FROM identity.people ORDER BY id')).rows).toEqual(
@@ -296,7 +298,7 @@ describeWithDatabase('repository migrations', () => {
         await getMigrationStatus(
           pool,
           '0001_platform_baseline.sql',
-          '0091_telegram_optional_locale.sql'
+          '0092_telegram_optional_locale.sql'
         )
       ).toMatchObject({ ready: true });
       expect(

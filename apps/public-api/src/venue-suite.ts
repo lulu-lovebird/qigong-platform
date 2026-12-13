@@ -6,6 +6,115 @@ import { venueDebugMigrationVersion } from './venue-debug.js';
 export const venueEntryGuidanceMigrationVersion = '0060_venue_entry_guidance.sql';
 const telegramLearnerReviewMigrationVersion = '0059_telegram_learner_review.sql';
 
+export const schema91MigrationVersions = [
+  '0001_platform_baseline.sql',
+  '0002_identity_region_rbac.sql',
+  '0003_runtime_roles_and_rls.sql',
+  '0004_messaging_onboarding.sql',
+  '0005_admin_sessions.sql',
+  '0006_runtime_migration_visibility.sql',
+  '0007_telegram_onboarding.sql',
+  '0008_verified_onboarding_details.sql',
+  '0009_onboarding_notifications.sql',
+  '0010_telegram_checkins.sql',
+  '0011_telegram_checkin_history.sql',
+  '0012_telegram_method_hierarchy.sql',
+  '0013_line_onboarding.sql',
+  '0014_no_implicit_identity_linking.sql',
+  '0015_channel_locales.sql',
+  '0016_whatsapp_onboarding.sql',
+  '0017_admin_reporting.sql',
+  '0018_private_practice_notes_and_tags.sql',
+  '0019_admin_access_approval.sql',
+  '0020_admin_grant_management.sql',
+  '0021_telegram_learner_workspace.sql',
+  '0022_journal_sharing.sql',
+  '0023_learner_privacy_consent.sql',
+  '0024_learner_workspaces.sql',
+  '0025_telegram_miniapp_sessions.sql',
+  '0026_admin_oidc_profile.sql',
+  '0027_whatsapp_browser_sessions.sql',
+  '0028_telegram_reminders.sql',
+  '0029_line_invites.sql',
+  '0030_line_journal_stream.sql',
+  '0031_line_verified_profile_names.sql',
+  '0032_review_notifications.sql',
+  '0033_line_invite_continuation.sql',
+  '0034_community_note_sharing.sql',
+  '0035_simplified_chinese_locale.sql',
+  '0036_feeling_tag_simplified_labels.sql',
+  '0037_learner_author_names.sql',
+  '0038_admin_achievements.sql',
+  '0039_achievement_personal_export.sql',
+  '0040_achievement_management_drafts.sql',
+  '0041_independent_activity_drafts.sql',
+  '0042_activity_consecutive_drafts.sql',
+  '0043_achievement_rule_versions.sql',
+  '0044_achievement_publication_candidates.sql',
+  '0045_versioned_achievement_runtime.sql',
+  '0046_achievement_evaluation_and_readers.sql',
+  '0047_channel_invitations.sql',
+  '0048_practice_fields_and_nfc_attendance.sql',
+  '0049_nfc_attendance_security_quarantine.sql',
+  '0050_venue_attendance_security_contract.sql',
+  '0051_venue_qr_attendance.sql',
+  '0052_venue_personal_history.sql',
+  '0053_venue_management.sql',
+  '0054_venue_people_read.sql',
+  '0055_venue_distance_debug.sql',
+  '0056_venue_cks_distance_debug.sql',
+  '0057_venue_test_scope.sql',
+  '0058_venue_early_checkin_window.sql',
+  '0059_telegram_learner_review.sql',
+  '0060_venue_entry_guidance.sql',
+  '0061_venue_attendance_reporting.sql',
+  '0062_venue_attendance_badges.sql',
+  '0063_practice_guidance.sql',
+  '0064_admin_mcp_read_facade.sql',
+  '0065_whatsapp_venue_authority.sql',
+  '0066_practice_badge_receipts.sql',
+  '0067_line_profile_change_only.sql',
+  '0068_learner_roster_import.sql',
+  '0069_practice_guidance_rich_cards.sql',
+  '0070_learner_roster_flexible_match.sql',
+  '0071_whatsapp_author_names.sql',
+  '0072_website_reporting_phase_a.sql',
+  '0073_practice_minutes_stats.sql',
+  '0074_whatsapp_community_notes.sql',
+  '0075_admin_learner_directory.sql',
+  '0076_editable_privacy_policy.sql',
+  '0077_website_learner_records.sql',
+  '0078_retire_combo_jinggong_and_add_wujing.sql',
+  '0079_wujing_in_jinggong_stats_and_badges.sql',
+  '0080_admin_mcp_oidc_principal_resolver.sql',
+  '0081_admin_mcp_phase1_read_facade.sql',
+  '0082_admin_mcp_phase2_operations.sql',
+  '0083_admin_mcp_phase2_invites.sql',
+  '0084_admin_mcp_phase2_tags_venues.sql',
+  '0085_admin_mcp_phase2_achievements.sql',
+  '0086_admin_achievement_phase2_icons.sql',
+  '0087_global_learner_leaderboard.sql',
+  '0088_achievement_version_catalog_perf.sql',
+  '0089_update_privacy_policy_my_shares_copy.sql',
+  '0090_global_source_nicknames.sql',
+  '0091_update_practice_method_english_names.sql'
+] as const;
+const schema91MigrationListSql = schema91MigrationVersions
+  .map((version) => `'${version}'`)
+  .join(',');
+// Exact-set ledger guard for schema91: rejects any missing predecessor (e.g. 0089)
+// or unknown/substituted version even when count(*)=91 and max(version)=0091.
+const schema91LedgerPredicate = `(count(*)=${schema91MigrationVersions.length} AND count(DISTINCT version)=${schema91MigrationVersions.length} AND max(version)='0091_update_practice_method_english_names.sql' AND bool_and(version=ANY(ARRAY[${schema91MigrationListSql}]::text[])))`;
+
+export const schema92MigrationVersions = [
+  ...schema91MigrationVersions,
+  '0092_telegram_optional_locale.sql'
+] as const;
+const schema92MigrationListSql = schema92MigrationVersions
+  .map((version) => `'${version}'`)
+  .join(',');
+const schema92LedgerPredicate = `(count(*)=${schema92MigrationVersions.length} AND count(DISTINCT version)=${schema92MigrationVersions.length} AND max(version)='0092_telegram_optional_locale.sql' AND bool_and(version=ANY(ARRAY[${schema92MigrationListSql}]::text[])))`;
+
 // Input-only helper is never executed here. Bind the exact ACL to the ledger:
 // schema58/59 require two nonowner grants, schema60–64 three, schema65/66 four.
 // Only schema65/66 admit the isolated WhatsApp writer's input-only helper grant. OID overloads
@@ -49,7 +158,7 @@ const windowCapabilityPredicate = `EXISTS(
                     AND bool_or(version='0062_venue_attendance_badges.sql')
                     AND bool_or(version='0063_practice_guidance.sql')
                     AND bool_or(version='0064_admin_mcp_read_facade.sql') THEN 4
-                  WHEN ((count(*)=66 AND max(version)='0066_practice_badge_receipts.sql') OR (count(*)=67 AND max(version)='0067_line_profile_change_only.sql' AND bool_or(version='0066_practice_badge_receipts.sql')) OR (count(*)=68 AND max(version)='0068_learner_roster_import.sql' AND bool_or(version='0067_line_profile_change_only.sql')) OR (count(*)=69 AND max(version)='0069_practice_guidance_rich_cards.sql' AND bool_or(version='0068_learner_roster_import.sql')) OR (count(*)=70 AND max(version)='0070_learner_roster_flexible_match.sql' AND bool_or(version='0069_practice_guidance_rich_cards.sql')) OR (count(*)=71 AND max(version)='0071_whatsapp_author_names.sql' AND bool_or(version='0070_learner_roster_flexible_match.sql')) OR (count(*)=72 AND max(version)='0072_website_reporting_phase_a.sql' AND bool_or(version='0071_whatsapp_author_names.sql')) OR (count(*)=73 AND max(version)='0073_practice_minutes_stats.sql' AND bool_or(version='0072_website_reporting_phase_a.sql')) OR (count(*)=74 AND max(version)='0074_whatsapp_community_notes.sql' AND bool_or(version='0073_practice_minutes_stats.sql')) OR (count(*)=75 AND max(version)='0075_admin_learner_directory.sql' AND bool_or(version='0074_whatsapp_community_notes.sql')) OR (count(*)=76 AND max(version)='0076_editable_privacy_policy.sql' AND bool_or(version='0075_admin_learner_directory.sql')) OR (count(*)=77 AND max(version)='0077_website_learner_records.sql' AND bool_or(version='0076_editable_privacy_policy.sql')) OR (count(*)=78 AND max(version)='0078_retire_combo_jinggong_and_add_wujing.sql' AND bool_or(version='0077_website_learner_records.sql')) OR (count(*)=79 AND max(version)='0079_wujing_in_jinggong_stats_and_badges.sql' AND bool_or(version='0078_retire_combo_jinggong_and_add_wujing.sql')) OR (count(*)=80 AND max(version)='0080_admin_mcp_oidc_principal_resolver.sql' AND bool_or(version='0079_wujing_in_jinggong_stats_and_badges.sql')) OR (count(*)=81 AND max(version)='0081_admin_mcp_phase1_read_facade.sql' AND bool_or(version='0080_admin_mcp_oidc_principal_resolver.sql')) OR (count(*)=82 AND max(version)='0082_admin_mcp_phase2_operations.sql' AND bool_or(version='0081_admin_mcp_phase1_read_facade.sql')) OR (count(*)=83 AND max(version)='0083_admin_mcp_phase2_invites.sql' AND bool_or(version='0082_admin_mcp_phase2_operations.sql')) OR (count(*)=84 AND max(version)='0084_admin_mcp_phase2_tags_venues.sql' AND bool_or(version='0083_admin_mcp_phase2_invites.sql')) OR (count(*)=85 AND max(version)='0085_admin_mcp_phase2_achievements.sql' AND bool_or(version='0084_admin_mcp_phase2_tags_venues.sql')) OR (count(*)=86 AND max(version)='0086_admin_achievement_phase2_icons.sql' AND bool_or(version='0085_admin_mcp_phase2_achievements.sql')) OR (count(*)=87 AND max(version)='0087_global_learner_leaderboard.sql' AND bool_or(version='0086_admin_achievement_phase2_icons.sql')) OR (count(*)=88 AND max(version)='0088_achievement_version_catalog_perf.sql' AND bool_or(version='0087_global_learner_leaderboard.sql')) OR (count(*)=89 AND max(version)='0089_update_privacy_policy_my_shares_copy.sql' AND bool_or(version='0088_achievement_version_catalog_perf.sql')) OR (count(*)=90 AND max(version)='0090_global_source_nicknames.sql' AND bool_or(version='0089_update_privacy_policy_my_shares_copy.sql')) OR (count(*)=91 AND max(version)='0091_telegram_optional_locale.sql' AND bool_or(version='0090_global_source_nicknames.sql')))
+                  WHEN ((count(*)=66 AND max(version)='0066_practice_badge_receipts.sql') OR (count(*)=67 AND max(version)='0067_line_profile_change_only.sql' AND bool_or(version='0066_practice_badge_receipts.sql')) OR (count(*)=68 AND max(version)='0068_learner_roster_import.sql' AND bool_or(version='0067_line_profile_change_only.sql')) OR (count(*)=69 AND max(version)='0069_practice_guidance_rich_cards.sql' AND bool_or(version='0068_learner_roster_import.sql')) OR (count(*)=70 AND max(version)='0070_learner_roster_flexible_match.sql' AND bool_or(version='0069_practice_guidance_rich_cards.sql')) OR (count(*)=71 AND max(version)='0071_whatsapp_author_names.sql' AND bool_or(version='0070_learner_roster_flexible_match.sql')) OR (count(*)=72 AND max(version)='0072_website_reporting_phase_a.sql' AND bool_or(version='0071_whatsapp_author_names.sql')) OR (count(*)=73 AND max(version)='0073_practice_minutes_stats.sql' AND bool_or(version='0072_website_reporting_phase_a.sql')) OR (count(*)=74 AND max(version)='0074_whatsapp_community_notes.sql' AND bool_or(version='0073_practice_minutes_stats.sql')) OR (count(*)=75 AND max(version)='0075_admin_learner_directory.sql' AND bool_or(version='0074_whatsapp_community_notes.sql')) OR (count(*)=76 AND max(version)='0076_editable_privacy_policy.sql' AND bool_or(version='0075_admin_learner_directory.sql')) OR (count(*)=77 AND max(version)='0077_website_learner_records.sql' AND bool_or(version='0076_editable_privacy_policy.sql')) OR (count(*)=78 AND max(version)='0078_retire_combo_jinggong_and_add_wujing.sql' AND bool_or(version='0077_website_learner_records.sql')) OR (count(*)=79 AND max(version)='0079_wujing_in_jinggong_stats_and_badges.sql' AND bool_or(version='0078_retire_combo_jinggong_and_add_wujing.sql')) OR (count(*)=80 AND max(version)='0080_admin_mcp_oidc_principal_resolver.sql' AND bool_or(version='0079_wujing_in_jinggong_stats_and_badges.sql')) OR (count(*)=81 AND max(version)='0081_admin_mcp_phase1_read_facade.sql' AND bool_or(version='0080_admin_mcp_oidc_principal_resolver.sql')) OR (count(*)=82 AND max(version)='0082_admin_mcp_phase2_operations.sql' AND bool_or(version='0081_admin_mcp_phase1_read_facade.sql')) OR (count(*)=83 AND max(version)='0083_admin_mcp_phase2_invites.sql' AND bool_or(version='0082_admin_mcp_phase2_operations.sql')) OR (count(*)=84 AND max(version)='0084_admin_mcp_phase2_tags_venues.sql' AND bool_or(version='0083_admin_mcp_phase2_invites.sql')) OR (count(*)=85 AND max(version)='0085_admin_mcp_phase2_achievements.sql' AND bool_or(version='0084_admin_mcp_phase2_tags_venues.sql')) OR (count(*)=86 AND max(version)='0086_admin_achievement_phase2_icons.sql' AND bool_or(version='0085_admin_mcp_phase2_achievements.sql')) OR (count(*)=87 AND max(version)='0087_global_learner_leaderboard.sql' AND bool_or(version='0086_admin_achievement_phase2_icons.sql')) OR (count(*)=88 AND max(version)='0088_achievement_version_catalog_perf.sql' AND bool_or(version='0087_global_learner_leaderboard.sql')) OR (count(*)=89 AND max(version)='0089_update_privacy_policy_my_shares_copy.sql' AND bool_or(version='0088_achievement_version_catalog_perf.sql')) OR (count(*)=90 AND max(version)='0090_global_source_nicknames.sql' AND bool_or(version='0089_update_privacy_policy_my_shares_copy.sql')) OR ${schema91LedgerPredicate} OR ${schema92LedgerPredicate})
                     AND bool_or(version='0058_venue_early_checkin_window.sql')
                     AND bool_or(version='0059_telegram_learner_review.sql')
                     AND bool_or(version='0060_venue_entry_guidance.sql')
@@ -246,7 +355,7 @@ export const checkVenueEntryGuidanceReadiness = async (pool: Pool) => {
                 OR (count(*)=70 AND max(version)='0070_learner_roster_flexible_match.sql' AND bool_or(version='0069_practice_guidance_rich_cards.sql'))
                 OR (count(*)=71 AND max(version)='0071_whatsapp_author_names.sql' AND bool_or(version='0070_learner_roster_flexible_match.sql'))
                 OR (count(*)=72 AND max(version)='0072_website_reporting_phase_a.sql' AND bool_or(version='0071_whatsapp_author_names.sql'))
-                OR (count(*)=73 AND max(version)='0073_practice_minutes_stats.sql' AND bool_or(version='0072_website_reporting_phase_a.sql')) OR (count(*)=74 AND max(version)='0074_whatsapp_community_notes.sql' AND bool_or(version='0073_practice_minutes_stats.sql')) OR (count(*)=75 AND max(version)='0075_admin_learner_directory.sql' AND bool_or(version='0074_whatsapp_community_notes.sql')) OR (count(*)=76 AND max(version)='0076_editable_privacy_policy.sql' AND bool_or(version='0075_admin_learner_directory.sql')) OR (count(*)=77 AND max(version)='0077_website_learner_records.sql' AND bool_or(version='0076_editable_privacy_policy.sql')) OR (count(*)=78 AND max(version)='0078_retire_combo_jinggong_and_add_wujing.sql' AND bool_or(version='0077_website_learner_records.sql')) OR (count(*)=79 AND max(version)='0079_wujing_in_jinggong_stats_and_badges.sql' AND bool_or(version='0078_retire_combo_jinggong_and_add_wujing.sql')) OR (count(*)=80 AND max(version)='0080_admin_mcp_oidc_principal_resolver.sql' AND bool_or(version='0079_wujing_in_jinggong_stats_and_badges.sql')) OR (count(*)=81 AND max(version)='0081_admin_mcp_phase1_read_facade.sql' AND bool_or(version='0080_admin_mcp_oidc_principal_resolver.sql')) OR (count(*)=82 AND max(version)='0082_admin_mcp_phase2_operations.sql' AND bool_or(version='0081_admin_mcp_phase1_read_facade.sql')) OR (count(*)=83 AND max(version)='0083_admin_mcp_phase2_invites.sql' AND bool_or(version='0082_admin_mcp_phase2_operations.sql')) OR (count(*)=84 AND max(version)='0084_admin_mcp_phase2_tags_venues.sql' AND bool_or(version='0083_admin_mcp_phase2_invites.sql')) OR (count(*)=85 AND max(version)='0085_admin_mcp_phase2_achievements.sql' AND bool_or(version='0084_admin_mcp_phase2_tags_venues.sql')) OR (count(*)=86 AND max(version)='0086_admin_achievement_phase2_icons.sql' AND bool_or(version='0085_admin_mcp_phase2_achievements.sql')) OR (count(*)=87 AND max(version)='0087_global_learner_leaderboard.sql' AND bool_or(version='0086_admin_achievement_phase2_icons.sql')) OR (count(*)=88 AND max(version)='0088_achievement_version_catalog_perf.sql' AND bool_or(version='0087_global_learner_leaderboard.sql')) OR (count(*)=89 AND max(version)='0089_update_privacy_policy_my_shares_copy.sql' AND bool_or(version='0088_achievement_version_catalog_perf.sql')) OR (count(*)=90 AND max(version)='0090_global_source_nicknames.sql' AND bool_or(version='0089_update_privacy_policy_my_shares_copy.sql')) OR (count(*)=91 AND max(version)='0091_telegram_optional_locale.sql' AND bool_or(version='0090_global_source_nicknames.sql')))
+                OR (count(*)=73 AND max(version)='0073_practice_minutes_stats.sql' AND bool_or(version='0072_website_reporting_phase_a.sql')) OR (count(*)=74 AND max(version)='0074_whatsapp_community_notes.sql' AND bool_or(version='0073_practice_minutes_stats.sql')) OR (count(*)=75 AND max(version)='0075_admin_learner_directory.sql' AND bool_or(version='0074_whatsapp_community_notes.sql')) OR (count(*)=76 AND max(version)='0076_editable_privacy_policy.sql' AND bool_or(version='0075_admin_learner_directory.sql')) OR (count(*)=77 AND max(version)='0077_website_learner_records.sql' AND bool_or(version='0076_editable_privacy_policy.sql')) OR (count(*)=78 AND max(version)='0078_retire_combo_jinggong_and_add_wujing.sql' AND bool_or(version='0077_website_learner_records.sql')) OR (count(*)=79 AND max(version)='0079_wujing_in_jinggong_stats_and_badges.sql' AND bool_or(version='0078_retire_combo_jinggong_and_add_wujing.sql')) OR (count(*)=80 AND max(version)='0080_admin_mcp_oidc_principal_resolver.sql' AND bool_or(version='0079_wujing_in_jinggong_stats_and_badges.sql')) OR (count(*)=81 AND max(version)='0081_admin_mcp_phase1_read_facade.sql' AND bool_or(version='0080_admin_mcp_oidc_principal_resolver.sql')) OR (count(*)=82 AND max(version)='0082_admin_mcp_phase2_operations.sql' AND bool_or(version='0081_admin_mcp_phase1_read_facade.sql')) OR (count(*)=83 AND max(version)='0083_admin_mcp_phase2_invites.sql' AND bool_or(version='0082_admin_mcp_phase2_operations.sql')) OR (count(*)=84 AND max(version)='0084_admin_mcp_phase2_tags_venues.sql' AND bool_or(version='0083_admin_mcp_phase2_invites.sql')) OR (count(*)=85 AND max(version)='0085_admin_mcp_phase2_achievements.sql' AND bool_or(version='0084_admin_mcp_phase2_tags_venues.sql')) OR (count(*)=86 AND max(version)='0086_admin_achievement_phase2_icons.sql' AND bool_or(version='0085_admin_mcp_phase2_achievements.sql')) OR (count(*)=87 AND max(version)='0087_global_learner_leaderboard.sql' AND bool_or(version='0086_admin_achievement_phase2_icons.sql')) OR (count(*)=88 AND max(version)='0088_achievement_version_catalog_perf.sql' AND bool_or(version='0087_global_learner_leaderboard.sql')) OR (count(*)=89 AND max(version)='0089_update_privacy_policy_my_shares_copy.sql' AND bool_or(version='0088_achievement_version_catalog_perf.sql')) OR (count(*)=90 AND max(version)='0090_global_source_nicknames.sql' AND bool_or(version='0089_update_privacy_policy_my_shares_copy.sql')) OR ${schema91LedgerPredicate} OR ${schema92LedgerPredicate})
             AND bool_or(version=$7) AND bool_or(version=$8) FROM public.schema_migrations)
           AND ${windowCapabilityPredicate}
           AND (SELECT count(*)=cardinality($2::text[]) AND bool_and(
@@ -412,7 +521,7 @@ export const checkVenueFeatureReadiness = async (
               OR (count(*)=70 AND max(version)='0070_learner_roster_flexible_match.sql' AND bool_or(version='0069_practice_guidance_rich_cards.sql'))
               OR (count(*)=71 AND max(version)='0071_whatsapp_author_names.sql' AND bool_or(version='0070_learner_roster_flexible_match.sql'))
               OR (count(*)=72 AND max(version)='0072_website_reporting_phase_a.sql' AND bool_or(version='0071_whatsapp_author_names.sql'))
-              OR (count(*)=73 AND max(version)='0073_practice_minutes_stats.sql' AND bool_or(version='0072_website_reporting_phase_a.sql')) OR (count(*)=74 AND max(version)='0074_whatsapp_community_notes.sql' AND bool_or(version='0073_practice_minutes_stats.sql')) OR (count(*)=75 AND max(version)='0075_admin_learner_directory.sql' AND bool_or(version='0074_whatsapp_community_notes.sql')) OR (count(*)=76 AND max(version)='0076_editable_privacy_policy.sql' AND bool_or(version='0075_admin_learner_directory.sql')) OR (count(*)=77 AND max(version)='0077_website_learner_records.sql' AND bool_or(version='0076_editable_privacy_policy.sql')) OR (count(*)=78 AND max(version)='0078_retire_combo_jinggong_and_add_wujing.sql' AND bool_or(version='0077_website_learner_records.sql')) OR (count(*)=79 AND max(version)='0079_wujing_in_jinggong_stats_and_badges.sql' AND bool_or(version='0078_retire_combo_jinggong_and_add_wujing.sql')) OR (count(*)=80 AND max(version)='0080_admin_mcp_oidc_principal_resolver.sql' AND bool_or(version='0079_wujing_in_jinggong_stats_and_badges.sql')) OR (count(*)=81 AND max(version)='0081_admin_mcp_phase1_read_facade.sql' AND bool_or(version='0080_admin_mcp_oidc_principal_resolver.sql')) OR (count(*)=82 AND max(version)='0082_admin_mcp_phase2_operations.sql' AND bool_or(version='0081_admin_mcp_phase1_read_facade.sql')) OR (count(*)=83 AND max(version)='0083_admin_mcp_phase2_invites.sql' AND bool_or(version='0082_admin_mcp_phase2_operations.sql')) OR (count(*)=84 AND max(version)='0084_admin_mcp_phase2_tags_venues.sql' AND bool_or(version='0083_admin_mcp_phase2_invites.sql')) OR (count(*)=85 AND max(version)='0085_admin_mcp_phase2_achievements.sql' AND bool_or(version='0084_admin_mcp_phase2_tags_venues.sql')) OR (count(*)=86 AND max(version)='0086_admin_achievement_phase2_icons.sql' AND bool_or(version='0085_admin_mcp_phase2_achievements.sql')) OR (count(*)=87 AND max(version)='0087_global_learner_leaderboard.sql' AND bool_or(version='0086_admin_achievement_phase2_icons.sql')) OR (count(*)=88 AND max(version)='0088_achievement_version_catalog_perf.sql' AND bool_or(version='0087_global_learner_leaderboard.sql')) OR (count(*)=89 AND max(version)='0089_update_privacy_policy_my_shares_copy.sql' AND bool_or(version='0088_achievement_version_catalog_perf.sql')) OR (count(*)=90 AND max(version)='0090_global_source_nicknames.sql' AND bool_or(version='0089_update_privacy_policy_my_shares_copy.sql')) OR (count(*)=91 AND max(version)='0091_telegram_optional_locale.sql' AND bool_or(version='0090_global_source_nicknames.sql')) FROM public.schema_migrations)
+              OR (count(*)=73 AND max(version)='0073_practice_minutes_stats.sql' AND bool_or(version='0072_website_reporting_phase_a.sql')) OR (count(*)=74 AND max(version)='0074_whatsapp_community_notes.sql' AND bool_or(version='0073_practice_minutes_stats.sql')) OR (count(*)=75 AND max(version)='0075_admin_learner_directory.sql' AND bool_or(version='0074_whatsapp_community_notes.sql')) OR (count(*)=76 AND max(version)='0076_editable_privacy_policy.sql' AND bool_or(version='0075_admin_learner_directory.sql')) OR (count(*)=77 AND max(version)='0077_website_learner_records.sql' AND bool_or(version='0076_editable_privacy_policy.sql')) OR (count(*)=78 AND max(version)='0078_retire_combo_jinggong_and_add_wujing.sql' AND bool_or(version='0077_website_learner_records.sql')) OR (count(*)=79 AND max(version)='0079_wujing_in_jinggong_stats_and_badges.sql' AND bool_or(version='0078_retire_combo_jinggong_and_add_wujing.sql')) OR (count(*)=80 AND max(version)='0080_admin_mcp_oidc_principal_resolver.sql' AND bool_or(version='0079_wujing_in_jinggong_stats_and_badges.sql')) OR (count(*)=81 AND max(version)='0081_admin_mcp_phase1_read_facade.sql' AND bool_or(version='0080_admin_mcp_oidc_principal_resolver.sql')) OR (count(*)=82 AND max(version)='0082_admin_mcp_phase2_operations.sql' AND bool_or(version='0081_admin_mcp_phase1_read_facade.sql')) OR (count(*)=83 AND max(version)='0083_admin_mcp_phase2_invites.sql' AND bool_or(version='0082_admin_mcp_phase2_operations.sql')) OR (count(*)=84 AND max(version)='0084_admin_mcp_phase2_tags_venues.sql' AND bool_or(version='0083_admin_mcp_phase2_invites.sql')) OR (count(*)=85 AND max(version)='0085_admin_mcp_phase2_achievements.sql' AND bool_or(version='0084_admin_mcp_phase2_tags_venues.sql')) OR (count(*)=86 AND max(version)='0086_admin_achievement_phase2_icons.sql' AND bool_or(version='0085_admin_mcp_phase2_achievements.sql')) OR (count(*)=87 AND max(version)='0087_global_learner_leaderboard.sql' AND bool_or(version='0086_admin_achievement_phase2_icons.sql')) OR (count(*)=88 AND max(version)='0088_achievement_version_catalog_perf.sql' AND bool_or(version='0087_global_learner_leaderboard.sql')) OR (count(*)=89 AND max(version)='0089_update_privacy_policy_my_shares_copy.sql' AND bool_or(version='0088_achievement_version_catalog_perf.sql')) OR (count(*)=90 AND max(version)='0090_global_source_nicknames.sql' AND bool_or(version='0089_update_privacy_policy_my_shares_copy.sql')) OR ${schema91LedgerPredicate} OR ${schema92LedgerPredicate} FROM public.schema_migrations)
             AND (NOT EXISTS(SELECT 1 FROM public.schema_migrations WHERE version=$5) OR ${windowCapabilityPredicate})
             AND (NOT $6 OR EXISTS(SELECT 1 FROM pg_proc g
               WHERE g.oid=to_regprocedure('platform.venue_debug_region_active(uuid)')

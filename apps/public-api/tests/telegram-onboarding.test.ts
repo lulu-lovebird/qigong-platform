@@ -428,7 +428,7 @@ describeWithDatabase('separate Telegram onboarding webhook', () => {
     expect(methods.json().methods).toHaveLength(23);
     expect(
       methods.json().methods.find((method: { code: string }) => method.code === 'dayan_chu')
-    ).toMatchObject({ name_en: expect.any(String), parent_name_en: 'Dayan Qigong' });
+    ).toMatchObject({ name_en: 'EnerQi Beginner', parent_name_en: 'EnerQi' });
     const methodRows = methods.json().methods as Array<{
       code: string;
       parent_code: string | null;
