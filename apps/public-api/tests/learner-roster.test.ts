@@ -1,5 +1,11 @@
+import { randomBytes, randomUUID } from 'node:crypto';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import Fastify from 'fastify';
-import { describe, expect, it, vi } from 'vitest';
+import pg from 'pg';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { runMigrations, withRequestContext, type Pool } from '@qigong/database';
+import { createIsolatedTestDatabase } from '../../../packages/database/tests/test-database.js';
 import {
   parseLearnerRosterCsv,
   resolveRosterDefaultCountryCode
@@ -330,5 +336,435 @@ describe('onboarding apply auto-approval response', () => {
     const html = renderApplicationPage({ platform: 'telegram', locale: 'zh_TW' });
     expect(html).toContain('applicationApproved');
     expect(html).toContain("result.status === 'approved'");
+  });
+});
+
+const rosterPgBase = process.env.TEST_DATABASE_URL;
+const rosterPgSuite = rosterPgBase ? describe : describe.skip;
+const rosterMigrationsDir = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  '../../../migrations'
+);
+
+rosterPgSuite('SG/MY/HK roster partial name matching (PostgreSQL)', () => {
+  let db: Awaited<ReturnType<typeof createIsolatedTestDatabase>>;
+  let runtimePool: Pool;
+  let loginRole: string;
+  let adminPrincipalId: string;
+  let seq = 0;
+
+  beforeAll(async () => {
+    db = await createIsolatedTestDatabase(rosterPgBase!);
+    const first = await runMigrations(db.pool, rosterMigrationsDir, 'vitest-roster-0093');
+    expect(first.applied.at(-1)).toBe('0093_sg_my_hk_roster_partial_match.sql');
+    expect((await runMigrations(db.pool, rosterMigrationsDir)).applied).toEqual([]);
+
+    loginRole = `qigong_roster_${randomUUID().replaceAll('-', '')}`;
+    const password = randomBytes(24).toString('hex');
+    await db.pool.query(
+      `CREATE ROLE ${loginRole} LOGIN NOINHERIT NOBYPASSRLS PASSWORD '${password}'`
+    );
+    await db.pool.query(`GRANT qigong_api_runtime TO ${loginRole}`);
+    const url = new URL(db.databaseUrl);
+    url.username = loginRole;
+    url.password = password;
+    runtimePool = new pg.Pool({ connectionString: url.toString(), max: 5 });
+
+    adminPrincipalId = (
+      await db.pool.query<{ id: string }>(
+        `INSERT INTO admin.principals (oidc_issuer, oidc_subject, display_name)
+         VALUES ('https://roster-test.invalid', 'global-roster-admin', 'Roster Admin')
+         RETURNING id`
+      )
+    ).rows[0]!.id;
+    await db.pool.query(
+      `INSERT INTO admin.role_grants (principal_id, role_id, scope_type, valid_from, reason)
+       SELECT $1, id, 'global', clock_timestamp() - INTERVAL '1 day', 'roster integration test'
+       FROM admin.roles WHERE code = 'super_admin'`,
+      [adminPrincipalId]
+    );
+    const globalRegion = (
+      await db.pool.query<{ id: string }>(
+        `INSERT INTO core.regions (code, region_type, name_zh_tw, name_en)
+         VALUES ('global', 'global', '全球', 'Global') RETURNING id`
+      )
+    ).rows[0]!.id;
+    for (const [code, nameZh, nameEn, tz] of [
+      ['tw', '台灣', 'Taiwan', 'Asia/Taipei'],
+      ['my', '馬來西亞', 'Malaysia', 'Asia/Kuala_Lumpur'],
+      ['sg', '新加坡', 'Singapore', 'Asia/Singapore'],
+      ['hk', '香港', 'Hong Kong', 'Asia/Hong_Kong'],
+      ['other', '其它', 'Other', 'Etc/UTC']
+    ]) {
+      await db.pool.query(
+        `INSERT INTO core.regions (parent_region_id, code, region_type, name_zh_tw, name_en, default_timezone)
+         VALUES ($1, $2, 'country', $3, $4, $5)`,
+        [globalRegion, code, nameZh, nameEn, tz]
+      );
+    }
+    await db.pool.query(
+      `INSERT INTO core.regions (parent_region_id, code, region_type, name_zh_tw, name_en, default_timezone)
+       SELECT id, code || '-general', 'operational', name_zh_tw || '地區', name_en || ' Region', default_timezone
+       FROM core.regions
+       WHERE region_type = 'country' AND code IN ('tw', 'my', 'sg', 'hk', 'other')`
+    );
+  }, 60_000);
+
+  afterAll(async () => {
+    await runtimePool?.end();
+    if (loginRole) {
+      await db.pool.query(`DROP OWNED BY ${loginRole}`);
+      await db.pool.query(`DROP ROLE ${loginRole}`);
+    }
+    await db?.dispose();
+  });
+
+  const submitWithRoster = async (params: {
+    rosterRegion: string;
+    appRegion: string;
+    rosterName: string;
+    rosterEmail: string | null;
+    rosterPhone: string | null;
+    appName: string;
+    appEmail: string;
+    appPhone: string;
+  }) => {
+    seq += 1;
+    const subject = 'U' + seq.toString(16).padStart(32, '0');
+    const token = randomBytes(32).toString('base64url');
+    await withRequestContext(
+      runtimePool,
+      'qigong_api_runtime',
+      { requestId: randomUUID(), principalId: adminPrincipalId },
+      (client) =>
+        client.query('SELECT admin.import_learner_roster($1, $2::jsonb)', [
+          params.rosterRegion,
+          JSON.stringify([
+            {
+              name: params.rosterName,
+              phone: params.rosterPhone,
+              email: params.rosterEmail,
+              className: 'SG/MY/HK Class'
+            }
+          ])
+        ])
+    );
+
+    const status = await withRequestContext(
+      runtimePool,
+      'qigong_api_runtime',
+      { requestId: randomUUID() },
+      async (client) => {
+        await client.query('SELECT platform.begin_line_link($1, $2)', [subject, token]);
+        const res = await client.query<{ status: string }>(
+          'SELECT platform.submit_line_application($1, $2, $3, $4, $5, $6) AS status',
+          [subject, token, params.appName, params.appEmail, params.appPhone, params.appRegion]
+        );
+        return res.rows[0]!.status;
+      }
+    );
+
+    const person = (
+      await db.pool.query<{ preferred_name: string; display_name: string }>(
+        `SELECT p.preferred_name, i.display_name
+         FROM identity.platform_identities i
+         JOIN identity.people p ON p.id = i.person_id
+         WHERE i.platform = 'line' AND i.external_subject_id = $1`,
+        [subject]
+      )
+    ).rows[0];
+
+    const appRow = (
+      await db.pool.query<{ id: string; status: string; learner_name: string }>(
+        `SELECT id, status, learner_name
+         FROM identity.onboarding_applications
+         WHERE platform = 'line' AND external_subject_id = $1`,
+        [subject]
+      )
+    ).rows[0]!;
+
+    const auditRow = (
+      await db.pool.query<{ metadata: { matchMode?: string; phoneMatched?: boolean } }>(
+        `SELECT metadata
+         FROM audit.events
+         WHERE action = 'onboarding.roster_auto_approved' AND target_id = $1`,
+        [appRow.id]
+      )
+    ).rows[0];
+
+    return { status, person, appRow, audit: auditRow?.metadata };
+  };
+
+  it('auto-approves SG/MY/HK applications by email + Simplified/Traditional Chinese or English partial name even when phone differs, and adopts roster name', async () => {
+    const sgSimplified = await submitWithRoster({
+      rosterRegion: 'sg-general',
+      appRegion: 'sg-general',
+      rosterName: '陳偉明 Tan Wei Ming',
+      rosterEmail: 'weiming.tan@example.com',
+      rosterPhone: '+6580000001',
+      appName: '陈伟明',
+      appEmail: 'WeiMing.Tan@Example.COM',
+      appPhone: '+6591112222'
+    });
+    expect(sgSimplified.status).toBe('approved');
+    expect(sgSimplified.person).toEqual({
+      preferred_name: '陳偉明 Tan Wei Ming',
+      display_name: '陳偉明 Tan Wei Ming'
+    });
+    expect(sgSimplified.appRow.learner_name).toBe('陈伟明');
+    expect(sgSimplified.audit).toMatchObject({ matchMode: 'partial_zh', phoneMatched: false });
+
+    const hkReversedEn = await submitWithRoster({
+      rosterRegion: 'hk-general',
+      appRegion: 'hk-general',
+      rosterName: '張美玲 / Mei Ling Cheung',
+      rosterEmail: 'meiling.cheung@example.com',
+      rosterPhone: null,
+      appName: 'Cheung Mei Ling',
+      appEmail: 'meiling.cheung@example.com',
+      appPhone: '+85291234567'
+    });
+    expect(hkReversedEn.status).toBe('approved');
+    expect(hkReversedEn.person?.preferred_name).toBe('張美玲 / Mei Ling Cheung');
+    expect(hkReversedEn.audit).toMatchObject({ matchMode: 'partial_en', phoneMatched: false });
+
+    const mySingleEn = await submitWithRoster({
+      rosterRegion: 'my-general',
+      appRegion: 'my-general',
+      rosterName: 'Mary Lim (林美麗)',
+      rosterEmail: 'mary.lim@example.com',
+      rosterPhone: '+60123456789',
+      appName: 'Mary',
+      appEmail: 'mary.lim@example.com',
+      appPhone: '+60198887777'
+    });
+    expect(mySingleEn.status).toBe('approved');
+    expect(mySingleEn.person?.preferred_name).toBe('Mary Lim (林美麗)');
+    expect(mySingleEn.audit).toMatchObject({ matchMode: 'partial_en', phoneMatched: false });
+
+    const sgJoinedEn = await submitWithRoster({
+      rosterRegion: 'sg-general',
+      appRegion: 'sg-general',
+      rosterName: 'Jason Lim Wei Ming',
+      rosterEmail: 'jason.lim@example.com',
+      rosterPhone: '+6582223333',
+      appName: 'Weiming Lim',
+      appEmail: 'jason.lim@example.com',
+      appPhone: '+6582223333'
+    });
+    expect(sgJoinedEn.status).toBe('approved');
+    expect(sgJoinedEn.audit).toMatchObject({ matchMode: 'partial_en', phoneMatched: true });
+  });
+
+  it('rejects mismatched names, 1-char Han / 2-char EN fragments, missing-email rows, and keeps TW/Other strict exact match', async () => {
+    const mismatchSurname = await submitWithRoster({
+      rosterRegion: 'sg-general',
+      appRegion: 'sg-general',
+      rosterName: 'Chan Wei Ming',
+      rosterEmail: 'family.shared@example.com',
+      rosterPhone: '+6581110001',
+      appName: 'Wong Wei Ming',
+      appEmail: 'family.shared@example.com',
+      appPhone: '+6581110001'
+    });
+    expect(mismatchSurname.status).toBe('pending');
+
+    const tooShortEn = await submitWithRoster({
+      rosterRegion: 'sg-general',
+      appRegion: 'sg-general',
+      rosterName: 'Ng Wei Ming',
+      rosterEmail: 'ng.wm@example.com',
+      rosterPhone: '+6581110002',
+      appName: 'Ng',
+      appEmail: 'ng.wm@example.com',
+      appPhone: '+6581110002'
+    });
+    expect(tooShortEn.status).toBe('pending');
+
+    const tooShortZh = await submitWithRoster({
+      rosterRegion: 'hk-general',
+      appRegion: 'hk-general',
+      rosterName: '陳大文',
+      rosterEmail: 'chantaiman@example.com',
+      rosterPhone: '+85290001111',
+      appName: '陳',
+      appEmail: 'chantaiman@example.com',
+      appPhone: '+85290001111'
+    });
+    expect(tooShortZh.status).toBe('pending');
+
+    const phoneOnlyRosterNoPartial = await submitWithRoster({
+      rosterRegion: 'my-general',
+      appRegion: 'my-general',
+      rosterName: '李志強 Lee Zhi Qiang',
+      rosterEmail: null,
+      rosterPhone: '+60120001111',
+      appName: 'Lee Zhi Qiang',
+      appEmail: 'leezq@example.com',
+      appPhone: '+60120001111'
+    });
+    expect(phoneOnlyRosterNoPartial.status).toBe('pending');
+
+    const twRemainsStrict = await submitWithRoster({
+      rosterRegion: 'tw-general',
+      appRegion: 'tw-general',
+      rosterName: '王小明 (Wang)',
+      rosterEmail: 'tw.xiaoming@example.com',
+      rosterPhone: '+886912345001',
+      appName: '王小明',
+      appEmail: 'tw.xiaoming@example.com',
+      appPhone: '+886912345001'
+    });
+    expect(twRemainsStrict.status).toBe('pending');
+
+    const otherRemainsStrict = await submitWithRoster({
+      rosterRegion: 'other-general',
+      appRegion: 'other-general',
+      rosterName: 'Alice Tan (陳愛麗絲)',
+      rosterEmail: 'alice.other@example.com',
+      rosterPhone: '+14155550001',
+      appName: 'Alice Tan',
+      appEmail: 'alice.other@example.com',
+      appPhone: '+14155550001'
+    });
+    expect(otherRemainsStrict.status).toBe('pending');
+
+    const contradictingZhBlocked = await submitWithRoster({
+      rosterRegion: 'sg-general',
+      appRegion: 'sg-general',
+      rosterName: '陳大文 David Tan',
+      rosterEmail: 'siblings.tan@example.com',
+      rosterPhone: '+6583330001',
+      appName: '陳小華 David Tan',
+      appEmail: 'siblings.tan@example.com',
+      appPhone: '+6583330001'
+    });
+    expect(contradictingZhBlocked.status).toBe('pending');
+
+    const crossRegionBlocked = await submitWithRoster({
+      rosterRegion: 'sg-general',
+      appRegion: 'hk-general',
+      rosterName: '陳國強 Peter Chan',
+      rosterEmail: 'peter.cross@example.com',
+      rosterPhone: '+85292223333',
+      appName: 'Peter Chan',
+      appEmail: 'peter.cross@example.com',
+      appPhone: '+85292223333'
+    });
+    expect(crossRegionBlocked.status).toBe('pending');
+  });
+
+  it('enforces single-use roster consumption and rejects revoked uploader grants', async () => {
+    const first = await submitWithRoster({
+      rosterRegion: 'sg-general',
+      appRegion: 'sg-general',
+      rosterName: '黃麗華 / Michelle Ng',
+      rosterEmail: 'michelle.once@example.com',
+      rosterPhone: '+6584440001',
+      appName: 'Michelle Ng',
+      appEmail: 'michelle.once@example.com',
+      appPhone: '+6594440002'
+    });
+    expect(first.status).toBe('approved');
+
+    // Second applicant using same email cannot consume the same roster row twice.
+    seq += 1;
+    const secondSubject = 'U' + seq.toString(16).padStart(32, '0');
+    const secondToken = randomBytes(32).toString('base64url');
+    const secondStatus = await withRequestContext(
+      runtimePool,
+      'qigong_api_runtime',
+      { requestId: randomUUID() },
+      async (client) => {
+        await client.query('SELECT platform.begin_line_link($1, $2)', [secondSubject, secondToken]);
+        const res = await client.query<{ status: string }>(
+          'SELECT platform.submit_line_application($1, $2, $3, $4, $5, $6) AS status',
+          [
+            secondSubject,
+            secondToken,
+            '黃麗華',
+            'michelle.once@example.com',
+            '+6594440003',
+            'sg-general'
+          ]
+        );
+        return res.rows[0]!.status;
+      }
+    );
+    expect(secondStatus).toBe('pending');
+
+    // Expiring uploader grant blocks unconsumed roster rows.
+    await db.pool.query(
+      "UPDATE admin.role_grants SET valid_to = clock_timestamp() - INTERVAL '1 second' WHERE principal_id = $1",
+      [adminPrincipalId]
+    );
+    try {
+      seq += 1;
+      const revokedSubject = 'U' + seq.toString(16).padStart(32, '0');
+      const revokedToken = randomBytes(32).toString('base64url');
+      await db.pool.query(
+        `INSERT INTO identity.learner_roster_entries
+           (region_id, learner_name, phone_e164, website_email, class_name, import_batch_id, uploaded_by_principal_id)
+         VALUES (
+           (SELECT id FROM core.regions WHERE code = 'my-general'),
+           '林志明 Jason Lim', '+60120009999', 'jason.revoked@example.com', 'Revoked Uploader Class',
+           gen_random_uuid(), $1
+         )`,
+        [adminPrincipalId]
+      );
+      const revokedStatus = await withRequestContext(
+        runtimePool,
+        'qigong_api_runtime',
+        { requestId: randomUUID() },
+        async (client) => {
+          await client.query('SELECT platform.begin_line_link($1, $2)', [
+            revokedSubject,
+            revokedToken
+          ]);
+          const res = await client.query<{ status: string }>(
+            'SELECT platform.submit_line_application($1, $2, $3, $4, $5, $6) AS status',
+            [
+              revokedSubject,
+              revokedToken,
+              'Jason Lim',
+              'jason.revoked@example.com',
+              '+60120009999',
+              'my-general'
+            ]
+          );
+          return res.rows[0]!.status;
+        }
+      );
+      expect(revokedStatus).toBe('pending');
+    } finally {
+      await db.pool.query('UPDATE admin.role_grants SET valid_to = NULL WHERE principal_id = $1', [
+        adminPrincipalId
+      ]);
+    }
+  });
+
+  it('keeps helper functions locked down from runtime and public roles', async () => {
+    const aclCheck = await db.pool.query<{ name: string; allowed: boolean }>(
+      `SELECT p.proname AS name,
+         (has_function_privilege('public', p.oid, 'EXECUTE')
+          OR has_function_privilege('qigong_api_runtime', p.oid, 'EXECUTE')
+          OR has_function_privilege('qigong_worker_runtime', p.oid, 'EXECUTE')) AS allowed
+       FROM pg_proc p
+       JOIN pg_namespace n ON n.oid = p.pronamespace
+       WHERE n.nspname = 'platform'
+         AND p.proname IN (
+           'canonical_zh_name',
+           'roster_en_terms',
+           'roster_name_match_mode',
+           'try_auto_approve_from_roster'
+         )
+       ORDER BY p.proname`
+    );
+    expect(aclCheck.rows).toEqual([
+      { name: 'canonical_zh_name', allowed: false },
+      { name: 'roster_en_terms', allowed: false },
+      { name: 'roster_name_match_mode', allowed: false },
+      { name: 'try_auto_approve_from_roster', allowed: false }
+    ]);
   });
 });
