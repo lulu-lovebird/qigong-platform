@@ -72,16 +72,27 @@ const expectedAllEnglishNames: Readonly<Record<string, string>> = {
   ...expectedGroupEnglishNames
 };
 
+const stageMigrationsUpTo = async (exclusiveUpperBound: string): Promise<string> => {
+  const staged = await mkdtemp(path.join(tmpdir(), 'qigong-methods91-'));
+  for (const name of await readdir(migrationsDirectory)) {
+    if (/^\d{4}_.+\.sql$/.test(name) && name < exclusiveUpperBound) {
+      await copyFile(path.join(migrationsDirectory, name), path.join(staged, name));
+    }
+  }
+  return staged;
+};
+
 suite('Practice method English names migration (0091)', () => {
   it('applies cleanly on a fresh database with exact NFC English names for all 23 leaves and 6 groups', async () => {
     const db = await createIsolatedTestDatabase(base!);
+    const staged = await stageMigrationsUpTo('0092_');
     try {
-      const first = await runMigrations(db.pool, migrationsDirectory, 'method-names-fresh');
+      const first = await runMigrations(db.pool, staged, 'method-names-fresh');
       expect(first.currentVersion).toBe('0091_update_practice_method_english_names.sql');
       expect(first.applied.at(-1)).toBe('0091_update_practice_method_english_names.sql');
-      expect(
-        (await runMigrations(db.pool, migrationsDirectory, 'method-names-fresh-repeat')).applied
-      ).toEqual([]);
+      expect((await runMigrations(db.pool, staged, 'method-names-fresh-repeat')).applied).toEqual(
+        []
+      );
 
       const rows = (
         await db.pool.query<PracticeMethodRow>(
@@ -121,6 +132,7 @@ suite('Practice method English names migration (0091)', () => {
         ready: true
       });
     } finally {
+      await rm(staged, { recursive: true, force: true });
       await db.dispose();
     }
   });
@@ -277,11 +289,12 @@ suite('Practice method English names migration (0091)', () => {
 
   it('rejects schema91 venue readiness probes when a predecessor migration is missing or an unknown version is present', async () => {
     const db = await createIsolatedTestDatabase(base!);
+    const staged = await stageMigrationsUpTo('0092_');
     const runtimeRole = 'method91_readiness_' + randomUUID().replaceAll('-', '');
     let runtimePool: pg.Pool | undefined;
     let roleCreated = false;
     try {
-      const migrated = await runMigrations(db.pool, migrationsDirectory, 'methods-0091-guard');
+      const migrated = await runMigrations(db.pool, staged, 'methods-0091-guard');
       expect(migrated.currentVersion).toBe('0091_update_practice_method_english_names.sql');
 
       const password = randomBytes(24).toString('hex');
@@ -415,6 +428,7 @@ suite('Practice method English names migration (0091)', () => {
     } finally {
       await runtimePool?.end();
       if (roleCreated) await db.pool.query(`DROP ROLE ${runtimeRole}`);
+      await rm(staged, { recursive: true, force: true });
       await db.dispose();
     }
   });

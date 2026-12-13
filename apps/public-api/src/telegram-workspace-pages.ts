@@ -317,7 +317,7 @@ export const telegramWorkspaceScript = String.raw`
     const shift=direction=>{if(busy||!profile)return;const date=new Date($('month').value+'-01T00:00:00Z');date.setUTCMonth(date.getUTCMonth()+direction);const month=date.toISOString().slice(0,7);if(month<'2000-01'||month>profile.today.slice(0,7))return;$('month').value=month;void loadMonthly().catch(showError);};
     $('previous').onclick=()=>shift(-1);$('next').onclick=()=>shift(1);
   }
-  window.addEventListener('beforeunload',event=>{if(!leaving&&(writing||dirty())){event.preventDefault();event.returnValue='';}});
+  window.addEventListener('beforeunload',event=>{if(!leaving&&!window.__qigongLocaleSyncing&&(writing||dirty())){event.preventDefault();event.returnValue='';}});
   if(!validToken){status(t.expired,true);$('reload').disabled=true;return;}
   if(window.Telegram?.WebApp){window.Telegram.WebApp.ready();window.Telegram.WebApp.expand();}
   void reload();

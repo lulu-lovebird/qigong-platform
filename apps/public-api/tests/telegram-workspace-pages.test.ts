@@ -6,6 +6,10 @@ import {
   renderTelegramWorkspacePage,
   type TelegramWorkspacePage
 } from '../src/telegram-workspace-pages.js';
+import { registerLearnerJournalRoutes } from '../src/journal-routes.js';
+import { renderLearnerJournalPage } from '../src/learner-journal-pages.js';
+import Fastify from 'fastify';
+import type { Pool } from '@qigong/database';
 import { telegramWorkspaceTexts } from '../src/telegram-workspace-locale.js';
 import { renderChannelWorkspacePage } from '../src/channel-workspace-pages.js';
 import { badgeIcons, fallbackBadgeIcon } from '../src/badge-icons.js';
@@ -137,6 +141,7 @@ const fixture = (
     savedSharing?: 'automatic' | 'legacy_private' | 'manual';
     hash?: string;
     locale?: 'en' | 'zh_TW' | 'zh_CN';
+    sessionLocale?: 'en' | 'zh_TW' | 'zh_CN';
     channel?: 'line' | 'whatsapp';
     badges?: ReadonlyArray<Badge>;
     lineNative?: boolean;
@@ -189,7 +194,10 @@ const fixture = (
     hash: options.hash ?? '#' + 'a'.repeat(43),
     pathname: '/telegram/checkin',
     search: options.lineSearch ?? '?lang=en',
-    href: ''
+    href: '',
+    replace: vi.fn((url: string) => {
+      location.href = url;
+    })
   };
   let timerId = 0;
   const completionTimers = new Map<number, { callback: () => void; delay: number }>();
@@ -203,7 +211,12 @@ const fixture = (
     let data: unknown = { ok: true };
     if (path === '/whatsapp/auth/session') data = { authenticated: true };
     else if (path.endsWith('/session'))
-      data = { status: 'ready', token: 'a'.repeat(43), expiresIn: 840 };
+      data = {
+        status: 'ready',
+        token: 'a'.repeat(43),
+        expiresIn: 840,
+        ...(options.sessionLocale ? { locale: options.sessionLocale } : {})
+      };
     else if (path.endsWith('/profile')) data = profile;
     else if (path.endsWith('/save'))
       data = {
@@ -289,13 +302,14 @@ const fixture = (
     getIDToken: () => 'verified-line-token',
     login: vi.fn()
   };
+  const doc = {
+    getElementById: get,
+    createElement: element,
+    querySelectorAll: all,
+    cookie: '__Host-qigong-whatsapp-csrf=' + 'c'.repeat(43)
+  };
   new Script(source).runInNewContext({
-    document: {
-      getElementById: get,
-      createElement: element,
-      querySelectorAll: all,
-      cookie: '__Host-qigong-whatsapp-csrf=' + 'c'.repeat(43)
-    },
+    document: doc,
     location,
     history,
     setTimeout: (callback: () => void, delay: number) => {
@@ -329,6 +343,7 @@ const fixture = (
   return {
     get,
     all,
+    document: doc,
     links,
     profile,
     location,
@@ -1853,5 +1868,200 @@ describe('Telegram workspace generated scripts and unsaved private drafts', () =
     await tick();
     expect(f.get('ownRank').textContent).not.toContain('99');
     expect(f.get('range').textContent).toContain('2026');
+  });
+  it('syncs Telegram Menu launch locale without exposing tokens in the redirect URL and preserves native proof precedence', async () => {
+    const f = fixture('checkin', {
+      native: true,
+      hash: '#tgWebAppData=signed%3Dpayload',
+      locale: 'zh_TW',
+      lineSearch: '',
+      sessionLocale: 'en'
+    });
+    await tick();
+    expect(f.document.cookie).toContain('__Host-qigong-learner-locale=en');
+    const redirectUrl = f.location.replace.mock.calls[0]?.[0];
+    expect(redirectUrl).toBe('/telegram/checkin?lang=en#tgWebAppData=signed%3Dpayload');
+    expect(redirectUrl).not.toContain('a'.repeat(43));
+
+    const parsedRedirect = new URL(redirectUrl!, 'https://checkin.baiyinqigong.org');
+    const reloaded = fixture('checkin', {
+      native: true,
+      hash: '#' + 'z'.repeat(43) + '&' + parsedRedirect.hash.slice(1),
+      locale: 'en',
+      lineSearch: parsedRedirect.search,
+      sessionLocale: 'en'
+    });
+    await tick();
+    expect(
+      reloaded.fetchMock.mock.calls.filter(([path]) => path === '/telegram/workspace/session')
+    ).toHaveLength(1);
+    const profileCall = reloaded.fetchMock.mock.calls.find(
+      ([path]) => path === '/telegram/workspace/profile'
+    );
+    expect(jsonBody(profileCall?.[1]?.body)).toMatchObject({
+      token: 'a'.repeat(43),
+      locale: 'en'
+    });
+  });
+  it('keeps explicit ?lang= query on Telegram Mini App launch even if session locale differs', async () => {
+    const f = fixture('checkin', {
+      native: true,
+      hash: '',
+      locale: 'zh_TW',
+      lineSearch: '?lang=zh_TW',
+      sessionLocale: 'en'
+    });
+    await tick();
+    expect(f.location.replace).not.toHaveBeenCalled();
+    expect(f.location.href).toBe('');
+    expect(jsonBody(f.fetchMock.mock.calls[0]?.[1]?.body)).toMatchObject({
+      explicitLocale: true
+    });
+  });
+  it('preserves a valid browser cookie locale when session omits an unset DB preference', async () => {
+    const f = fixture('checkin', {
+      native: true,
+      hash: '',
+      locale: 'en',
+      lineSearch: ''
+    });
+    await tick();
+    expect(f.location.replace).not.toHaveBeenCalled();
+    expect(f.location.href).toBe('');
+    expect(f.document.cookie).not.toContain('__Host-qigong-learner-locale=zh_TW');
+  });
+  it('syncs duplicate ?lang=en&lang=zh_CN parameters and never redirects on session renewal mid-edit', async () => {
+    const clock = { value: Date.now() };
+    const dup = fixture('checkin', {
+      native: true,
+      hash: '',
+      locale: 'zh_TW',
+      lineSearch: '?lang=en&lang=zh_CN',
+      sessionLocale: 'zh_CN',
+      clock
+    });
+    await tick();
+    expect(dup.location.replace).toHaveBeenCalledWith('/telegram/checkin?lang=zh_CN');
+
+    const renewal = fixture('checkin', {
+      native: true,
+      hash: '',
+      locale: 'zh_TW',
+      lineSearch: '',
+      sessionLocale: 'zh_TW',
+      clock
+    });
+    await tick();
+    expect(renewal.location.replace).not.toHaveBeenCalled();
+    renewal.fetchMock.mockImplementationOnce(
+      async () =>
+        new Response(
+          JSON.stringify({ status: 'ready', token: 'b'.repeat(43), expiresIn: 840, locale: 'en' }),
+          { status: 200 }
+        )
+    );
+    clock.value += 841000;
+    const method = renewal.all('[data-method]')[0]!;
+    method.checked = true;
+    await method.onchange?.();
+    await renewal.get('submit').onclick?.();
+    await tick();
+    expect(renewal.location.replace).not.toHaveBeenCalled();
+    expect(renewal.location.href).toBe('');
+  });
+  it('resolves GET /telegram/journal locale across cookie, explicit ?lang=, and invalid cookies', async () => {
+    const app = Fastify({ logger: false });
+    registerLearnerJournalRoutes(app, {} as Pool);
+    try {
+      const fromCookie = await app.inject({
+        method: 'GET',
+        url: '/telegram/journal',
+        headers: { cookie: '__Host-qigong-learner-locale=en' }
+      });
+      expect(fromCookie.statusCode).toBe(200);
+      expect(fromCookie.body).toContain('<html lang="en">');
+
+      const explicit = await app.inject({
+        method: 'GET',
+        url: '/telegram/journal?lang=zh_CN',
+        headers: { cookie: '__Host-qigong-learner-locale=en' }
+      });
+      expect(explicit.statusCode).toBe(200);
+      expect(explicit.body).toContain('<html lang="zh-Hans">');
+
+      const invalidCookie = await app.inject({
+        method: 'GET',
+        url: '/telegram/journal',
+        headers: { cookie: '__Host-qigong-learner-locale=fr' }
+      });
+      expect(invalidCookie.statusCode).toBe(200);
+      expect(invalidCookie.body).toContain('<html lang="zh-Hant">');
+    } finally {
+      await app.close();
+    }
+  });
+  it('marks automatic initial locale redirect as intentional so journal beforeunload does not prompt', async () => {
+    const html = renderLearnerJournalPage('zh_TW');
+    const source = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)]
+      .map((match) => match[1])
+      .join('\n');
+    const nodes = new Map<string, Element>();
+    const get = (id: string) => {
+      if (!nodes.has(id)) nodes.set(id, element());
+      return nodes.get(id)!;
+    };
+    const unloadPrevented: boolean[] = [];
+    const listeners = new Map<string, Handler>();
+    const doc = {
+      getElementById: get,
+      createElement: element,
+      querySelectorAll: () => [],
+      cookie: ''
+    };
+    const win: Record<string, unknown> = {
+      Telegram: { WebApp: { initData: 'signed-journal-proof', ready: vi.fn(), expand: vi.fn() } },
+      addEventListener: (name: string, handler: Handler) => {
+        listeners.set(name, handler);
+      }
+    };
+    const location = {
+      hash: '',
+      pathname: '/telegram/journal',
+      search: '',
+      href: '',
+      replace: vi.fn((url: string) => {
+        location.href = url;
+        const event: Event = {
+          preventDefault: () => {
+            unloadPrevented.push(true);
+          }
+        };
+        void listeners.get('beforeunload')?.(event);
+      })
+    };
+    const fetchMock = vi.fn<typeof fetch>(async (input) => {
+      const path = workspaceRequestPath(input);
+      if (path === '/telegram/workspace/session') {
+        return new Response(
+          JSON.stringify({ status: 'ready', token: 'a'.repeat(43), expiresIn: 840, locale: 'en' }),
+          { status: 200 }
+        );
+      }
+      return new Response(JSON.stringify({ total: 0, entries: [] }), { status: 200 });
+    });
+    new Script(source).runInNewContext({
+      document: doc,
+      window: win,
+      location,
+      history: { replaceState: vi.fn() },
+      fetch: fetchMock,
+      confirm: vi.fn(() => true),
+      AbortSignal,
+      URLSearchParams
+    });
+    await tick();
+    expect(location.replace).toHaveBeenCalledWith('/telegram/journal?lang=en');
+    expect(win.__qigongLocaleSyncing).toBe(true);
+    expect(unloadPrevented).toEqual([]);
   });
 });

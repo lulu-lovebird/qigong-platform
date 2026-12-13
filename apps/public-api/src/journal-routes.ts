@@ -1,8 +1,7 @@
-import { localeSchema } from './ui-localization.js';
+import { localeSchema, resolveLocale } from './ui-localization.js';
 import type { FastifyInstance } from 'fastify';
 import { withRequestContext, type Pool } from '@qigong/database';
 import { z } from 'zod';
-import { learnerLocale } from './learner-locale.js';
 import { renderLearnerJournalPage } from './learner-journal-pages.js';
 import { isLearnerPrivacyError } from './learner-privacy-routes.js';
 const query = z
@@ -74,8 +73,9 @@ const failure = (error: unknown) => {
   return { status: 503, code: 'journal_unavailable' };
 };
 export const registerLearnerJournalRoutes = (app: FastifyInstance, pool: Pool) => {
-  app.get('/telegram/journal', async (request, reply) =>
-    reply
+  app.get('/telegram/journal', async (request, reply) => {
+    const queryLang = z.object({ lang: z.string().optional() }).safeParse(request.query);
+    return reply
       .header('cache-control', 'no-store')
       .header('referrer-policy', 'no-referrer')
       .header('x-content-type-options', 'nosniff')
@@ -86,12 +86,10 @@ export const registerLearnerJournalRoutes = (app: FastifyInstance, pool: Pool) =
       .type('text/html; charset=utf-8')
       .send(
         renderLearnerJournalPage(
-          learnerLocale(
-            z.object({ lang: z.string().optional() }).safeParse(request.query).data?.lang
-          )
+          resolveLocale(queryLang.success ? queryLang.data : {}, request.headers.cookie)
         )
-      )
-  );
+      );
+  });
   for (const view of ['feed', 'own'] as const)
     app.post('/telegram/journal/' + view, { bodyLimit: 4096 }, async (request, reply) => {
       reply.header('cache-control', 'no-store');

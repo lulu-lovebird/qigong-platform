@@ -854,4 +854,402 @@ describeWithDatabase('separate Telegram onboarding webhook', () => {
     }
     await app.close();
   });
+
+  it('presents /language inline options and saves clicked language callbacks idempotently', async () => {
+    const replies = vi.fn<
+      (
+        chatId: number,
+        text: string,
+        buttons?: ReadonlyArray<{ text: string; url: string; webApp?: boolean }>
+      ) => Promise<void>
+    >(async () => {});
+    const languageButtons = vi.fn<
+      (
+        chatId: number,
+        text: string,
+        buttons: ReadonlyArray<{ text: string; callbackData: string }>
+      ) => Promise<void>
+    >(async () => {});
+    const answers = vi.fn<(callbackQueryId: string, text?: string) => Promise<void>>(
+      async () => {}
+    );
+    const app = buildApp({
+      pool: runtimePool,
+      logger: false,
+      telegramOnboarding: {
+        botToken: '123456:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        webhookSecret: secret,
+        regionCode: 'tw-general',
+        sendMessage: replies,
+        sendLanguageButtons: languageButtons,
+        answerCallbackQuery: answers
+      }
+    });
+    try {
+      const pickerResponse = await app.inject({
+        method: 'POST',
+        url: '/telegram/onboarding/webhook',
+        headers: { 'x-telegram-bot-api-secret-token': secret },
+        payload: update(401, 77779, 'private', '/language')
+      });
+      expect(pickerResponse.statusCode).toBe(200);
+      expect(languageButtons).toHaveBeenCalledWith(77779, expect.any(String), [
+        { text: 'English', callbackData: 'lang:en' },
+        { text: '繁體中文', callbackData: 'lang:zh_TW' },
+        { text: '简体中文', callbackData: 'lang:zh_CN' }
+      ]);
+
+      const click = (updateId: number, data: string, overrides?: Record<string, unknown>) =>
+        app.inject({
+          method: 'POST',
+          url: '/telegram/onboarding/webhook',
+          headers: { 'x-telegram-bot-api-secret-token': secret },
+          payload: {
+            update_id: updateId,
+            callback_query: {
+              id: `cb_${updateId}`,
+              from: { id: 77779, is_bot: false, first_name: 'Test Learner' },
+              message: {
+                chat: { id: 77779, type: 'private' },
+                from: { id: 123456, is_bot: true },
+                message_id: 10,
+                date: 1700000000
+              },
+              data,
+              ...overrides
+            }
+          }
+        });
+
+      expect((await click(402, 'lang:zh_CN')).statusCode).toBe(200);
+      expect(answers).toHaveBeenCalledWith('cb_402');
+      expect(replies.mock.calls.at(-1)?.[1]).toContain('已切换简体中文');
+      expect(
+        (
+          await pool.query(
+            "SELECT locale FROM platform.identity_preferences WHERE platform='telegram' AND external_subject_id='77779'"
+          )
+        ).rows
+      ).toEqual([{ locale: 'zh_CN' }]);
+
+      const replyCount = replies.mock.calls.length;
+      expect((await click(402, 'lang:en')).statusCode).toBe(200);
+      expect(replies.mock.calls).toHaveLength(replyCount);
+      expect((await click(403, 'lang:en')).statusCode).toBe(200);
+      expect(replies.mock.calls.at(-1)?.[1]).toContain('Language set to English');
+    } finally {
+      await app.close();
+    }
+  });
+});
+
+describe('telegram /language interactive picker webhook unit behavior', () => {
+  const secret = 'unit_telegram_onboarding_secret';
+  const botToken = '123456:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+
+  const makeMockPool = (changedResponses: boolean[]) => {
+    const localeQueries: Array<{ sql: string; values: readonly unknown[] }> = [];
+    const connect = vi.fn(async () => ({
+      query: async (sql: string, values: readonly unknown[] = []) => {
+        if (sql.includes('set_telegram_locale_from_update')) {
+          localeQueries.push({ sql, values });
+          return { rows: [{ changed: changedResponses.shift() ?? true }], rowCount: 1 };
+        }
+        return { rows: [], rowCount: 0 };
+      },
+      release: () => {}
+    }));
+    const pool = { connect } as unknown as Pool;
+    return { pool, localeQueries, connect };
+  };
+
+  it('sends 3 clickable inline options for /language and persists callback selections even if answerCallbackQuery fails', async () => {
+    const { pool, localeQueries, connect } = makeMockPool([true, false, true]);
+    const sendMessage = vi.fn<
+      (
+        chatId: number,
+        text: string,
+        buttons?: ReadonlyArray<{ text: string; url: string; webApp?: boolean }>
+      ) => Promise<void>
+    >(async () => {});
+    const sendLanguageButtons = vi.fn<
+      (
+        chatId: number,
+        text: string,
+        buttons: ReadonlyArray<{ text: string; callbackData: string }>
+      ) => Promise<void>
+    >(async () => {});
+    const answerCallbackQuery = vi
+      .fn<(callbackQueryId: string, text?: string) => Promise<void>>()
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('telegram timeout'));
+
+    const app = buildApp({
+      pool,
+      logger: false,
+      telegramOnboarding: {
+        botToken,
+        webhookSecret: secret,
+        regionCode: 'tw-general',
+        sendMessage,
+        sendLanguageButtons,
+        answerCallbackQuery
+      }
+    });
+    try {
+      const postUpdate = (payload: Record<string, unknown>) =>
+        app.inject({
+          method: 'POST',
+          url: '/telegram/onboarding/webhook',
+          headers: { 'x-telegram-bot-api-secret-token': secret },
+          payload
+        });
+
+      const bare = await postUpdate({
+        update_id: 10,
+        message: {
+          chat: { id: 9001, type: 'private' },
+          from: { id: 9001, first_name: 'Learner' },
+          text: '/language'
+        }
+      });
+      expect(bare.statusCode).toBe(200);
+      expect(sendLanguageButtons).toHaveBeenCalledWith(9001, '請選擇介面語言：', [
+        { text: 'English', callbackData: 'lang:en' },
+        { text: '繁體中文', callbackData: 'lang:zh_TW' },
+        { text: '简体中文', callbackData: 'lang:zh_CN' }
+      ]);
+      const bareRetry = await postUpdate({
+        update_id: 10,
+        message: {
+          chat: { id: 9001, type: 'private' },
+          from: { id: 9001, first_name: 'Learner' },
+          text: '/language'
+        }
+      });
+      expect(bareRetry.statusCode).toBe(200);
+      expect(sendLanguageButtons).toHaveBeenCalledTimes(1);
+      expect(sendMessage).not.toHaveBeenCalled();
+
+      const selectEn = await postUpdate({
+        update_id: 11,
+        callback_query: {
+          id: 'cb-11',
+          from: { id: 9001, is_bot: false, first_name: 'Learner' },
+          message: {
+            chat: { id: 9001, type: 'private' },
+            from: { id: 123456, is_bot: true },
+            message_id: 50,
+            date: 1700000000
+          },
+          data: 'lang:en'
+        }
+      });
+      expect(selectEn.statusCode).toBe(200);
+      expect(localeQueries.at(-1)?.values).toEqual([11, '9001', 'en']);
+      expect(answerCallbackQuery).toHaveBeenCalledWith('cb-11');
+      expect(sendMessage).toHaveBeenLastCalledWith(
+        9001,
+        'Language set to English. Send /start to apply or /checkin to practice.'
+      );
+
+      // Duplicate update_id (DB returns changed: false) answers callback without re-notifying.
+      const duplicate = await postUpdate({
+        update_id: 11,
+        callback_query: {
+          id: 'cb-11-dup',
+          from: { id: 9001, is_bot: false, first_name: 'Learner' },
+          message: {
+            chat: { id: 9001, type: 'private' },
+            from: { id: 123456, is_bot: true },
+            message_id: 50,
+            date: 1700000000
+          },
+          data: 'lang:zh_TW'
+        }
+      });
+      expect(duplicate.statusCode).toBe(200);
+      expect(answerCallbackQuery).toHaveBeenCalledWith('cb-11-dup');
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+
+      // Even if answerCallbackQuery fails after SQL commit, confirmation text still sends cleanly.
+      const selectCn = await postUpdate({
+        update_id: 12,
+        callback_query: {
+          id: 'cb-12',
+          from: { id: 9001, is_bot: false, first_name: 'Learner' },
+          message: {
+            chat: { id: 9001, type: 'private' },
+            from: { id: 123456, is_bot: true },
+            message_id: 50,
+            date: 1700000000
+          },
+          data: 'lang:zh_CN'
+        }
+      });
+      expect(selectCn.statusCode).toBe(200);
+      expect(localeQueries.at(-1)?.values).toEqual([12, '9001', 'zh_CN']);
+      expect(sendMessage).toHaveBeenCalledTimes(2);
+      expect(sendMessage).toHaveBeenLastCalledWith(
+        9001,
+        '已切换简体中文。输入 /start 申请或 /checkin 打卡。'
+      );
+
+      // Single-field mutations from a valid callback and wrong webhook secret must never touch SQL.
+      const priorQueries = localeQueries.length;
+      const priorConnects = connect.mock.calls.length;
+      const validCallback = () => ({
+        id: 'cb-base',
+        from: { id: 9001, is_bot: false, first_name: 'Learner' },
+        message: {
+          chat: { id: 9001, type: 'private' },
+          from: { id: 123456, is_bot: true },
+          message_id: 50,
+          date: 1700000000
+        },
+        data: 'lang:en'
+      });
+      const mutate = (fn: (cb: Record<string, unknown>) => void) => {
+        const cb = validCallback() as Record<string, unknown>;
+        fn(cb);
+        return cb;
+      };
+      for (const badCallback of [
+        mutate((cb) => {
+          (cb.message as Record<string, unknown>).chat = { id: -100, type: 'group' };
+        }),
+        mutate((cb) => {
+          (cb.message as Record<string, unknown>).from = { id: 999999, is_bot: true };
+        }),
+        mutate((cb) => {
+          (cb.message as Record<string, unknown>).from = { id: 123456, is_bot: false };
+        }),
+        mutate((cb) => {
+          cb.from = { id: 9001, is_bot: true, first_name: 'Bot' };
+        }),
+        mutate((cb) => {
+          (cb.message as Record<string, unknown>).forward_date = 1700000000;
+        }),
+        mutate((cb) => {
+          delete cb.message;
+          cb.inline_message_id = 'inline-1';
+        }),
+        mutate((cb) => {
+          cb.data = 'lang:fr';
+        })
+      ]) {
+        expect(
+          (
+            await postUpdate({
+              update_id: 13,
+              callback_query: badCallback
+            })
+          ).statusCode
+        ).toBe(200);
+      }
+      const wrongSecret = await app.inject({
+        method: 'POST',
+        url: '/telegram/onboarding/webhook',
+        headers: { 'x-telegram-bot-api-secret-token': 'wrong-secret' },
+        payload: { update_id: 14, callback_query: validCallback() }
+      });
+      expect(wrongSecret.statusCode).toBe(401);
+      expect(localeQueries).toHaveLength(priorQueries);
+      expect(connect).toHaveBeenCalledTimes(priorConnects);
+
+      // Confirmation sendMessage failure after commit still returns 200 without triggering retries.
+      sendMessage.mockRejectedValueOnce(new Error('telegram unavailable'));
+      const sendFailed = await postUpdate({
+        update_id: 15,
+        callback_query: {
+          ...validCallback(),
+          id: 'cb-15',
+          data: 'lang:zh_TW'
+        }
+      });
+      expect(sendFailed.statusCode).toBe(200);
+      expect(localeQueries.at(-1)?.values).toEqual([15, '9001', 'zh_TW']);
+
+      // Typed /language <locale> handles post-commit confirmation sendMessage failure identically.
+      sendMessage.mockRejectedValueOnce(new Error('telegram unavailable'));
+      const typedSendFailed = await postUpdate({
+        update_id: 16,
+        message: {
+          chat: { id: 9001, type: 'private' },
+          from: { id: 9001, is_bot: false, first_name: 'Learner' },
+          text: '/language en'
+        }
+      });
+      expect(typedSendFailed.statusCode).toBe(200);
+      expect(localeQueries.at(-1)?.values).toEqual([16, '9001', 'en']);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('calls the default Bot API answerCallbackQuery endpoint even when custom sendMessage is supplied and tolerates HTTP errors', async () => {
+    const { pool, localeQueries } = makeMockPool([true, true]);
+    const sendMessage = vi.fn<
+      (
+        chatId: number,
+        text: string,
+        buttons?: ReadonlyArray<{ text: string; url: string; webApp?: boolean }>
+      ) => Promise<void>
+    >(async () => {});
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ok: true }), { status: 200 }))
+      .mockResolvedValueOnce(new Response('bad gateway', { status: 502 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const app = buildApp({
+      pool,
+      logger: false,
+      telegramOnboarding: {
+        botToken,
+        webhookSecret: secret,
+        regionCode: 'tw-general',
+        sendMessage
+      }
+    });
+    try {
+      const click = (updateId: number, data: string) =>
+        app.inject({
+          method: 'POST',
+          url: '/telegram/onboarding/webhook',
+          headers: { 'x-telegram-bot-api-secret-token': secret },
+          payload: {
+            update_id: updateId,
+            callback_query: {
+              id: `cb-default-${updateId}`,
+              from: { id: 9002, is_bot: false, first_name: 'Learner' },
+              message: {
+                chat: { id: 9002, type: 'private' },
+                from: { id: 123456, is_bot: true },
+                message_id: 60,
+                date: 1700000000
+              },
+              data
+            }
+          }
+        });
+
+      expect((await click(21, 'lang:en')).statusCode).toBe(200);
+      expect(fetchMock).toHaveBeenCalledWith(
+        `https://api.telegram.org/bot${botToken}/answerCallbackQuery`,
+        expect.objectContaining({
+          method: 'POST',
+          body: JSON.stringify({ callback_query_id: 'cb-default-21' })
+        })
+      );
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+
+      expect((await click(22, 'lang:zh_CN')).statusCode).toBe(200);
+      expect(localeQueries.at(-1)?.values).toEqual([22, '9002', 'zh_CN']);
+      expect(sendMessage).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.unstubAllGlobals();
+      await app.close();
+    }
+  });
 });

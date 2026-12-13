@@ -81,7 +81,7 @@ export const learnerJournalScript = String.raw`
   $('show-feed').onclick=()=>change('feed',1);$('previous').onclick=()=>change(mode,page-1);$('next').onclick=()=>change(mode,page+1);$('reload').onclick=()=>{if(mayLeave())load();};
   $('back').onclick=()=>{if(!mayLeave())return;leaving=true;closing();lineFeed?.stop();location.href='/telegram/checkin?lang='+locale+'#'+token;};
   $('language').onchange=async()=>{const next=$('language').value;if(!mayLeave()){$('language').value=locale;return;}lock(true);try{await api('/telegram/preferences/language',{locale:next});document.cookie='__Host-qigong-learner-locale='+next+'; Path=/; Max-Age=31536000; Secure; SameSite=Lax';leaving=true;closing();location.href='/telegram/journal?lang='+next+'#'+token;}catch(e){$('language').value=locale;failure(e);lock(false);}};
-  window.addEventListener('beforeunload',e=>{if(!leaving&&(busy||dirty())){e.preventDefault();e.returnValue='';}});
+  window.addEventListener('beforeunload',e=>{if(!leaving&&!window.__qigongLocaleSyncing&&(busy||dirty())){e.preventDefault();e.returnValue='';}});
   if(!/^[A-Za-z0-9_-]{43}$/.test(token)&&!window.Telegram?.WebApp?.initData){status(t.denied,true);lock(true);return;}
   window.Telegram?.WebApp?.ready();window.Telegram?.WebApp?.expand();load();
 })();

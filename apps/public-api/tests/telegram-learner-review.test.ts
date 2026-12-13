@@ -134,6 +134,36 @@ describe('Bound private Telegram learner callbacks', () => {
       expect(transport.edit).not.toHaveBeenCalled();
     }
   );
+  it.each(['lang:en', 'lang:zh_TW', 'lang:zh_CN'] as const)(
+    'delegates private bot-authored %s callbacks to language onboarding without touching SQL',
+    async (data) => {
+      const update = callback();
+      update.callback_query.data = data;
+      expect(await handle(update)).toBe(false);
+      expect(fixture.query).not.toHaveBeenCalled();
+      expect(transport.edit).not.toHaveBeenCalled();
+    }
+  );
+  it.each([
+    (v: ReturnType<typeof callback>) => {
+      v.callback_query.message.chat.id = subject + 1;
+    },
+    (v: ReturnType<typeof callback>) => {
+      v.callback_query.message.from.id = 999999;
+    },
+    (v: ReturnType<typeof callback>) => {
+      (v.callback_query.message.from as { is_bot: boolean }).is_bot = false;
+    }
+  ])(
+    'still rejects spoofed lang:en callbacks with chat mismatch, wrong bot ID, or non-bot message author',
+    async (mutate) => {
+      const update = callback();
+      update.callback_query.data = 'lang:en';
+      mutate(update);
+      expect(await handle(update)).toBe(true);
+      expect(fixture.query).not.toHaveBeenCalled();
+    }
+  );
   it('maps opaque actions to the narrow SQL entrypoint without a principal or subject/application ID in callback data', async () => {
     fixture.data = {
       state: 'confirm_approve',
