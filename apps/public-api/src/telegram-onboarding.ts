@@ -382,7 +382,9 @@ export const registerTelegramOnboarding = (
         /^\/(checkin|leaderboard|methods|methodanalysis|achievements|history|mystats|badges|journal|share)(?:@\w+)?(?:\s|$)/i.exec(
           message.text ?? ''
         );
-      const reminderCommand = /^\/(remind|remindtest)(?:@\w+)?(?:\s|$)/i.test(message.text ?? '');
+      const reminderCommand = /^\/(reminder|remind|remindtest)(?:@\w+)?(?:\s|$)/i.test(
+        message.text ?? ''
+      );
       const privacyCommand = /^(?:\/(privacy|terms)(?:@\w+)?|隱私|條款)\s*$/i.test(
         message.text ?? ''
       );

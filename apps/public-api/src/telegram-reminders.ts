@@ -10,9 +10,9 @@ export const parseTelegramReminder = (
   text: string
 ): { action: ReminderAction; value?: string } | null => {
   if (/^\/remindtest(?:@\w+)?\s*$/i.test(text)) return { action: 'preview' };
-  const match = /^\/remind(?:@\w+)?(?:\s+(.*))?\s*$/i.exec(text);
+  const match = /^\/(?:reminder|remind)(?:@\w+)?(?:\s+(\S.*))?$/i.exec(text.trimEnd());
   if (!match) return null;
-  const value = match[1]?.trim() ?? '';
+  const value = match[1] ?? '';
   if (!value) return { action: 'read' };
   if (/^(on|off)$/i.test(value)) return { action: value.toLowerCase() as 'on' | 'off' };
   if (/^\d{1,2}$/.test(value) && Number(value) <= 23) return { action: 'hour', value };
@@ -21,10 +21,10 @@ export const parseTelegramReminder = (
 };
 export const telegramReminderHelp = (locale: LearnerLocale) =>
   locale === 'en'
-    ? '🔔 Use /remind, /remind on, /remind off, /remind 21, /remind tz America/New_York or /remindtest.'
+    ? '🔔 Use /reminder, /reminder on, /reminder off, /reminder 21, /reminder tz America/New_York or /remindtest.'
     : uiText(
         locale,
-        '🔔 可用 /remind、/remind on、/remind off、/remind 21、/remind tz Asia/Taipei 或 /remindtest。'
+        '🔔 可用 /reminder、/reminder on、/reminder off、/reminder 21、/reminder tz Asia/Taipei 或 /remindtest。'
       );
 const settings = z.object({
   enabled: z.boolean(),
@@ -74,8 +74,8 @@ export const handleTelegramReminder = async (
         : uiText(locale, '請間隔五分鐘後再測試提醒。');
     if (error instanceof Error && error.message === 'invalid reminder timezone')
       return locale === 'en'
-        ? 'Unknown IANA time zone. Use /remind tz America/New_York.'
-        : uiText(locale, '無效的 IANA 時區，請用 /remind tz Asia/Taipei。');
+        ? 'Unknown IANA time zone. Use /reminder tz America/New_York.'
+        : uiText(locale, '無效的 IANA 時區，請用 /reminder tz Asia/Taipei。');
     if (error instanceof Error && error.message === 'reminder access unavailable')
       return locale === 'en'
         ? 'Reminders require an approved, active learner and current privacy acceptance.'

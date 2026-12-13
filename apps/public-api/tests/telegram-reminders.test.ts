@@ -53,14 +53,33 @@ describe('Telegram command presentation', () => {
     ).toBe(true);
     expect(telegramFeatureButtons('zh_TW').at(-1)).toMatchObject({ webApp: false });
     expect(parseTelegramReminder('/remind')).toEqual({ action: 'read' });
+    expect(parseTelegramReminder('/reminder')).toEqual({ action: 'read' });
     expect(parseTelegramReminder('/remind 21')).toEqual({ action: 'hour', value: '21' });
+    expect(parseTelegramReminder('/reminder 21')).toEqual({ action: 'hour', value: '21' });
     expect(parseTelegramReminder('/remind off')).toEqual({ action: 'off' });
+    expect(parseTelegramReminder('/reminder off')).toEqual({ action: 'off' });
+    expect(parseTelegramReminder('/reminder on')).toEqual({ action: 'on' });
     expect(parseTelegramReminder('/remind tz America/New_York')).toEqual({
       action: 'timezone',
       value: 'America/New_York'
     });
+    expect(parseTelegramReminder('/reminder tz Asia/Taipei')).toEqual({
+      action: 'timezone',
+      value: 'Asia/Taipei'
+    });
     expect(parseTelegramReminder('/remindtest@demo')).toEqual({ action: 'preview' });
-    for (const text of ['/remind 24', '/remind -1', '/remind on extra', '/remindtest extra'])
+    for (const text of [
+      '/remind 24',
+      '/reminder 24',
+      '/remind -1',
+      '/reminder -1',
+      '/remind on extra',
+      '/reminder on extra',
+      '/reminder off extra',
+      '/remindertest',
+      '/remindtest extra',
+      '/reminder' + ' '.repeat(4080) + 'a\nb'
+    ])
       expect(parseTelegramReminder(text)).toBeNull();
   });
   it('uses a static native button, no personal payload and fails on unaccepted provider responses', async () => {
@@ -207,15 +226,17 @@ suite('Signed Telegram reminders and restricted durable delivery', () => {
     await db.dispose();
   });
   it('defaults off at21, changes only reminder timezone, and sends one feature instead of a full menu', async () => {
-    await webhook('/remind');
+    await webhook('/reminder');
     expect(sendMessage.mock.calls[0]![1]).toContain('已關閉');
     expect(sendMessage.mock.calls[0]![1]).toContain('21:00');
     expect((await db.pool.query('SELECT * FROM ops.telegram_reminders')).rowCount).toBe(0);
-    await webhook('/remind tz Asia/Taipei');
+    await webhook('/reminder tz Asia/Taipei');
     expect(
       (await db.pool.query('SELECT practice_timezone FROM identity.people WHERE id=$1', [person]))
         .rows[0]!.practice_timezone
     ).toBe('UTC');
+    await webhook('/remind');
+    expect(sendMessage.mock.calls.at(-1)![1]).toContain('/reminder');
     await webhook('/checkin');
     expect(sendMessage.mock.calls.at(-1)![2]).toHaveLength(1);
     expect(sendMessage.mock.calls.at(-1)![2]![0]!.text).toBe('✅ 開始打卡');
