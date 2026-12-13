@@ -1,7 +1,7 @@
 import vm from 'node:vm';
 import { setImmediate } from 'node:timers/promises';
 import { describe, expect, it, vi } from 'vitest';
-import { renderAdminDashboard, type AdminPage } from '../src/admin-dashboard.js';
+import { renderAdminDashboard, renderAdminShell, type AdminPage } from '../src/admin-dashboard.js';
 import { renderReviewPage } from '../src/admin-pages.js';
 import { adminLocaleCookie, type AdminLocale } from '../src/admin-locale.js';
 
@@ -278,10 +278,28 @@ describe('administrator language navigation placement', () => {
   it.each([
     ['zh_TW', '練功指引管理'],
     ['zh_CN', '练功指引管理'],
-    ['en', 'Practice Guidance Management']
+    ['en', 'Practice Guides']
   ] as const)('renders localized practice guidance nav label in %s', (locale, expected) => {
     const html = renderAdminDashboard('overview', locale);
     expect(html).toContain('>' + expected + '</a>');
+  });
+  it.each([
+    ['methods', 'Methods and learner analysis'],
+    ['review', 'Pending applications'],
+    ['learners', 'Learner eligibility'],
+    ['learnerRoster', 'Learner roster import'],
+    ['guidance', 'Practice Guidance Management'],
+    ['journal', 'Private practice journal'],
+    ['shared', 'Shared practice history'],
+    ['notifications', 'My reviewer notifications'],
+    ['fieldSchedule', 'Group Practice Attendance'],
+    ['venueWeekendAttendance', 'Group Practice Attendance · Weekend Reports'],
+    ['venueLearnerAttendance', 'Group Practice Attendance · Learner History'],
+    ['venuePeople', 'Group Practice Attendance · Participants / CSV']
+  ] as const)('preserves the English %s page title and heading', (page, label) => {
+    const html = renderAdminShell(page, '', '', 'en');
+    expect(html).toContain(`<title>${label}｜Qigong Admin Dashboard</title>`);
+    expect(html).toContain(`<h1>${label}</h1>`);
   });
 });
 
