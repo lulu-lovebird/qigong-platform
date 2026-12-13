@@ -10,6 +10,7 @@ import {
   schema91MigrationVersions,
   schema92MigrationVersions,
   schema93MigrationVersions,
+  schema94MigrationVersions,
   venueEntryGuidanceMigrationVersion,
   validateVenueSuiteConfig
 } from '../src/venue-suite.js';
@@ -158,14 +159,16 @@ describe('version-bound window catalog SQL (STATIC guards, not PG execution)', (
     expect(sql).toContain(expectedSchema92Predicate);
     const expectedSchema93Predicate = `(count(*)=93 AND count(DISTINCT version)=93 AND max(version)='0093_sg_my_hk_roster_partial_match.sql' AND bool_and(version=ANY(ARRAY[${schema93MigrationVersions.map((v) => `'${v}'`).join(',')}]::text[])))`;
     expect(sql).toContain(expectedSchema93Predicate);
+    const expectedSchema94Predicate = `(count(*)=94 AND count(DISTINCT version)=94 AND max(version)='0094_sg_my_hk_cross_script_email_phone_match.sql' AND bool_and(version=ANY(ARRAY[${schema94MigrationVersions.map((v) => `'${v}'`).join(',')}]::text[])))`;
+    expect(sql).toContain(expectedSchema94Predicate);
     expect(sql).not.toContain(
       "count(*)=91 AND max(version)='0091_update_practice_method_english_names.sql' AND bool_or(version='0090_global_source_nicknames.sql')"
     );
     const migrationFiles = readdirSync(new URL('../../../migrations/', import.meta.url))
       .filter((file) => /^\d{4}_[a-z0-9_]+\.sql$/.test(file))
       .sort();
-    expect(schema93MigrationVersions).toEqual(migrationFiles);
-    expect(new Set(schema93MigrationVersions).size).toBe(93);
+    expect(schema94MigrationVersions).toEqual(migrationFiles);
+    expect(new Set(schema94MigrationVersions).size).toBe(94);
     expect(sql).toContain("AND bool_or(version='0065_whatsapp_venue_authority.sql') THEN 4");
     expect(sql).toContain(
       "rolname='qigong_whatsapp_venue_writer' AND window_ledger.expected_grantees=4"
@@ -320,6 +323,8 @@ describe('entry readiness catalog contract (mock results + STATIC guards only)',
     expect(sql).toContain(expectedSchema92Predicate);
     const expectedSchema93Predicate = `(count(*)=93 AND count(DISTINCT version)=93 AND max(version)='0093_sg_my_hk_roster_partial_match.sql' AND bool_and(version=ANY(ARRAY[${schema93MigrationVersions.map((v) => `'${v}'`).join(',')}]::text[])))`;
     expect(sql).toContain(expectedSchema93Predicate);
+    const expectedSchema94Predicate = `(count(*)=94 AND count(DISTINCT version)=94 AND max(version)='0094_sg_my_hk_cross_script_email_phone_match.sql' AND bool_and(version=ANY(ARRAY[${schema94MigrationVersions.map((v) => `'${v}'`).join(',')}]::text[])))`;
+    expect(sql).toContain(expectedSchema94Predicate);
     expect(parameters.slice(5, 8)).toEqual([
       venueEntryGuidanceMigrationVersion,
       '0058_venue_early_checkin_window.sql',
@@ -531,6 +536,8 @@ describe('independent venue capability evidence', () => {
       expect(probe).toContain(expectedSchema92Predicate);
       const expectedSchema93Predicate = `(count(*)=93 AND count(DISTINCT version)=93 AND max(version)='0093_sg_my_hk_roster_partial_match.sql' AND bool_and(version=ANY(ARRAY[${schema93MigrationVersions.map((v) => `'${v}'`).join(',')}]::text[])))`;
       expect(probe).toContain(expectedSchema93Predicate);
+      const expectedSchema94Predicate = `(count(*)=94 AND count(DISTINCT version)=94 AND max(version)='0094_sg_my_hk_cross_script_email_phone_match.sql' AND bool_and(version=ANY(ARRAY[${schema94MigrationVersions.map((v) => `'${v}'`).join(',')}]::text[])))`;
+      expect(probe).toContain(expectedSchema94Predicate);
       expect(probe).toContain('platform.venue_checkin_window(jsonb,text,timestamptz)');
       expect(probe).toContain('AND NOT h.prosecdef');
       expect(probe).toContain('a.is_grantable');

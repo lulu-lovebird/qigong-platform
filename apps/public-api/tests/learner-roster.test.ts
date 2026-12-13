@@ -355,8 +355,8 @@ rosterPgSuite('SG/MY/HK roster partial name matching (PostgreSQL)', () => {
 
   beforeAll(async () => {
     db = await createIsolatedTestDatabase(rosterPgBase!);
-    const first = await runMigrations(db.pool, rosterMigrationsDir, 'vitest-roster-0093');
-    expect(first.applied.at(-1)).toBe('0093_sg_my_hk_roster_partial_match.sql');
+    const first = await runMigrations(db.pool, rosterMigrationsDir, 'vitest-roster-0094');
+    expect(first.applied.at(-1)).toBe('0094_sg_my_hk_cross_script_email_phone_match.sql');
     expect((await runMigrations(db.pool, rosterMigrationsDir)).applied).toEqual([]);
 
     loginRole = `qigong_roster_${randomUUID().replaceAll('-', '')}`;
@@ -654,6 +654,85 @@ rosterPgSuite('SG/MY/HK roster partial name matching (PostgreSQL)', () => {
     expect(crossRegionBlocked.status).toBe('pending');
   });
 
+  it('auto-approves SG/MY/HK pure cross-script (zh-only vs en-only) applications when email and phone both match', async () => {
+    const sgZhToEn = await submitWithRoster({
+      rosterRegion: 'sg-general',
+      appRegion: 'sg-general',
+      rosterName: '陳美玲',
+      rosterEmail: 'meiling.cross@example.com',
+      rosterPhone: '+6585550001',
+      appName: 'Mei Ling Tan',
+      appEmail: 'meiling.cross@example.com',
+      appPhone: '+6585550001'
+    });
+    expect(sgZhToEn.status).toBe('approved');
+    expect(sgZhToEn.person).toEqual({
+      preferred_name: '陳美玲',
+      display_name: '陳美玲'
+    });
+    expect(sgZhToEn.appRow.learner_name).toBe('Mei Ling Tan');
+    expect(sgZhToEn.audit).toMatchObject({
+      matchMode: 'cross_script_email_phone',
+      phoneMatched: true
+    });
+
+    const hkEnToZh = await submitWithRoster({
+      rosterRegion: 'hk-general',
+      appRegion: 'hk-general',
+      rosterName: 'Tai Man Chan',
+      rosterEmail: 'taiman.cross@example.com',
+      rosterPhone: '+85295550001',
+      appName: '陳大文',
+      appEmail: 'taiman.cross@example.com',
+      appPhone: '+85295550001'
+    });
+    expect(hkEnToZh.status).toBe('approved');
+    expect(hkEnToZh.person).toEqual({
+      preferred_name: 'Tai Man Chan',
+      display_name: 'Tai Man Chan'
+    });
+    expect(hkEnToZh.audit).toMatchObject({
+      matchMode: 'cross_script_email_phone',
+      phoneMatched: true
+    });
+
+    const sgDiffPhoneBlocked = await submitWithRoster({
+      rosterRegion: 'sg-general',
+      appRegion: 'sg-general',
+      rosterName: '陳美玲',
+      rosterEmail: 'meiling.diffphone@example.com',
+      rosterPhone: '+6585550002',
+      appName: 'Mei Ling Tan',
+      appEmail: 'meiling.diffphone@example.com',
+      appPhone: '+6595550003'
+    });
+    expect(sgDiffPhoneBlocked.status).toBe('pending');
+
+    const sgInitialOnlyBlocked = await submitWithRoster({
+      rosterRegion: 'sg-general',
+      appRegion: 'sg-general',
+      rosterName: '陳美玲',
+      rosterEmail: 'meiling.initial@example.com',
+      rosterPhone: '+6585550004',
+      appName: 'M',
+      appEmail: 'meiling.initial@example.com',
+      appPhone: '+6585550004'
+    });
+    expect(sgInitialOnlyBlocked.status).toBe('pending');
+
+    const twCrossScriptBlocked = await submitWithRoster({
+      rosterRegion: 'tw-general',
+      appRegion: 'tw-general',
+      rosterName: '王大明',
+      rosterEmail: 'daming.tw@example.com',
+      rosterPhone: '+886912345009',
+      appName: 'David Wang',
+      appEmail: 'daming.tw@example.com',
+      appPhone: '+886912345009'
+    });
+    expect(twCrossScriptBlocked.status).toBe('pending');
+  });
+
   it('enforces single-use roster consumption and rejects revoked uploader grants', async () => {
     const first = await submitWithRoster({
       rosterRegion: 'sg-general',
@@ -756,6 +835,7 @@ rosterPgSuite('SG/MY/HK roster partial name matching (PostgreSQL)', () => {
            'canonical_zh_name',
            'roster_en_terms',
            'roster_name_match_mode',
+           'roster_names_cross_script',
            'try_auto_approve_from_roster'
          )
        ORDER BY p.proname`
@@ -764,6 +844,7 @@ rosterPgSuite('SG/MY/HK roster partial name matching (PostgreSQL)', () => {
       { name: 'canonical_zh_name', allowed: false },
       { name: 'roster_en_terms', allowed: false },
       { name: 'roster_name_match_mode', allowed: false },
+      { name: 'roster_names_cross_script', allowed: false },
       { name: 'try_auto_approve_from_roster', allowed: false }
     ]);
   });

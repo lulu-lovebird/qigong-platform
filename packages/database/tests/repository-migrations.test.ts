@@ -55,7 +55,7 @@ describeWithDatabase('repository migrations', () => {
     const status = await getMigrationStatus(
       pool,
       '0001_platform_baseline.sql',
-      '0093_sg_my_hk_roster_partial_match.sql'
+      '0094_sg_my_hk_cross_script_email_phone_match.sql'
     );
 
     expect(first.applied).toEqual([
@@ -151,13 +151,14 @@ describeWithDatabase('repository migrations', () => {
       '0090_global_source_nicknames.sql',
       '0091_update_practice_method_english_names.sql',
       '0092_telegram_optional_locale.sql',
-      '0093_sg_my_hk_roster_partial_match.sql'
+      '0093_sg_my_hk_roster_partial_match.sql',
+      '0094_sg_my_hk_cross_script_email_phone_match.sql'
     ]);
     expect(second.applied).toEqual([]);
     expect(status).toEqual({
-      currentVersion: '0093_sg_my_hk_roster_partial_match.sql',
+      currentVersion: '0094_sg_my_hk_cross_script_email_phone_match.sql',
       minimumVersion: '0001_platform_baseline.sql',
-      maximumVersion: '0093_sg_my_hk_roster_partial_match.sql',
+      maximumVersion: '0094_sg_my_hk_cross_script_email_phone_match.sql',
       ready: true
     });
     const optionalLocaleContract = await pool.query<{
@@ -270,7 +271,8 @@ describeWithDatabase('repository migrations', () => {
         '0090_global_source_nicknames.sql',
         '0091_update_practice_method_english_names.sql',
         '0092_telegram_optional_locale.sql',
-        '0093_sg_my_hk_roster_partial_match.sql'
+        '0093_sg_my_hk_roster_partial_match.sql',
+        '0094_sg_my_hk_cross_script_email_phone_match.sql'
       ]);
       expect((await runMigrations(pool, currentMigrationsDirectory)).applied).toEqual([]);
       expect((await pool.query('SELECT * FROM identity.people ORDER BY id')).rows).toEqual(
@@ -300,7 +302,7 @@ describeWithDatabase('repository migrations', () => {
         await getMigrationStatus(
           pool,
           '0001_platform_baseline.sql',
-          '0093_sg_my_hk_roster_partial_match.sql'
+          '0094_sg_my_hk_cross_script_email_phone_match.sql'
         )
       ).toMatchObject({ ready: true });
       expect(
