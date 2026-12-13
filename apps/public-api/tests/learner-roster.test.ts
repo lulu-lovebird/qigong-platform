@@ -356,7 +356,7 @@ rosterPgSuite('SG/MY/HK roster partial name matching (PostgreSQL)', () => {
   beforeAll(async () => {
     db = await createIsolatedTestDatabase(rosterPgBase!);
     const first = await runMigrations(db.pool, rosterMigrationsDir, 'vitest-roster-0094');
-    expect(first.applied.at(-1)).toBe('0094_sg_my_hk_cross_script_email_phone_match.sql');
+    expect(first.applied.at(-1)).toBe('0095_guishou_daily_digest.sql');
     expect((await runMigrations(db.pool, rosterMigrationsDir)).applied).toEqual([]);
 
     loginRole = `qigong_roster_${randomUUID().replaceAll('-', '')}`;

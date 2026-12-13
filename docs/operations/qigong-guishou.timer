@@ -1,0 +1,11 @@
+[Unit]
+Description=Guishou daily report at 08:00 Taipei
+
+[Timer]
+OnCalendar=*-*-* 08:00:00 Asia/Taipei
+AccuracySec=1s
+Persistent=true
+Unit=qigong-guishou.service
+
+[Install]
+WantedBy=timers.target
