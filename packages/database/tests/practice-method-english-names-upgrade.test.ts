@@ -1,10 +1,17 @@
+import { randomBytes, randomUUID } from 'node:crypto';
 import { copyFile, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { getMigrationStatus, runMigrations } from '../src/index.js';
 import { createIsolatedTestDatabase } from './test-database.js';
+import {
+  checkVenueEntryGuidanceReadiness,
+  checkVenueFeatureReadiness,
+  checkVenueWindowReadiness
+} from '../../../apps/public-api/src/venue-suite.js';
 
 const base = process.env.TEST_DATABASE_URL;
 const suite = base ? describe : describe.skip;
@@ -264,6 +271,150 @@ suite('Practice method English names migration (0091)', () => {
       ).toEqual(beforeLedger);
     } finally {
       await rm(staged, { recursive: true, force: true });
+      await db.dispose();
+    }
+  });
+
+  it('rejects schema91 venue readiness probes when a predecessor migration is missing or an unknown version is present', async () => {
+    const db = await createIsolatedTestDatabase(base!);
+    const runtimeRole = 'method91_readiness_' + randomUUID().replaceAll('-', '');
+    let runtimePool: pg.Pool | undefined;
+    let roleCreated = false;
+    try {
+      const migrated = await runMigrations(db.pool, migrationsDirectory, 'methods-0091-guard');
+      expect(migrated.currentVersion).toBe('0091_update_practice_method_english_names.sql');
+
+      const password = randomBytes(24).toString('hex');
+      await db.pool.query(
+        `CREATE ROLE ${runtimeRole} LOGIN NOINHERIT NOBYPASSRLS PASSWORD '${password}'`
+      );
+      roleCreated = true;
+      await db.pool.query(`GRANT qigong_api_runtime TO ${runtimeRole}`);
+      const runtimeUrl = new URL(db.databaseUrl);
+      runtimeUrl.username = runtimeRole;
+      runtimeUrl.password = password;
+      runtimePool = new pg.Pool({ connectionString: runtimeUrl.href, max: 5 });
+
+      const probeAll = async () => ({
+        window: (await checkVenueWindowReadiness(runtimePool!)).ready,
+        entry: (await checkVenueEntryGuidanceReadiness(runtimePool!)).ready,
+        history: (await checkVenueFeatureReadiness(runtimePool!, 'history')).ready,
+        debug: (await checkVenueFeatureReadiness(runtimePool!, 'debug')).ready
+      });
+
+      expect(await probeAll()).toEqual({ window: true, entry: true, history: true, debug: true });
+
+      const saved0089 = (
+        await db.pool.query<{
+          version: string;
+          checksum: string;
+          applied_at: Date;
+          duration_ms: number;
+          deployed_by: string;
+        }>(
+          "SELECT version, checksum, applied_at, duration_ms, deployed_by FROM public.schema_migrations WHERE version = '0089_update_privacy_policy_my_shares_copy.sql'"
+        )
+      ).rows[0]!;
+
+      // 1. Missing 0089 with count(*)=90 and max(version)=0091 must fail closed.
+      await db.pool.query(
+        "DELETE FROM public.schema_migrations WHERE version = '0089_update_privacy_policy_my_shares_copy.sql'"
+      );
+      expect(await probeAll()).toEqual({
+        window: false,
+        entry: false,
+        history: false,
+        debug: false
+      });
+
+      // 2. Missing 0089 substituted with an unknown version (count(*)=91, max=0091, 0090 present) must fail closed.
+      await db.pool.query(
+        "INSERT INTO public.schema_migrations(version, checksum, duration_ms, deployed_by) VALUES ('0089_unknown_forged.sql', $1, 1, 'tamper-test')",
+        ['0'.repeat(64)]
+      );
+      expect(await probeAll()).toEqual({
+        window: false,
+        entry: false,
+        history: false,
+        debug: false
+      });
+
+      // Restore 0089 and remove forged 0089.
+      await db.pool.query(
+        "DELETE FROM public.schema_migrations WHERE version = '0089_unknown_forged.sql'"
+      );
+      await db.pool.query(
+        'INSERT INTO public.schema_migrations(version, checksum, applied_at, duration_ms, deployed_by) VALUES ($1, $2, $3, $4, $5)',
+        [
+          saved0089.version,
+          saved0089.checksum,
+          saved0089.applied_at,
+          saved0089.duration_ms,
+          saved0089.deployed_by
+        ]
+      );
+
+      // 3. Missing earlier predecessor (0064) substituted with an unknown version (count(*)=91, 0089+0090+0091 present) must fail closed.
+      const saved0064 = (
+        await db.pool.query<{
+          version: string;
+          checksum: string;
+          applied_at: Date;
+          duration_ms: number;
+          deployed_by: string;
+        }>(
+          "SELECT version, checksum, applied_at, duration_ms, deployed_by FROM public.schema_migrations WHERE version = '0064_admin_mcp_read_facade.sql'"
+        )
+      ).rows[0]!;
+      await db.pool.query(
+        "DELETE FROM public.schema_migrations WHERE version = '0064_admin_mcp_read_facade.sql'"
+      );
+      await db.pool.query(
+        "INSERT INTO public.schema_migrations(version, checksum, duration_ms, deployed_by) VALUES ('0064_unknown_forged.sql', $1, 1, 'tamper-test')",
+        ['1'.repeat(64)]
+      );
+      expect(await probeAll()).toEqual({
+        window: false,
+        entry: false,
+        history: false,
+        debug: false
+      });
+
+      // Restore 0064 and remove forged 0064.
+      await db.pool.query(
+        "DELETE FROM public.schema_migrations WHERE version = '0064_unknown_forged.sql'"
+      );
+      await db.pool.query(
+        'INSERT INTO public.schema_migrations(version, checksum, applied_at, duration_ms, deployed_by) VALUES ($1, $2, $3, $4, $5)',
+        [
+          saved0064.version,
+          saved0064.checksum,
+          saved0064.applied_at,
+          saved0064.duration_ms,
+          saved0064.deployed_by
+        ]
+      );
+
+      // 4. Extra unknown version alongside all 91 valid migrations (count(*)=92, max=0091) must fail closed.
+      await db.pool.query(
+        "INSERT INTO public.schema_migrations(version, checksum, duration_ms, deployed_by) VALUES ('0000_unknown_extra.sql', $1, 1, 'tamper-test')",
+        ['2'.repeat(64)]
+      );
+      expect(await probeAll()).toEqual({
+        window: false,
+        entry: false,
+        history: false,
+        debug: false
+      });
+
+      // Remove extra unknown version and confirm clean 0091 readiness recovers.
+      await db.pool.query(
+        "DELETE FROM public.schema_migrations WHERE version = '0000_unknown_extra.sql'"
+      );
+      expect(await probeAll()).toEqual({ window: true, entry: true, history: true, debug: true });
+    } finally {
+      await runtimePool?.end();
+      if (roleCreated) await db.pool.query(`DROP ROLE ${runtimeRole}`);
       await db.dispose();
     }
   });
