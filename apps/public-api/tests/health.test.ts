@@ -894,7 +894,7 @@ describe('health endpoints', () => {
     expect(adminMcpMigrationVersion).toBe('0064_admin_mcp_read_facade.sql');
     expect(whatsappVenueAuthorityMigrationVersion).toBe('0065_whatsapp_venue_authority.sql');
     expect(practiceBadgeReceiptsMigrationVersion).toBe('0066_practice_badge_receipts.sql');
-    expect(maximumMigrationVersion).toBe('0090_global_source_nicknames.sql');
+    expect(maximumMigrationVersion).toBe('0091_update_practice_method_english_names.sql');
   });
 
   it.each([

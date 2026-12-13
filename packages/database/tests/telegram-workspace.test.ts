@@ -292,7 +292,7 @@ suite('Telegram learner workspace, private summaries and reconciled achievements
       [otherCheckin, another.person]
     );
     const mix30 = await report<{ mix: { code: string; days: number }[] }>('methods');
-    expect(mix30.mix).toEqual([{ code: 'dayan', name: 'Dayan Qigong', days: 1 }]);
+    expect(mix30.mix).toEqual([{ code: 'dayan', name: 'EnerQi', days: 1 }]);
     const mix90 = await report<{ mix: { code: string; days: number }[] }>(
       'methods',
       token,
@@ -568,7 +568,7 @@ suite('Telegram learner workspace, private summaries and reconciled achievements
     );
     const methodCodes = profile.methods.map((m) => m.code);
     expect(methodCodes).toContain('wujing_shenghua');
-    expect(profile.methods.find((m) => m.code === 'wujing_shenghua')?.name).toBe('Wujing Shenghua');
+    expect(profile.methods.find((m) => m.code === 'wujing_shenghua')?.name).toBe('Stillness 5');
     const zhProfile = (
       await query<{ data: { methods: Array<{ code: string; name: string }> } }>(
         "SELECT platform.telegram_workspace_report($1,'profile','zh_TW') data",
@@ -628,7 +628,7 @@ suite('Telegram learner workspace, private summaries and reconciled achievements
     const enMix = await report<{ mix: Array<{ code: string; name: string; days: number }> }>(
       'methods'
     );
-    expect(enMix.mix).toEqual([{ code: 'jinggong', name: 'Quiet Practice', days: 7 }]);
+    expect(enMix.mix).toEqual([{ code: 'jinggong', name: 'Tranquility Technique', days: 7 }]);
 
     const zhMix = (
       await query<{ data: { mix: Array<{ code: string; name: string; days: number }> } }>(
