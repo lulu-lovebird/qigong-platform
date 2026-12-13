@@ -65,7 +65,8 @@ export const registerTelegramMiniapp = (app: FastifyInstance, pool: Pool, botTok
     const input = z
       .object({
         initData: z.string().min(1).max(16000),
-        locale: localeSchema.default('zh_TW')
+        locale: localeSchema.default('zh_TW'),
+        explicitLocale: z.boolean().default(false)
       })
       .strict()
       .safeParse(request.body);
@@ -99,12 +100,28 @@ export const registerTelegramMiniapp = (app: FastifyInstance, pool: Pool, botTok
             state = await beginLearnerPrivacy(client, 'telegram', subject, privacyToken);
           if (state.unavailable)
             return reply.code(403).send({ error: 'workspace_access_unavailable' });
-          if (state.required)
+          const optionalLocaleSupported = await client.query<{ present: boolean }>(
+            "SELECT to_regprocedure('platform.find_identity_locale(text,text)') IS NOT NULL AS present"
+          );
+          const savedLocaleResult = optionalLocaleSupported.rows[0]?.present
+            ? await client.query<{ locale: string | null }>(
+                "SELECT platform.find_identity_locale('telegram',$1) AS locale",
+                [subject]
+              )
+            : { rows: [{ locale: null }] };
+          const rawSavedLocale = savedLocaleResult.rows[0]?.locale ?? null;
+          const savedLocale = rawSavedLocale
+            ? localeSchema.catch(input.data.locale).parse(rawSavedLocale)
+            : null;
+          if (state.required) {
+            const consentLocale = input.data.explicitLocale
+              ? input.data.locale
+              : (savedLocale ?? input.data.locale);
             return {
               status: 'consent_required',
-              privacyUrl:
-                '/privacy?platform=telegram&lang=' + input.data.locale + '#' + privacyToken
+              privacyUrl: '/privacy?platform=telegram&lang=' + consentLocale + '#' + privacyToken
             };
+          }
           const token = randomBytes(32).toString('base64url'),
             result = await client.query<{ status: string }>(
               'SELECT platform.begin_telegram_miniapp_session($1,$2) status',
@@ -112,7 +129,12 @@ export const registerTelegramMiniapp = (app: FastifyInstance, pool: Pool, botTok
             );
           if (result.rows[0]?.status !== 'ready')
             return reply.code(403).send({ error: 'workspace_access_unavailable' });
-          return { status: 'ready', token, expiresIn: 840 };
+          return {
+            status: 'ready',
+            token,
+            expiresIn: 840,
+            ...(savedLocale ? { locale: savedLocale } : {})
+          };
         }
       );
     } catch (error) {

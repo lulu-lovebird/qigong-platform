@@ -297,6 +297,7 @@ export const handleTelegramLearnerReview = async (
     const callback = parsed.data;
     if (callback.message.chat.id !== callback.from.id || String(callback.message.from.id) !== botId)
       return true;
+    if (/^lang:(en|zh_TW|zh_CN)$/.test(callback.data)) return false;
     const match = /^lr:([A-Za-z0-9_-]{43}):([adcyivt])$/.exec(callback.data);
     if (!match) return true;
     if (!enabled) {

@@ -55,7 +55,7 @@ describeWithDatabase('repository migrations', () => {
     const status = await getMigrationStatus(
       pool,
       '0001_platform_baseline.sql',
-      '0090_global_source_nicknames.sql'
+      '0091_telegram_optional_locale.sql'
     );
 
     expect(first.applied).toEqual([
@@ -148,15 +148,53 @@ describeWithDatabase('repository migrations', () => {
       '0087_global_learner_leaderboard.sql',
       '0088_achievement_version_catalog_perf.sql',
       '0089_update_privacy_policy_my_shares_copy.sql',
-      '0090_global_source_nicknames.sql'
+      '0090_global_source_nicknames.sql',
+      '0091_telegram_optional_locale.sql'
     ]);
     expect(second.applied).toEqual([]);
     expect(status).toEqual({
-      currentVersion: '0090_global_source_nicknames.sql',
+      currentVersion: '0091_telegram_optional_locale.sql',
       minimumVersion: '0001_platform_baseline.sql',
-      maximumVersion: '0090_global_source_nicknames.sql',
+      maximumVersion: '0091_telegram_optional_locale.sql',
       ready: true
     });
+    const optionalLocaleContract = await pool.query<{
+      prosecdef: boolean;
+      proconfig: string[];
+      api_exec: boolean;
+      public_exec: boolean;
+      worker_exec: boolean;
+      non_owner_exec_grantees: string[] | null;
+      absent_locale: string | null;
+    }>(
+      `SELECT
+         p.prosecdef,
+         p.proconfig,
+         has_function_privilege('qigong_api_runtime', p.oid, 'EXECUTE') AS api_exec,
+         has_function_privilege('public', p.oid, 'EXECUTE') AS public_exec,
+         has_function_privilege('qigong_worker_runtime', p.oid, 'EXECUTE') AS worker_exec,
+         (
+           SELECT array_agg(DISTINCT r.rolname::text ORDER BY r.rolname::text)
+           FROM aclexplode(p.proacl) a
+           JOIN pg_roles r ON r.oid = a.grantee
+           WHERE a.privilege_type = 'EXECUTE'
+             AND a.grantee <> p.proowner
+         ) AS non_owner_exec_grantees,
+         platform.find_identity_locale('telegram', '000000000') AS absent_locale
+       FROM pg_proc p
+       WHERE p.oid = 'platform.find_identity_locale(text,text)'::regprocedure`
+    );
+    expect(optionalLocaleContract.rows).toEqual([
+      {
+        prosecdef: true,
+        proconfig: ['search_path=pg_catalog'],
+        api_exec: true,
+        public_exec: false,
+        worker_exec: false,
+        non_owner_exec_grantees: ['qigong_api_runtime'],
+        absent_locale: null
+      }
+    ]);
   });
 
   it('upgrades schema64 through65/66 to67 without changing existing identities, Session credentials or LINE venue writer ACLs', async () => {
@@ -227,7 +265,8 @@ describeWithDatabase('repository migrations', () => {
         '0087_global_learner_leaderboard.sql',
         '0088_achievement_version_catalog_perf.sql',
         '0089_update_privacy_policy_my_shares_copy.sql',
-        '0090_global_source_nicknames.sql'
+        '0090_global_source_nicknames.sql',
+        '0091_telegram_optional_locale.sql'
       ]);
       expect((await runMigrations(pool, currentMigrationsDirectory)).applied).toEqual([]);
       expect((await pool.query('SELECT * FROM identity.people ORDER BY id')).rows).toEqual(
@@ -257,7 +296,7 @@ describeWithDatabase('repository migrations', () => {
         await getMigrationStatus(
           pool,
           '0001_platform_baseline.sql',
-          '0090_global_source_nicknames.sql'
+          '0091_telegram_optional_locale.sql'
         )
       ).toMatchObject({ ready: true });
       expect(

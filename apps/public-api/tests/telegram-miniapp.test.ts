@@ -193,13 +193,75 @@ suite('Telegram static launch and verified exchange', () => {
     expect(a).not.toBe(b);
     for (const value of [token, a, b])
       expect((await post('/telegram/workspace/profile', { token: value })).statusCode).toBe(200);
+    expect('locale' in first.json()).toBe(false);
+  });
+  it('returns the persisted Telegram locale during workspace session exchange after /language changes', async () => {
+    const langSet = await app.inject({
+      method: 'POST',
+      url: '/telegram/onboarding/webhook',
+      headers: { 'x-telegram-bot-api-secret-token': 'workspace-webhook-secret' },
+      payload: {
+        update_id: counter++,
+        message: {
+          chat: { id: Number(subject), type: 'private' },
+          from: { id: Number(subject), first_name: 'Learner' },
+          text: '/language en'
+        }
+      }
+    });
+    expect(langSet.statusCode).toBe(200);
+    const exchanged = await launch({ locale: 'zh_TW' });
+    expect(exchanged.statusCode).toBe(200);
+    expect(exchanged.json()).toMatchObject({ status: 'ready', locale: 'en' });
+
+    const resetLang = await app.inject({
+      method: 'POST',
+      url: '/telegram/onboarding/webhook',
+      headers: { 'x-telegram-bot-api-secret-token': 'workspace-webhook-secret' },
+      payload: {
+        update_id: counter++,
+        message: {
+          chat: { id: Number(subject), type: 'private' },
+          from: { id: Number(subject), first_name: 'Learner' },
+          text: '/language zh_TW'
+        }
+      }
+    });
+    expect(resetLang.statusCode).toBe(200);
+    const syncedBack = await launch({ locale: 'en' });
+    expect(syncedBack.statusCode).toBe(200);
+    expect(syncedBack.json()).toMatchObject({ status: 'ready', locale: 'zh_TW' });
   });
   it('keeps policy and eligibility gates, without approving registration through signed proof', async () => {
     await root.query("UPDATE platform.learner_privacy_policies SET state='active'");
-    const needed = await launch();
+    const needed = await launch({ locale: 'en' });
     expect(needed.json()).toMatchObject({ status: 'consent_required' });
     expect(needed.json<{ privacyUrl: string }>().privacyUrl).toContain(
-      '/privacy?platform=telegram'
+      '/privacy?platform=telegram&lang=en#'
+    );
+    const saveLocale = await app.inject({
+      method: 'POST',
+      url: '/telegram/onboarding/webhook',
+      headers: { 'x-telegram-bot-api-secret-token': 'workspace-webhook-secret' },
+      payload: {
+        update_id: counter++,
+        message: {
+          chat: { id: Number(subject), type: 'private' },
+          from: { id: Number(subject), first_name: 'Learner' },
+          text: '/language zh_CN'
+        }
+      }
+    });
+    expect(saveLocale.statusCode).toBe(200);
+    const storedNeeded = await launch({ locale: 'en' });
+    expect(storedNeeded.json()).toMatchObject({ status: 'consent_required' });
+    expect(storedNeeded.json<{ privacyUrl: string }>().privacyUrl).toContain(
+      '/privacy?platform=telegram&lang=zh_CN#'
+    );
+    const explicitNeeded = await launch({ locale: 'en', explicitLocale: true });
+    expect(explicitNeeded.json()).toMatchObject({ status: 'consent_required' });
+    expect(explicitNeeded.json<{ privacyUrl: string }>().privacyUrl).toContain(
+      '/privacy?platform=telegram&lang=en#'
     );
     await root.query(
       'UPDATE identity.person_interaction_channels SET valid_to=clock_timestamp() WHERE person_id=$1',
@@ -232,6 +294,72 @@ suite('Telegram static launch and verified exchange', () => {
       }
       expect(buttons?.every((b) => !b.url.includes('#'))).toBe(true);
       expect(sendMessage.mock.calls.at(-1)?.[1]).not.toContain('15');
+    }
+  });
+});
+
+describe('telegram miniapp session schema compatibility unit checks', () => {
+  it('succeeds without querying find_identity_locale when running against pre-0091 schemas', async () => {
+    const botToken = '123456:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const sqlLog: string[] = [];
+    const pool = {
+      connect: async () => ({
+        query: async (sql: string) => {
+          sqlLog.push(sql);
+          if (sql.includes('begin_privacy_gate'))
+            return {
+              rows: [
+                {
+                  data: {
+                    active: false,
+                    required: false,
+                    unavailable: false,
+                    reflectionConsent: false,
+                    version: 'v1',
+                    hash: null
+                  }
+                }
+              ],
+              rowCount: 1
+            };
+          if (sql.includes('to_regprocedure')) return { rows: [{ present: false }], rowCount: 1 };
+          if (sql.includes('begin_telegram_miniapp_session'))
+            return { rows: [{ status: 'ready' }], rowCount: 1 };
+          return { rows: [], rowCount: 0 };
+        },
+        release: () => {}
+      })
+    } as unknown as Pool;
+    const app = buildApp({
+      pool,
+      logger: false,
+      telegramOnboarding: {
+        botToken,
+        webhookSecret: 'unit_secret',
+        regionCode: 'tw-general'
+      }
+    });
+    try {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/telegram/workspace/session',
+        headers: {
+          origin: 'https://checkin.baiyinqigong.org',
+          'content-type': 'application/json'
+        },
+        payload: {
+          initData: signMiniapp(botToken, 99001),
+          locale: 'en'
+        }
+      });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toMatchObject({ status: 'ready', expiresIn: 840 });
+      expect('locale' in response.json()).toBe(false);
+      expect(
+        sqlLog.some((s) => s.includes('find_identity_locale') && !s.includes('to_regprocedure'))
+      ).toBe(false);
+    } finally {
+      await app.close();
     }
   });
 });

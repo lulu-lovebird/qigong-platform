@@ -45,20 +45,40 @@ const queryLocale = (query: unknown) => {
   return learnerLocale(parsed.success ? parsed.data.lang : undefined);
 };
 
+const telegramChatUser = z.object({
+  id: z.number().int().positive().safe(),
+  first_name: z.string().min(1).max(255),
+  last_name: z.string().max(255).optional(),
+  username: z.string().optional(),
+  is_bot: z.boolean().optional()
+});
+
+const telegramCallbackDataLocale = /^lang:(en|zh_TW|zh_CN)$/;
+
 const telegramUpdate = z.object({
   update_id: z.number().int().nonnegative().safe(),
   message: z
     .object({
       chat: z.object({ id: z.number().int().safe(), type: z.string() }),
-      from: z.object({
-        id: z.number().int().positive().safe(),
-        first_name: z.string().min(1).max(255),
-        last_name: z.string().max(255).optional(),
-        username: z.string().optional(),
-        is_bot: z.boolean().optional()
-      }),
+      from: telegramChatUser,
       text: z.string().optional(),
       date: z.number().int().positive().safe().optional()
+    })
+    .optional(),
+  callback_query: z
+    .object({
+      id: z.string().min(1).max(256),
+      from: telegramChatUser,
+      message: z
+        .object({
+          chat: z.object({ id: z.number().int().safe(), type: z.string() }),
+          from: z.object({
+            id: z.number().int().positive().safe(),
+            is_bot: z.boolean().optional()
+          })
+        })
+        .optional(),
+      data: z.string().max(64).optional()
     })
     .optional()
 });
@@ -72,6 +92,11 @@ const applicationDetails = z.object({
   region: z.enum(['tw-general', 'my-general', 'sg-general', 'hk-general', 'other-general'])
 });
 
+export interface TelegramOnboardingCallbackButton {
+  text: string;
+  callbackData: string;
+}
+
 export interface TelegramOnboardingConfig {
   botToken: string;
   webhookSecret: string;
@@ -83,6 +108,12 @@ export interface TelegramOnboardingConfig {
     text: string,
     buttons?: ReadonlyArray<{ text: string; url: string; webApp?: boolean }>
   ) => Promise<void>;
+  sendLanguageButtons?: (
+    chatId: number,
+    text: string,
+    buttons: ReadonlyArray<TelegramOnboardingCallbackButton>
+  ) => Promise<void>;
+  answerCallbackQuery?: (callbackQueryId: string, text?: string) => Promise<void>;
 }
 
 export const registerTelegramOnboarding = (
@@ -95,6 +126,7 @@ export const registerTelegramOnboarding = (
   registerChannelInvitePages(app, pool, 'telegram', config.webhookSecret, inviteTarget);
   const replyHelp = createHelpReplyGuard();
   const replyInvitation = createHelpReplyGuard();
+  const replyLanguagePicker = createHelpReplyGuard();
   app.get('/telegram/apply', async (request, reply) =>
     reply
       .header('cache-control', 'no-store')
@@ -109,6 +141,18 @@ export const registerTelegramOnboarding = (
   registerTelegramMiniapp(app, pool, config.botToken);
   registerTelegramWorkspace(app, pool);
   registerLearnerJournalRoutes(app, pool);
+  const postBotApi = async (method: string, payload: Record<string, unknown>) => {
+    const response = await fetch(`https://api.telegram.org/bot${config.botToken}/${method}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(5000)
+    });
+    if (!response.ok) throw new Error(`Telegram ${method} failed: ${response.status}`);
+    const result: unknown = await response.json();
+    if (!result || typeof result !== 'object' || !('ok' in result) || result.ok !== true)
+      throw new Error('Telegram response not accepted');
+  };
   const sendMessage =
     config.sendMessage ??
     (async (
@@ -116,32 +160,75 @@ export const registerTelegramOnboarding = (
       text: string,
       buttons?: ReadonlyArray<{ text: string; url: string; webApp?: boolean }>
     ) => {
-      const response = await fetch(`https://api.telegram.org/bot${config.botToken}/sendMessage`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: chatId,
-          text,
-          link_preview_options: { is_disabled: true },
-          ...(buttons
-            ? {
-                reply_markup: {
-                  inline_keyboard: buttons.map((button) => [
-                    button.webApp === false
-                      ? { text: button.text, url: button.url }
-                      : { text: button.text, web_app: { url: button.url } }
-                  ])
-                }
+      await postBotApi('sendMessage', {
+        chat_id: chatId,
+        text,
+        link_preview_options: { is_disabled: true },
+        ...(buttons
+          ? {
+              reply_markup: {
+                inline_keyboard: buttons.map((button) => [
+                  button.webApp === false
+                    ? { text: button.text, url: button.url }
+                    : { text: button.text, web_app: { url: button.url } }
+                ])
               }
-            : {})
-        }),
-        signal: AbortSignal.timeout(5000)
+            }
+          : {})
       });
-      if (!response.ok) throw new Error(`Telegram sendMessage failed: ${response.status}`);
-      const result: unknown = await response.json();
-      if (!result || typeof result !== 'object' || !('ok' in result) || result.ok !== true)
-        throw new Error('Telegram response not accepted');
     });
+  const sendLanguageButtons =
+    config.sendLanguageButtons ??
+    (async (
+      chatId: number,
+      text: string,
+      buttons: ReadonlyArray<TelegramOnboardingCallbackButton>
+    ) => {
+      await postBotApi('sendMessage', {
+        chat_id: chatId,
+        text,
+        link_preview_options: { is_disabled: true },
+        reply_markup: {
+          inline_keyboard: buttons.map((button) => [
+            { text: button.text, callback_data: button.callbackData }
+          ])
+        }
+      });
+    });
+  const answerCallbackQuery =
+    config.answerCallbackQuery ??
+    (async (callbackQueryId: string, text?: string) => {
+      await postBotApi('answerCallbackQuery', {
+        callback_query_id: callbackQueryId,
+        ...(text ? { text } : {})
+      });
+    });
+  const expectedBotId = config.botToken.split(':', 1)[0] ?? '';
+  const applyLocaleUpdate = async (
+    requestId: string,
+    updateId: number,
+    subject: number,
+    selected: 'en' | 'zh_TW' | 'zh_CN'
+  ) => {
+    const change = await withRequestContext(pool, 'qigong_api_runtime', { requestId }, (client) =>
+      client.query<{ changed: boolean }>(
+        'SELECT platform.set_telegram_locale_from_update($1,$2,$3) AS changed',
+        [updateId, String(subject), selected]
+      )
+    );
+    return change.rows[0]?.changed === true;
+  };
+  const sendLocaleSavedMessage = async (
+    chatId: number,
+    selected: 'en' | 'zh_TW' | 'zh_CN',
+    log: { warn: (obj: { err: unknown }, msg: string) => void }
+  ) => {
+    try {
+      await sendMessage(chatId, learnerTexts(selected).languageSaved);
+    } catch (err) {
+      log.warn({ err }, 'Telegram language confirmation sendMessage failed');
+    }
+  };
   const reviewTransport = config.reviewTransport ?? createTelegramReviewTransport(config.botToken);
   app.post(
     '/telegram/onboarding/webhook',
@@ -179,6 +266,38 @@ export const registerTelegramOnboarding = (
       }
       const parsed = telegramUpdate.safeParse(request.body);
       if (!parsed.success) return reply.code(400).send({ error: 'invalid_telegram_update' });
+      const callback = parsed.data.callback_query;
+      if (callback) {
+        const callbackMessage = callback.message;
+        const langMatch = callback.data ? telegramCallbackDataLocale.exec(callback.data) : null;
+        if (
+          !callbackMessage ||
+          callbackMessage.chat.type !== 'private' ||
+          callbackMessage.chat.id !== callback.from.id ||
+          callback.from.is_bot ||
+          callbackMessage.from.is_bot !== true ||
+          String(callbackMessage.from.id) !== expectedBotId ||
+          !langMatch
+        ) {
+          return { ok: true };
+        }
+        const selected = langMatch[1] as 'en' | 'zh_TW' | 'zh_CN';
+        const changed = await applyLocaleUpdate(
+          request.id,
+          parsed.data.update_id,
+          callback.from.id,
+          selected
+        );
+        try {
+          await answerCallbackQuery(callback.id);
+        } catch (err) {
+          request.log.warn({ err }, 'Telegram answerCallbackQuery failed');
+        }
+        if (changed) {
+          await sendLocaleSavedMessage(callbackMessage.chat.id, selected, request.log);
+        }
+        return { ok: true };
+      }
       const message = parsed.data.message;
       if (
         !message ||
@@ -297,20 +416,26 @@ export const registerTelegramOnboarding = (
         if (languageCommand) {
           const selected = languageCommand[1];
           if (selected !== 'en' && selected !== 'zh_TW' && selected !== 'zh_CN') {
-            await sendMessage(message.chat.id, texts.languageHelp);
-          } else {
-            const change = await withRequestContext(
-              pool,
-              'qigong_api_runtime',
-              { requestId: request.id },
-              (client) =>
-                client.query<{ changed: boolean }>(
-                  'SELECT platform.set_telegram_locale_from_update($1,$2,$3) AS changed',
-                  [parsed.data.update_id, String(message.from.id), selected]
-                )
+            await replyLanguagePicker(
+              String(parsed.data.update_id),
+              String(message.from.id),
+              '/language',
+              () =>
+                sendLanguageButtons(message.chat.id, texts.languagePrompt, [
+                  { text: 'English', callbackData: 'lang:en' },
+                  { text: '繁體中文', callbackData: 'lang:zh_TW' },
+                  { text: '简体中文', callbackData: 'lang:zh_CN' }
+                ])
             );
-            if (!change.rows[0]?.changed) return { ok: true };
-            await sendMessage(message.chat.id, learnerTexts(selected).languageSaved);
+          } else {
+            const changed = await applyLocaleUpdate(
+              request.id,
+              parsed.data.update_id,
+              message.from.id,
+              selected
+            );
+            if (!changed) return { ok: true };
+            await sendLocaleSavedMessage(message.chat.id, selected, request.log);
           }
           return { ok: true };
         }
