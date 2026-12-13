@@ -46,7 +46,7 @@ suite('migrated WhatsApp venue Session-only SQL authority (isolated PostgreSQL)'
       path.join(root, 'migrations'),
       'vitest-wa-venue-migrated'
     );
-    expect(migration.currentVersion).toBe('0090_global_source_nicknames.sql');
+    expect(migration.currentVersion).toBe('0091_update_practice_method_english_names.sql');
     expect((await runMigrations(owner(), path.join(root, 'migrations'))).applied).toEqual([]);
     const password = randomBytes(24).toString('hex');
     await owner().query(

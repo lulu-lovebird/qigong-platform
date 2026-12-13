@@ -131,7 +131,8 @@ export const achievementVersionCatalogPerfMigrationVersion =
   '0088_achievement_version_catalog_perf.sql';
 export const privacyPolicyMySharesCopyMigrationVersion =
   '0089_update_privacy_policy_my_shares_copy.sql';
-export const maximumMigrationVersion = '0090_global_source_nicknames.sql';
+export const globalSourceNicknamesMigrationVersion = '0090_global_source_nicknames.sql';
+export const maximumMigrationVersion = '0091_update_practice_method_english_names.sql';
 const isBadgeOrProfileSchema = (version: string | null) =>
   version === practiceBadgeReceiptsMigrationVersion ||
   version === lineProfileChangeOnlyMigrationVersion ||
@@ -157,6 +158,7 @@ const isBadgeOrProfileSchema = (version: string | null) =>
   version === globalLearnerLeaderboardMigrationVersion ||
   version === achievementVersionCatalogPerfMigrationVersion ||
   version === privacyPolicyMySharesCopyMigrationVersion ||
+  version === globalSourceNicknamesMigrationVersion ||
   version === maximumMigrationVersion;
 const telegramLearnerReviewMigrationVersion = '0059_telegram_learner_review.sql';
 const defaultOffMigrationVersions = new Set([
@@ -203,6 +205,7 @@ const defaultOffMigrationVersions = new Set([
   globalLearnerLeaderboardMigrationVersion,
   achievementVersionCatalogPerfMigrationVersion,
   privacyPolicyMySharesCopyMigrationVersion,
+  globalSourceNicknamesMigrationVersion,
   maximumMigrationVersion
 ]);
 // HTTP error classes can inherit status/message data (unlike log diagnostics,

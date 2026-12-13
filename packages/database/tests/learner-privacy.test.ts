@@ -850,7 +850,7 @@ suite('Learner consent and scoped suspension', () => {
       ).rows[0]
     ).toMatchObject({
       note_snapshot: '',
-      method_snapshot: [{ en: 'Dayan Form 2', zh_TW: '大雁高' }]
+      method_snapshot: [{ en: 'EnerQi Advanced', zh_TW: '大雁高' }]
     });
 
     // Immutable bilingual revision history retains A, B, and C texts even after subsequent overwrites.
