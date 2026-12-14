@@ -17,7 +17,7 @@ const job = z.strictObject({
   report: z.strictObject({
     day: z.iso.date(),
     dayNumber: z.int().positive(),
-    roster: count,
+    scope: z.literal('all-active-v1'),
     members: count,
     added: count,
     checked: count,
@@ -43,9 +43,9 @@ export function formatGuishou(
     `${preview ? '【驗收】' : ''}🐢 龜壽功｜${r.day} 每日戰報`,
     `自 12/13 起第 ${r.dayNumber} 天 · 目標連續 18 天`,
     '',
-    '👥 課程名冊',
-    `名冊 ${r.roster} 筆｜已匹配有效學員 ${r.members} 人`,
-    `當日核准加入 ${r.added} 人`,
+    '👥 全平台・全地區',
+    `目前有效學員 ${r.members} 人`,
+    `當日首次核准加入 ${r.added} 人`,
     '',
     '✅ 練功狀況',
     `打卡 ${r.checked} 人（${rate(r.checked)}）｜未打卡 ${r.members - r.checked} 人`,
@@ -73,14 +73,17 @@ export function formatGuishou(
         `${row.day.slice(5)}：${old.full}／${old.checked} → ${row.full}／${row.checked}`
       );
   }
-  if (corrections.length) lines.push('', '📝 近期修正（含補登或名冊變動）', ...corrections);
+  if (corrections.length) lines.push('', '📝 近期修正（含補登或有效學員變動）', ...corrections);
   const prior = r.trend.at(-2);
   const alerts: string[] = [];
   if (r.partial) alerts.push(`${r.partial} 人未練齊鳳翔與龜縮、八卦功、乾坤功，當日不計入挑戰。`);
   if (prior && r.full < prior.full * 0.9) alerts.push('完整練功人數較前日下降超過 10%。');
   if (r.interrupted) alerts.push('中斷後仍可重新累積連續 18 天。');
   if (alerts.length) lines.push('', '💡 營運提醒', ...alerts);
-  lines.push('', '僅計目前名冊已匹配的有效學員；依練功日期統計。獲章人數以發報時為準。');
+  lines.push(
+    '',
+    '各日依練功日期統計，分母為發報時全系統有效學員，含後來加入者。獲章人數以發報時為準。'
+  );
   return lines.join('\n');
 }
 

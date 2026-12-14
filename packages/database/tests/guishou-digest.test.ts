@@ -5,7 +5,7 @@ import { createIsolatedTestDatabase } from './test-database.js';
 const base = process.env.TEST_DATABASE_URL;
 const suite = base ? describe : describe.skip;
 suite('Guishou course digest', () => {
-  it('counts confirmed members only, resets streaks and reserves the pinned preview once', async () => {
+  it('counts eligible learners without roster links, resets streaks and reserves the pinned preview once', async () => {
     const db = await createIsolatedTestDatabase(base!);
     const pool = db.pool;
     try {
@@ -37,10 +37,30 @@ suite('Guishou course digest', () => {
         ).rows[0].report;
       expect(await summary('2026-12-13')).toMatchObject({
         members: 1,
-        roster: 2,
+        scope: 'all-active-v1',
         added: 1,
         perfect: 1
       });
+      expect(await summary('2026-12-13')).not.toHaveProperty('roster');
+      await pool.query('DELETE FROM identity.learner_roster_entries');
+      expect(await summary('2026-12-13')).toMatchObject({
+        members: 1,
+        added: 1,
+        checked: 1,
+        full: 1
+      });
+      await pool.query(
+        `UPDATE core.person_region_assignments SET valid_to='2021-01-01' WHERE valid_from='2020-01-01'`
+      );
+      expect(await summary('2026-12-13')).toMatchObject({
+        members: 0,
+        added: 0,
+        checked: 0,
+        full: 0
+      });
+      await pool.query(
+        `UPDATE core.person_region_assignments SET valid_to=NULL WHERE valid_from='2020-01-01'`
+      );
       expect(await summary('2026-12-14')).toMatchObject({ runs: { 2: 1 }, perfect: 1 });
       expect(await summary('2026-12-15')).toMatchObject({ interrupted: 1, partial: 1, full: 0 });
       expect(await summary('2026-12-16')).toMatchObject({ runs: { 1: 1 }, perfect: 0, full: 1 });
@@ -73,6 +93,9 @@ suite('Guishou course digest', () => {
       expect(
         (await pool.query('SELECT ops.claim_guishou_digest(false) AS job')).rows[0].job
       ).toBeNull();
+      await pool.query(
+        `INSERT INTO ops.guishou_dispatch(report_day,preview,state,summary) VALUES ('2026-12-15',false,'accepted','{"roster":2,"trend":[]}')`
+      );
       const jobs = (await Promise.all([claim(), claim()])).filter(Boolean);
       expect(jobs).toHaveLength(1);
       expect(jobs[0]).toMatchObject({ recipient: '12345', report: { day: '2026-12-16', full: 1 } });
@@ -96,7 +119,10 @@ suite('Guishou course digest', () => {
       );
       expect(
         (await pool.query('SELECT ops.claim_guishou_digest(false) AS job')).rows[0].job
-      ).toMatchObject({ report: { day: '2026-12-16' } });
+      ).toMatchObject({
+        previous: null,
+        report: { scope: 'all-active-v1', members: 1, day: '2026-12-16' }
+      });
       expect(
         (await pool.query('SELECT ops.claim_guishou_digest(false) AS job')).rows[0].job
       ).toBeNull();
