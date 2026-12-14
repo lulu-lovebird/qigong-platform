@@ -274,7 +274,7 @@ export const adminRosterScript = String.raw`
       if(timedOut) throw new Error('roster_timeout');
       if(opts.signal?.aborted) throw abortedError();
       if(r.status===401||r.status===403){
-        if(r.body&&typeof r.body.cancel==='function'){try{void r.body.cancel();}catch{}}
+        if(r.body&&typeof r.body.cancel==='function'){try{void r.body.cancel().catch(()=>{});}catch{}}
         const e=new Error(r.status===401?'unauthenticated':'roster_access_denied');
         e.status=r.status;
         throw e;

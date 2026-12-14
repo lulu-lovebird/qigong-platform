@@ -1305,7 +1305,7 @@ describe('admin learner roster page client behavior', () => {
     expect(delPage.fields.get('roster-search-btn')!.disabled).toBe(true);
   });
 
-  it('handles 401/403 on GET, POST, and DELETE immediately without awaiting hanging or failing body, before and after 30s timer', async () => {
+  it('handles 401/403 on GET, POST, and DELETE immediately despite pending or rejected body cancellation', async () => {
     vi.useFakeTimers();
     try {
       for (const methodKind of ['GET', 'POST', 'DELETE'] as const) {
@@ -1317,8 +1317,11 @@ describe('admin learner roster page client behavior', () => {
               ok: false,
               status: statusCode,
               body: {
-                cancel: async () => {
+                cancel: () => {
                   bodyCancelled = true;
+                  return statusCode === 401
+                    ? new Promise<void>(() => {})
+                    : Promise.reject(new Error('cancel failed'));
                 }
               },
               json:
