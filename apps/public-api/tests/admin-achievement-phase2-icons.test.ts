@@ -114,7 +114,8 @@ pgSuite('Phase 2 achievement custom icon PG16 integration', () => {
     expect(migrated.applied).toContain('0092_telegram_optional_locale.sql');
     expect(migrated.applied).toContain('0093_sg_my_hk_roster_partial_match.sql');
     expect(migrated.applied).toContain('0094_sg_my_hk_cross_script_email_phone_match.sql');
-    expect(migrated.applied.at(-1)).toBe('0095_guishou_daily_digest.sql');
+    expect(migrated.applied).toContain('0095_guishou_daily_digest.sql');
+    expect(migrated.applied.at(-1)).toBe('0096_guishou_all_learners.sql');
 
     await pool.query('UPDATE ops.versioned_achievement_control SET enabled = TRUE');
     principalId = (

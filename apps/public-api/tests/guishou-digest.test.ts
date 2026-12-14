@@ -7,7 +7,7 @@ const item = {
   report: {
     day: '2026-12-14',
     dayNumber: 2,
-    roster: 9,
+    scope: 'all-active-v1' as const,
     members: 3,
     added: 2,
     checked: 2,
@@ -30,6 +30,9 @@ describe('private course digest', () => {
     const message = formatGuishou(item, true);
     for (const fragment of [
       '【驗收】',
+      '全平台・全地區',
+      '目前有效學員 3 人',
+      '當日首次核准加入 2 人',
       '66.7%',
       '連續 2 天：1 人',
       '12-13：0／0 → 2／2',
@@ -38,6 +41,7 @@ describe('private course digest', () => {
     ])
       expect(message).toContain(fragment);
     expect(message).not.toContain(item.recipient);
+    expect(message).not.toMatch(/名冊|匹配/);
     expect(formatGuishou(item, false)).not.toContain('驗收');
   });
   it('only acknowledges the pinned private chat', async () => {
