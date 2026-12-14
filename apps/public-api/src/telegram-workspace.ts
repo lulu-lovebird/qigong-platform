@@ -9,6 +9,7 @@ import {
   type VersionedLearnerRequest
 } from './achievement-version-compat.js';
 import { isLearnerPrivacyError } from './learner-privacy-routes.js';
+import { classifyWorkspaceSaveConflict, logCheckinMetric } from './log-privacy.js';
 import {
   renderTelegramWorkspacePage,
   telegramWorkspacePaths,
@@ -73,23 +74,43 @@ export const registerTelegramWorkspace = (app: FastifyInstance, pool: Pool) => {
     requestId: string,
     sql: string,
     values: unknown[],
-    versioned?: VersionedLearnerRequest
+    versioned?: VersionedLearnerRequest,
+    onSaveCommitted?: () => void
   ) => {
     const result = await withRequestContext(
       pool,
       'qigong_api_runtime',
       { requestId },
-      async (client) => {
+      async (client, measureStatement) => {
         if (versioned) {
           const data = await readVersionedLearnerAchievements(client, versioned);
           if (data !== null) return data;
         }
-        return (await client.query<{ data: unknown }>(sql, values)).rows[0]?.data;
-      }
+        return (await measureStatement(() => client.query<{ data: unknown }>(sql, values))).rows[0]
+          ?.data;
+      },
+      onSaveCommitted
+        ? (timing) => {
+            if (timing.phase === 'commit' && timing.ok) onSaveCommitted();
+            logCheckinMetric(app.log, {
+              event: 'checkin_db_phase',
+              channel: 'telegram',
+              ...timing
+            });
+          }
+        : undefined
     );
     return responseObject.parse(result);
   };
-  const failure = (error: unknown): { status: 403 | 409 | 503; code: string } => {
+  const failure = (
+    error: unknown
+  ):
+    | { status: 403 | 503; code: string }
+    | {
+        status: 409;
+        code: string;
+        reason: NonNullable<ReturnType<typeof classifyWorkspaceSaveConflict>>;
+      } => {
     if (isLearnerPrivacyError(error))
       return {
         status: 403,
@@ -105,13 +126,8 @@ export const registerTelegramWorkspace = (app: FastifyInstance, pool: Pool) => {
         )
       )
         return { status: 403, code: 'workspace_access_unavailable' };
-      if (
-        /^(workspace (version conflict|request conflict|timezone unconfirmed|timezone cooldown|timezone window differs|region unavailable)|invalid workspace timezone|checkin correction unavailable|makeup deadline passed|practice date has no region assignment|invalid or duplicate practice method|invalid practice note|invalid feeling tags)$/.test(
-          error.message
-        ) ||
-        ('code' in error && (error.code === '40001' || error.code === '23505'))
-      )
-        return { status: 409, code: 'workspace_conflict' };
+      const reason = classifyWorkspaceSaveConflict(error);
+      if (reason) return { status: 409, code: 'workspace_conflict', reason };
     }
     return { status: 503, code: 'workspace_unavailable' };
   };
@@ -194,6 +210,7 @@ export const registerTelegramWorkspace = (app: FastifyInstance, pool: Pool) => {
       return reply.code(403).send({ error: 'invalid_origin' });
     const input = telegramPracticeSaveSchema.safeParse(request.body);
     if (!input.success) return reply.code(400).send({ error: 'invalid_workspace_save' });
+    let committed = false;
     try {
       const value = input.data;
       return await execute(
@@ -208,12 +225,27 @@ export const registerTelegramWorkspace = (app: FastifyInstance, pool: Pool) => {
           value.practiceNote ?? null,
           value.feelingTagIds ?? null,
           value.communityNotice ?? null
-        ]
+        ],
+        undefined,
+        () => {
+          committed = true;
+        }
       );
     } catch (error) {
       const outcome = failure(error);
+      if (outcome.status === 409)
+        logCheckinMetric(app.log, {
+          event: 'checkin_save_conflict',
+          channel: 'telegram',
+          reason: outcome.reason
+        });
       if (outcome.status === 503)
-        app.log.error({ requestId: request.id }, 'Telegram workspace save failed');
+        logCheckinMetric(app.log, {
+          event: 'checkin_save_failed',
+          channel: 'telegram',
+          reason: committed ? 'response_failed_after_commit' : 'transaction_unconfirmed',
+          err: error
+        });
       return reply.code(outcome.status).send({ error: outcome.code });
     }
   });

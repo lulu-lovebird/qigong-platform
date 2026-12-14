@@ -5,6 +5,15 @@ import { z } from 'zod';
 import { resolveBadgeIcon } from './badge-icons.js';
 import { legacyBadgeDisplayName } from './legacy-badge-names.js';
 import { resolveGuidanceImageUrl, resolveGuidancePublicOrigin } from './guidance-images.js';
+import { ownLogValue } from './log-privacy.js';
+import {
+  logReceiptStage,
+  observeReceiptClaim,
+  observeReceiptGate,
+  receiptTransportFailure,
+  ReceiptProviderError,
+  retryHintSeconds
+} from './receipt-delivery-observability.js';
 
 const payloadSchema = z.object({
   date: z.iso.date(),
@@ -46,7 +55,7 @@ export type TelegramPracticeSender = (
   text: string,
   messages?: PracticeReceiptMessage[]
 ) => Promise<void>;
-interface Receipt {
+interface Receipt extends Record<string, unknown> {
   id: string;
   lease_id: string;
   recipient: string;
@@ -173,20 +182,51 @@ const postTelegramMethod = async (
   method: 'sendMessage' | 'sendPhoto',
   body: Record<string, unknown>
 ) => {
-  const response = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(10_000)
-  });
-  if (!response.ok) throw new Error('Telegram HTTP failure');
-  const result: unknown = await response.json();
-  if (!result || typeof result !== 'object' || !('ok' in result) || result.ok !== true)
-    throw new Error('Telegram response not accepted');
+  let response: Response;
+  try {
+    response = await fetch(`https://api.telegram.org/bot${botToken}/${method}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10_000)
+    });
+  } catch (error) {
+    throw new ReceiptProviderError(receiptTransportFailure(error));
+  }
+  // Do not add a body read for failed HTTP responses; it could block the lane.
+  if (response.status === 429)
+    throw new ReceiptProviderError(
+      'rate_limited',
+      0,
+      retryHintSeconds(response.headers.get('retry-after'))
+    );
+  if (!response.ok)
+    throw new ReceiptProviderError(
+      response.status >= 500 ? 'provider_unavailable' : 'provider_rejected'
+    );
+  let result: unknown;
+  try {
+    result = await response.json();
+  } catch (error) {
+    const reason = receiptTransportFailure(error);
+    throw new ReceiptProviderError(
+      reason === 'timeout_unconfirmed' ? reason : 'response_unconfirmed'
+    );
+  }
+  const accepted = ownLogValue(result, 'ok');
+  if (accepted === true) return;
+  if (accepted === false && ownLogValue(result, 'error_code') === 429)
+    throw new ReceiptProviderError(
+      'rate_limited',
+      0,
+      retryHintSeconds(ownLogValue(ownLogValue(result, 'parameters'), 'retry_after'))
+    );
+  throw new ReceiptProviderError(accepted === false ? 'provider_rejected' : 'response_unconfirmed');
 };
 export const createTelegramPracticeSender =
   (botToken: string): TelegramPracticeSender =>
   async (recipient, text, messages) => {
+    let confirmedParts = 0;
     try {
       const items: PracticeReceiptMessage[] =
         messages && messages.length > 0 ? messages : [{ type: 'text', text }];
@@ -203,9 +243,12 @@ export const createTelegramPracticeSender =
             link_preview_options: { is_disabled: true }
           });
         }
+        confirmedParts++;
       }
-    } catch {
-      throw new Error('Telegram practice delivery failed');
+    } catch (error) {
+      if (error instanceof ReceiptProviderError)
+        throw new ReceiptProviderError(error.reason, confirmedParts, error.retryAfterSeconds);
+      throw new ReceiptProviderError('transport_unconfirmed', confirmedParts);
     }
   };
 export const deliverTelegramPracticeReceipts = async (
@@ -218,34 +261,59 @@ export const deliverTelegramPracticeReceipts = async (
     withRequestContext(pool, 'qigong_worker_runtime', { requestId: randomUUID() }, (client) =>
       client.query<Row>(sql, values)
     );
-  const claimed = await withRequestContext(
-    pool,
-    'qigong_worker_runtime',
-    { requestId: randomUUID() },
-    (client) =>
-      client.query<Receipt>('SELECT * FROM ops.claim_telegram_practice_receipts($1)', [batchSize])
+  const claimed = await observeReceiptClaim('telegram', () =>
+    query<Receipt>('SELECT * FROM ops.claim_telegram_practice_receipts($1)', [batchSize])
   );
+  const claimedAt = performance.now();
   for (const receipt of claimed.rows) {
+    logReceiptStage('telegram', 'claimed_wait', claimedAt, 'ok');
     let delivered = false;
     try {
-      const allowed = await query<{ allowed: boolean }>(
-        'SELECT ops.telegram_practice_receipt_allowed($1,$2) allowed',
-        [receipt.id, receipt.lease_id]
+      const allowed = await observeReceiptGate(
+        'telegram',
+        'eligibility',
+        () =>
+          query<{ allowed: boolean }>(
+            'SELECT ops.telegram_practice_receipt_allowed($1,$2) allowed',
+            [receipt.id, receipt.lease_id]
+          ),
+        (result) => result.rows[0]?.allowed === true
       );
       if (!allowed.rows[0]?.allowed) throw new Error('Receipt unavailable');
-      if (!/^[0-9]{1,20}$/.test(receipt.recipient)) throw new Error('Invalid recipient');
-      await sender(
-        receipt.recipient,
-        buildTelegramPracticeSummary(receipt.payload),
-        buildPracticeReceiptMessages(receipt.payload)
-      );
-      delivered = true;
+      const sendStarted = performance.now();
+      let sending = false;
+      try {
+        if (!/^[0-9]{1,20}$/.test(receipt.recipient)) throw new Error('Invalid recipient');
+        const messages = buildPracticeReceiptMessages(receipt.payload);
+        const text = buildTelegramPracticeSummary(receipt.payload);
+        sending = true;
+        await sender(receipt.recipient, text, messages);
+        delivered = true;
+        logReceiptStage('telegram', 'send', sendStarted, 'ok');
+      } catch (error) {
+        const provider = error instanceof ReceiptProviderError ? error : undefined;
+        logReceiptStage(
+          'telegram',
+          'send',
+          sendStarted,
+          provider?.reason ?? (sending ? 'delivery_error' : 'invalid_payload'),
+          provider ? { provider } : undefined
+        );
+        throw error;
+      }
     } catch {
       onError(new Error('Telegram practice delivery failed'), receipt.id);
     }
-    const finished = await query<{ accepted: boolean }>(
-      'SELECT ops.finish_telegram_practice_receipt($1,$2,$3) accepted',
-      [receipt.id, receipt.lease_id, delivered]
+    const finished = await observeReceiptGate(
+      'telegram',
+      'finish',
+      () =>
+        query<{ accepted: boolean }>(
+          'SELECT ops.finish_telegram_practice_receipt($1,$2,$3) accepted',
+          [receipt.id, receipt.lease_id, delivered]
+        ),
+      (result) => result.rows[0]?.accepted === true,
+      delivered ? 'ok' : 'failure_recorded'
     );
     if (!finished.rows[0]?.accepted)
       onError(new Error('Telegram practice lease expired'), receipt.id);

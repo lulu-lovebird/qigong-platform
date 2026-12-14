@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest';
-import { buildTelegramPracticeSummary } from '../src/telegram-practice-receipts.js';
+import { describe, expect, it, vi } from 'vitest';
+import {
+  buildTelegramPracticeSummary,
+  createTelegramPracticeSender
+} from '../src/telegram-practice-receipts.js';
+import { createLinePracticeSender } from '../src/channel-practice-receipts.js';
 import { legacyBadgeNames } from '../src/legacy-badge-names.js';
 const entry = legacyBadgeNames.find((v) => v.code === 'combo_zhengyang_7')!;
 const badge = {
@@ -20,6 +24,60 @@ const payload = {
   currentStreak: 7,
   totalDays: 7
 };
+describe('receipt provider evidence', () => {
+  it('reads Telegram retry_after from an already parsed JSON rejection without retrying', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      Response.json({
+        ok: false,
+        error_code: 429,
+        parameters: { retry_after: 7 },
+        description: 'private-sentinel'
+      })
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    try {
+      await expect(
+        createTelegramPracticeSender('synthetic-token')('123', 'private-note')
+      ).rejects.toMatchObject({
+        reason: 'rate_limited',
+        confirmedParts: 0,
+        retryAfterSeconds: 7,
+        message: 'Telegram practice delivery failed'
+      });
+      expect(fetchMock).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps the LINE retry key and only confirms 409 with the accepted header', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(new Response(null, { status: 409 }))
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 409,
+          headers: { 'x-line-accepted-request-id': 'private-sentinel' }
+        })
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    const sender = createLinePracticeSender('synthetic-token');
+    try {
+      await expect(
+        sender('U' + 'a'.repeat(32), 'synthetic text', 'synthetic-key')
+      ).rejects.toMatchObject({ reason: 'provider_rejected' });
+      await expect(
+        sender('U' + 'a'.repeat(32), 'synthetic text', 'synthetic-key')
+      ).resolves.toBeUndefined();
+      expect(
+        fetchMock.mock.calls.map(([, init]) => new Headers(init?.headers).get('X-Line-Retry-Key'))
+      ).toEqual(['synthetic-key', 'synthetic-key']);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
 describe('newly unlocked achievements in privacy-safe chat receipts', () => {
   it('includes the same approved Zhengyang combo display name as the achievements UI', () => {
     const text = buildTelegramPracticeSummary({ ...payload, unlockedBadges: [badge] });

@@ -12,6 +12,10 @@ import { createIsolatedTestDatabase } from '../../../packages/database/tests/tes
 import { runRealtimePracticeReceipts } from '../src/practice-receipt-runtime.js';
 import { deliverChannelPracticeReceipts } from '../src/channel-practice-receipts.js';
 import {
+  createTelegramPracticeSender,
+  deliverTelegramPracticeReceipts
+} from '../src/telegram-practice-receipts.js';
+import {
   waitForReceiptPoll,
   type ReceiptDispatchEvent
 } from '../src/practice-receipt-dispatcher.js';
@@ -328,6 +332,91 @@ suite('Restricted continuous receipt dispatcher and committed outbox', () => {
     expect(new Set(seen).size).toBe(10);
     expect([...seen].sort()).toEqual(ids.sort());
   });
+  it.each(['rate_limited', 'timeout_unconfirmed'] as const)(
+    'records a partial Telegram %s without an inline retry or early success',
+    async (outcome) => {
+      const [id] = await enqueue('telegram');
+      await root.query(
+        `UPDATE ops.telegram_practice_receipts SET payload=payload||$2::jsonb WHERE id=$1`,
+        [
+          id,
+          JSON.stringify({
+            guidance: {
+              content: 'private-content-sentinel',
+              groupGuideText: 'private-guide-sentinel'
+            }
+          })
+        ]
+      );
+      const botToken = 'synthetic-private-token';
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(Response.json({ ok: true, result: { message_id: 9999 } }));
+      if (outcome === 'rate_limited')
+        fetchMock.mockResolvedValueOnce(
+          new Response('private-response-sentinel', {
+            status: 429,
+            headers: { 'retry-after': '2' }
+          })
+        );
+      else
+        fetchMock.mockRejectedValueOnce(
+          new DOMException('private-timeout-sentinel', 'TimeoutError')
+        );
+      vi.stubGlobal('fetch', fetchMock);
+      const sink = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const onError = vi.fn();
+      try {
+        const dispatch = () =>
+          deliverTelegramPracticeReceipts(runtime, createTelegramPracticeSender(botToken), onError);
+        expect(await dispatch()).toBe(1);
+        expect(await dispatch()).toBe(0); // The existing DB retry window is unchanged.
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(onError).toHaveBeenCalledOnce();
+        const logs = sink.mock.calls.map(
+          ([record]) => JSON.parse(String(record)) as Record<string, unknown>
+        );
+        expect(logs.map(({ stage, outcome }) => [stage, outcome])).toEqual([
+          ['claim', 'ok'],
+          ['claimed_wait', 'ok'],
+          ['eligibility', 'ok'],
+          ['send', outcome],
+          ['finish', 'failure_recorded']
+        ]);
+        expect(logs[3]).toEqual({
+          event: 'practice_receipt_stage',
+          channel: 'telegram',
+          stage: 'send',
+          outcome,
+          durationMs: expect.any(Number),
+          confirmedParts: 1,
+          partial: true,
+          ...(outcome === 'rate_limited' ? { retryAfterSeconds: 2 } : {})
+        });
+        for (const privateValue of [
+          botToken,
+          id!,
+          actors.get('telegram')!.subject,
+          'private-',
+          '9999'
+        ])
+          expect(JSON.stringify(logs)).not.toContain(privateValue);
+        expect(
+          (
+            await root.query(
+              `SELECT status,attempts,delivered_at IS NULL unconfirmed,
+          extract(epoch FROM (available_at-clock_timestamp())) BETWEEN 20 AND 30 backed_off
+          FROM ops.telegram_practice_receipts WHERE id=$1`,
+              [id]
+            )
+          ).rows
+        ).toEqual([{ status: 'pending', attempts: 1, unconfirmed: true, backed_off: true }]);
+      } finally {
+        sink.mockRestore();
+        vi.unstubAllGlobals();
+      }
+    }
+  );
   it('rechecks current eligibility before each claimed send', async () => {
     await enqueue('line', 3);
     const c = new AbortController();

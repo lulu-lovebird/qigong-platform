@@ -50,8 +50,43 @@ const workspaceTimingEvents = [
   'workspace_save_response_interrupted'
 ] as const;
 type WorkspaceTimingEvent = (typeof workspaceTimingEvents)[number];
+const dbPhases = ['acquire', 'setup', 'channel_setup', 'statement', 'commit'] as const;
+const workspaceConflictReasons = {
+  'workspace version conflict': 'version',
+  'workspace request conflict': 'request_payload',
+  'workspace timezone unconfirmed': 'timezone_unconfirmed',
+  'workspace timezone cooldown': 'timezone_cooldown',
+  'workspace timezone window differs': 'timezone_window',
+  'invalid workspace timezone': 'timezone_invalid',
+  'workspace region unavailable': 'region_unavailable',
+  'practice date has no region assignment': 'region_assignment',
+  'checkin correction unavailable': 'correction_window',
+  'makeup deadline passed': 'makeup_deadline',
+  'invalid or duplicate practice method': 'invalid_method',
+  'invalid practice note': 'invalid_note',
+  'invalid feeling tags': 'invalid_tags'
+} as const;
+const conflictReasons = [
+  ...Object.values(workspaceConflictReasons),
+  'serialization',
+  'unique_constraint',
+  'other_conflict'
+] as const;
+const saveFailureReasons = ['transaction_unconfirmed', 'response_failed_after_commit'] as const;
+const verifyReasons = [
+  'rejected',
+  'rate_limited',
+  'provider_unavailable',
+  'invalid_response',
+  'timeout',
+  'transport',
+  'unclassified'
+] as const;
 const events = [
   ...workspaceTimingEvents,
+  'checkin_db_phase',
+  'checkin_save_conflict',
+  'checkin_save_failed',
   'application',
   'request_started',
   'request_completed',
@@ -103,6 +138,13 @@ export interface SafeLogRecord {
   readonly responseTime?: number;
   readonly signal?: 'SIGINT' | 'SIGTERM';
   readonly err?: SafeLogError;
+  readonly channel?: 'line' | 'telegram';
+  readonly phase?: (typeof dbPhases)[number];
+  readonly ok?: boolean;
+  readonly reason?:
+    | (typeof conflictReasons)[number]
+    | (typeof verifyReasons)[number]
+    | (typeof saveFailureReasons)[number];
 }
 
 // Never traverse input, call toJSON/toString, or evaluate an accessor. Even proxy
@@ -116,6 +158,16 @@ export const ownLogValue = (input: unknown, key: string): unknown => {
   } catch {
     return undefined;
   }
+};
+
+// Classifies known failures without admitting raw text into diagnostic fields.
+// Callers still own the decision of whether a failure maps to a conflict.
+export const classifyWorkspaceSaveConflict = (error: Error) => {
+  const message = error.message;
+  if (Object.hasOwn(workspaceConflictReasons, message))
+    return workspaceConflictReasons[message as keyof typeof workspaceConflictReasons];
+  const code = ownLogValue(error, 'code');
+  return code === '40001' ? 'serialization' : code === '23505' ? 'unique_constraint' : undefined;
 };
 
 export const isLogRequestId = (input: unknown): input is string =>
@@ -341,6 +393,37 @@ export const sanitizeLogRecord = (
         : message === 'request errored'
           ? 'request_failed'
           : fallbackEvent);
+  if (
+    event === 'checkin_save_conflict' ||
+    event === 'checkin_db_phase' ||
+    event === 'checkin_save_failed'
+  ) {
+    const channel = ownLogValue(input, 'channel');
+    if (channel !== 'line' && channel !== 'telegram') return { event: 'application' };
+    if (event === 'checkin_save_failed') {
+      const reason = saveFailureReasons.find((value) => value === ownLogValue(input, 'reason'));
+      return channel === 'telegram' && reason
+        ? { event, channel, reason, err: sanitizeLogError(ownLogValue(input, 'err')) }
+        : { event: 'application' };
+    }
+    if (event === 'checkin_save_conflict') {
+      const reason = conflictReasons.find((value) => value === ownLogValue(input, 'reason'));
+      return reason ? { event, channel, reason } : { event: 'application' };
+    }
+    const phase = dbPhases.find((value) => value === ownLogValue(input, 'phase'));
+    const durationMs = ownLogValue(input, 'responseTime');
+    const ok = ownLogValue(input, 'ok');
+    if (!phase || !boundedNumber(durationMs) || typeof ok !== 'boolean')
+      return { event: 'application' };
+    return {
+      event,
+      channel,
+      phase,
+      ok,
+      responseTime: durationMs,
+      ...(ok ? {} : { err: sanitizeLogError(ownLogValue(input, 'err')) })
+    };
+  }
   const reqId = ownLogValue(input, 'reqId') ?? ownLogValue(input, 'requestId');
   const auditRequestId = ownLogValue(input, 'auditRequestId');
   const method = ownLogValue(input, 'method');
@@ -352,9 +435,15 @@ export const sanitizeLogRecord = (
   // Native detection neither walks prototypes nor invokes proxy/getter hooks,
   // and recognizes empty Error/TypeError/AggregateError on supported Node versions.
   const directError = types.isNativeError(input);
+  const workspaceTiming = isCheckinDiagnostic(event);
+  const verifyReason =
+    event === 'line_identity_verify_failed'
+      ? verifyReasons.find((value) => value === ownLogValue(input, 'reason'))
+      : undefined;
   return {
     event,
-    ...(isLogRequestId(reqId) ? { reqId } : {}),
+    ...(!workspaceTiming && isLogRequestId(reqId) ? { reqId } : {}),
+    ...(verifyReason ? { reason: verifyReason } : {}),
     ...(event === 'venue_debug_audit_attempt' &&
     typeof auditRequestId === 'string' &&
     /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(auditRequestId)
@@ -381,21 +470,26 @@ export const sanitizeLogRecord = (
   };
 };
 
-// LINE save diagnostics contain only a technical HTTP request id and monotonic duration.
+const isCheckinDiagnostic = (event: LogEvent) =>
+  event === 'checkin_db_phase' ||
+  event === 'checkin_save_conflict' ||
+  event === 'checkin_save_failed' ||
+  workspaceTimingEvents.some((allowed) => allowed === event);
+
 // Sanitize before even an unwrapped/test logger; observability must never change business flow.
 export const logWorkspaceTiming = (
   logger: FastifyBaseLogger,
   event: WorkspaceTimingEvent,
-  reqId: string,
   startedAt: number,
-  error?: unknown
+  error?: unknown,
+  reason?: (typeof verifyReasons)[number]
 ): void => {
   try {
     const record = sanitizeLogRecord(
       {
         event,
-        reqId,
         route: '/line/workspace/save',
+        reason,
         responseTime: Math.max(0, performance.now() - startedAt),
         ...(error === undefined ? {} : { err: error })
       },
@@ -404,6 +498,47 @@ export const logWorkspaceTiming = (
     logger.info(record, record.event);
   } catch {
     // A logging failure cannot fail identity verification, roll back or retry a save.
+  }
+};
+
+type CheckinMetric =
+  | {
+      event: 'checkin_save_failed';
+      channel: 'telegram';
+      reason: (typeof saveFailureReasons)[number];
+      err: unknown;
+    }
+  | {
+      event: 'checkin_save_conflict';
+      channel: 'telegram' | 'line';
+      reason: (typeof conflictReasons)[number];
+    }
+  | ({
+      event: 'checkin_db_phase';
+      channel: 'telegram' | 'line';
+      phase: (typeof dbPhases)[number];
+      durationMs: number;
+    } & ({ ok: true } | { ok: false; error: unknown }));
+
+export const logCheckinMetric = (logger: FastifyBaseLogger, metric: CheckinMetric): void => {
+  try {
+    const record = sanitizeLogRecord(
+      metric.event !== 'checkin_db_phase'
+        ? metric
+        : {
+            event: metric.event,
+            channel: metric.channel,
+            phase: metric.phase,
+            responseTime: Math.round(metric.durationMs),
+            ok: metric.ok,
+            ...(!metric.ok ? { err: metric.error } : {})
+          },
+      new Set()
+    );
+    if (record.event === 'checkin_save_failed') logger.error(record, record.event);
+    else logger.info(record, record.event);
+  } catch {
+    // No diagnostic fallback and no impact on the request.
   }
 };
 
@@ -426,7 +561,10 @@ export const createPrivacyLogger = (
       (input: unknown, message?: unknown): void => {
         if (level === 'silent' || levelValues[level] < levelValues[effectiveLevel]) return;
         const safe = sanitizeLogRecord(input, registeredRoutes, message, bindings.event);
-        target[level]({ ...bindings, ...safe }, safe.event);
+        target[level](
+          isCheckinDiagnostic(safe.event) ? safe : { ...bindings, ...safe },
+          safe.event
+        );
       };
     return {
       get level() {

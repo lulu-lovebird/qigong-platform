@@ -138,6 +138,7 @@ const mockResponse = (url: string): Response => {
       ]
     });
   if (view === 'logout') return json({ ok: true });
+  if (view === 'filters') return json({ range: overview.range, regions: overview.regions });
   if (view === 'overview') return json(overview);
   if (view === 'status' || view === 'search') return json({ ...paginated, page });
   if (view === 'leaderboard')
@@ -229,7 +230,16 @@ const fixture = (
   if (!script) throw new Error('Missing script');
   vm.runInNewContext(
     script,
-    { document, fetch: fetchMock, URL, URLSearchParams, location, history, confirm: confirmMock },
+    {
+      document,
+      fetch: fetchMock,
+      URL,
+      URLSearchParams,
+      location,
+      history,
+      confirm: confirmMock,
+      AbortController
+    },
     { timeout: 1000 }
   );
   return { html, fields, fetchMock, location, history, tags, cookieJar, cookieWrites, confirmMock };
@@ -599,5 +609,188 @@ describe('ported administrator interface generated scripts', () => {
     finish!(Response.json({ ...overview, kpis: { ...overview.kpis, total_checkins: 999 } }));
     await settle();
     expect(page.fields.get('report')!.textContent).not.toContain('999');
+  });
+  it('skips overview on leaderboard/methods, paginates panels locally, and aborts stale requests', async () => {
+    const leaderboardPage = fixture('leaderboard');
+    await settle();
+    const leaderboardCalls = leaderboardPage.fetchMock.mock.calls.map(
+      (call) => new URL(requestUrl(call[0]), 'https://checkin.baiyinqigong.org').pathname
+    );
+    expect(leaderboardCalls).toEqual([
+      '/admin/api/reports/filters',
+      '/admin/api/reports/leaderboard'
+    ]);
+    const lbNext = descendants(leaderboardPage.fields.get('report')!).find(
+      (el) => el.tag === 'button' && el.textContent === '下一頁'
+    )!;
+    dispatch(lbNext, 'click');
+    await settle();
+    expect(
+      leaderboardPage.fetchMock.mock.calls
+        .slice(2)
+        .map((call) => new URL(requestUrl(call[0]), 'https://checkin.baiyinqigong.org').pathname)
+    ).toEqual(['/admin/api/reports/leaderboard']);
+
+    const methodsPage = fixture('methods', '?personId=' + personId);
+    await settle();
+    const methodsCalls = methodsPage.fetchMock.mock.calls.map(
+      (call) => new URL(requestUrl(call[0]), 'https://checkin.baiyinqigong.org').pathname
+    );
+    expect(methodsCalls).toEqual([
+      '/admin/api/reports/filters',
+      '/admin/api/reports/methods',
+      '/admin/api/reports/search',
+      '/admin/api/reports/person'
+    ]);
+    const historyNext = descendants(methodsPage.fields.get('report')!)
+      .filter((el) => el.tag === 'button' && el.textContent === '下一頁')
+      .at(-1)!;
+    dispatch(historyNext, 'click');
+    await settle();
+    expect(
+      methodsPage.fetchMock.mock.calls
+        .slice(4)
+        .map((call) => new URL(requestUrl(call[0]), 'https://checkin.baiyinqigong.org').pathname)
+    ).toEqual(['/admin/api/reports/person']);
+
+    const overviewPage = fixture('overview');
+    await settle();
+    const checkedNext = descendants(overviewPage.fields.get('report')!).find(
+      (el) => el.tag === 'button' && el.textContent === '下一頁'
+    )!;
+    dispatch(checkedNext, 'click');
+    await settle();
+    expect(
+      overviewPage.fetchMock.mock.calls.slice(3).map((call) => requestUrl(call[0]))
+    ).toHaveLength(1);
+    expect(requestUrl(overviewPage.fetchMock.mock.calls.at(-1)![0])).toContain(
+      '/admin/api/reports/status'
+    );
+
+    const signals: AbortSignal[] = [];
+    const abortPage = fixture('overview', '?date=2026-10-08', async (input, init) => {
+      if (init?.signal) signals.push(init.signal);
+      if (signals.length <= 3) {
+        return new Promise<Response>((_resolve, reject) => {
+          init?.signal?.addEventListener('abort', () =>
+            reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }))
+          );
+        });
+      }
+      return mockResponse(requestUrl(input));
+    });
+    expect(signals.slice(0, 3).every((s) => !s.aborted)).toBe(true);
+    abortPage.fields.get('period')!.value = 'year';
+    dispatch(abortPage.fields.get('filters')!, 'submit');
+    await settle();
+    expect(signals.slice(0, 3).every((s) => s.aborted)).toBe(true);
+    expect(abortPage.fields.get('status')!.dataset.error).toBe('false');
+    expect(abortPage.fields.get('status')!.textContent).toContain('已載入');
+  });
+
+  it('prevents stale 401 redirects, clears sensitive rows on 403 even with concurrent success, and keeps local ops on submitted filters/authoritative date', async () => {
+    let resolveStale401!: (value: Response) => void;
+    let first401 = true;
+    const stale401Page = fixture('overview', '', async (input) => {
+      if (first401) {
+        first401 = false;
+        return new Promise<Response>((resolve) => {
+          resolveStale401 = resolve;
+        });
+      }
+      return mockResponse(requestUrl(input));
+    });
+    stale401Page.fields.get('period')!.value = 'year';
+    dispatch(stale401Page.fields.get('filters')!, 'submit');
+    await settle();
+    resolveStale401(Response.json({ error: 'unauthenticated' }, { status: 401 }));
+    await settle();
+    expect(stale401Page.location.assign).not.toHaveBeenCalled();
+    expect(stale401Page.fields.get('status')!.dataset.error).toBe('false');
+
+    let resolveLateSuccess!: (value: Response) => void;
+    const concurrent403Page = fixture('overview', '?date=2026-10-08', async (input) => {
+      const url = requestUrl(input);
+      if (url.includes('/status') && url.includes('state=checked')) {
+        return Response.json({ error: 'report_permission_denied' }, { status: 403 });
+      }
+      if (url.includes('/status') && url.includes('state=pending')) {
+        return new Promise<Response>((resolve) => {
+          resolveLateSuccess = resolve;
+        });
+      }
+      return mockResponse(url);
+    });
+    await settle();
+    expect(concurrent403Page.fields.get('status')!.dataset.error).toBe('true');
+    expect(concurrent403Page.fields.get('report')!.children).toHaveLength(0);
+    resolveLateSuccess(Response.json({ ...paginated, page: 1 }));
+    await settle();
+    expect(concurrent403Page.fields.get('status')!.dataset.error).toBe('true');
+    expect(concurrent403Page.fields.get('report')!.children).toHaveLength(0);
+
+    const snapshotPage = fixture('overview', '');
+    await settle();
+    const initialStatusCalls = snapshotPage.fetchMock.mock.calls
+      .slice(1, 3)
+      .map((call) => new URL(requestUrl(call[0]), 'https://checkin.baiyinqigong.org'));
+    expect(initialStatusCalls.map((u) => u.searchParams.get('date'))).toEqual([
+      overview.range.today,
+      overview.range.today
+    ]);
+    // Mutate form inputs WITHOUT submitting, then paginate checked list.
+    snapshotPage.fields.get('q')!.value = 'UnsubmittedQuery';
+    snapshotPage.fields.get('period')!.value = 'year';
+    snapshotPage.fields.get('date')!.value = '2026-01-01';
+    const nextBtn = descendants(snapshotPage.fields.get('report')!).find(
+      (el) => el.tag === 'button' && el.textContent === '下一頁'
+    )!;
+    dispatch(nextBtn, 'click');
+    await settle();
+    const pagedUrl = new URL(
+      requestUrl(snapshotPage.fetchMock.mock.calls.at(-1)![0]),
+      'https://checkin.baiyinqigong.org'
+    );
+    expect(pagedUrl.searchParams.get('q')).toBeNull();
+    expect(pagedUrl.searchParams.get('period')).toBe('week');
+    expect(pagedUrl.searchParams.get('date')).toBe(overview.range.today);
+
+    // Partial non-403 panel failure must not be overwritten by another panel's success until retry succeeds.
+    let failChecked = true;
+    const partialFailPage = fixture('overview', '?date=2026-10-08', async (input) => {
+      const url = requestUrl(input);
+      if (
+        url.includes('/status') &&
+        url.includes('state=checked') &&
+        url.includes('page=2') &&
+        failChecked
+      ) {
+        return Response.json({ error: 'report_unavailable' }, { status: 503 });
+      }
+      return mockResponse(url);
+    });
+    await settle();
+    const buttons = descendants(partialFailPage.fields.get('report')!).filter(
+      (el) => el.tag === 'button' && el.textContent === '下一頁'
+    );
+    const checkedNextBtn = buttons[0]!;
+    const pendingNextBtn = buttons[1]!;
+    dispatch(checkedNextBtn, 'click');
+    await settle();
+    expect(partialFailPage.fields.get('status')!.dataset.error).toBe('true');
+    const errText = partialFailPage.fields.get('status')!.textContent;
+
+    dispatch(pendingNextBtn, 'click');
+    await settle();
+    expect(partialFailPage.fields.get('status')!.dataset.error).toBe('true');
+    expect(partialFailPage.fields.get('status')!.textContent).toBe(errText);
+
+    failChecked = false;
+    await settle();
+    // Retry checked panel directly via filter reload -> clears error.
+    dispatch(partialFailPage.fields.get('filters')!, 'submit');
+    await settle();
+    expect(partialFailPage.fields.get('status')!.dataset.error).toBe('false');
+    expect(partialFailPage.fields.get('status')!.textContent).toContain('已載入');
   });
 });

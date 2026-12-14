@@ -10,6 +10,14 @@ import {
   sendWhatsAppMessage,
   type WhatsAppTransport
 } from './whatsapp-client.js';
+import {
+  logReceiptStage,
+  observeReceiptClaim,
+  observeReceiptGate,
+  receiptTransportFailure,
+  ReceiptProviderError,
+  retryHintSeconds
+} from './receipt-delivery-observability.js';
 export type ChannelPracticeSender = (
   recipient: string,
   text: string,
@@ -33,12 +41,26 @@ export const createLinePracticeSender =
         signal: AbortSignal.timeout(10000)
       });
       if (
-        !response.ok &&
-        !(response.status === 409 && response.headers.get('x-line-accepted-request-id'))
+        response.ok ||
+        (response.status === 409 && response.headers.get('x-line-accepted-request-id'))
       )
-        throw new Error('LINE response not accepted');
-    } catch {
-      throw new Error('LINE practice delivery failed');
+        return;
+      if (response.status === 429)
+        throw new ReceiptProviderError(
+          'rate_limited',
+          0,
+          retryHintSeconds(response.headers.get('retry-after')),
+          'line'
+        );
+      throw new ReceiptProviderError(
+        response.status >= 500 ? 'provider_unavailable' : 'provider_rejected',
+        0,
+        undefined,
+        'line'
+      );
+    } catch (error) {
+      if (error instanceof ReceiptProviderError) throw error;
+      throw new ReceiptProviderError(receiptTransportFailure(error), 0, undefined, 'line');
     }
   };
 export const createWhatsAppPracticeSender =
@@ -74,35 +96,65 @@ export const deliverChannelPracticeReceipts = async (
     withRequestContext(pool, 'qigong_worker_runtime', { requestId: randomUUID() }, (c) =>
       c.query<Row>(sql, values)
     );
-  const claimed = await query<{
-    id: string;
-    lease_id: string;
-    recipient: string;
-    payload: unknown;
-  }>('SELECT * FROM ops.claim_channel_practice_receipts($1,$2)', [platform, batchSize]);
+  const claimed = await observeReceiptClaim(platform, () =>
+    query<{
+      id: string;
+      lease_id: string;
+      recipient: string;
+      payload: unknown;
+    }>('SELECT * FROM ops.claim_channel_practice_receipts($1,$2)', [platform, batchSize])
+  );
+  const claimedAt = performance.now();
   for (const receipt of claimed.rows) {
+    logReceiptStage(platform, 'claimed_wait', claimedAt, 'ok');
     let delivered = false;
     try {
-      const allowed = await query<{ allowed: boolean }>(
-        'SELECT ops.channel_practice_receipt_allowed($1,$2) allowed',
-        [receipt.id, receipt.lease_id]
+      const allowed = await observeReceiptGate(
+        platform,
+        'eligibility',
+        () =>
+          query<{ allowed: boolean }>(
+            'SELECT ops.channel_practice_receipt_allowed($1,$2) allowed',
+            [receipt.id, receipt.lease_id]
+          ),
+        (result) => result.rows[0]?.allowed === true
       );
       if (!allowed.rows[0]?.allowed) throw Error('Receipt unavailable');
-      if (!(platform === 'line' ? /^U[0-9a-f]{32}$/ : /^[0-9]{1,20}$/).test(receipt.recipient))
-        throw Error('Invalid recipient');
-      await sender(
-        receipt.recipient,
-        buildTelegramPracticeSummary(receipt.payload),
-        receipt.id,
-        buildPracticeReceiptMessages(receipt.payload)
-      );
-      delivered = true;
+      const sendStarted = performance.now();
+      let sending = false;
+      try {
+        if (!(platform === 'line' ? /^U[0-9a-f]{32}$/ : /^[0-9]{1,20}$/).test(receipt.recipient))
+          throw Error('Invalid recipient');
+        const messages = buildPracticeReceiptMessages(receipt.payload);
+        const text = buildTelegramPracticeSummary(receipt.payload);
+        sending = true;
+        await sender(receipt.recipient, text, receipt.id, messages);
+        delivered = true;
+        logReceiptStage(platform, 'send', sendStarted, 'ok');
+      } catch (error) {
+        const provider = error instanceof ReceiptProviderError ? error : undefined;
+        logReceiptStage(
+          platform,
+          'send',
+          sendStarted,
+          provider?.reason ?? (sending ? 'delivery_error' : 'invalid_payload'),
+          provider ? { provider } : undefined
+        );
+        throw error;
+      }
     } catch {
       onError(new Error('Messaging practice delivery failed'), receipt.id);
     }
-    const done = await query<{ accepted: boolean }>(
-      'SELECT ops.finish_channel_practice_receipt($1,$2,$3) accepted',
-      [receipt.id, receipt.lease_id, delivered]
+    const done = await observeReceiptGate(
+      platform,
+      'finish',
+      () =>
+        query<{ accepted: boolean }>(
+          'SELECT ops.finish_channel_practice_receipt($1,$2,$3) accepted',
+          [receipt.id, receipt.lease_id, delivered]
+        ),
+      (result) => result.rows[0]?.accepted === true,
+      delivered ? 'ok' : 'failure_recorded'
     );
     if (!done.rows[0]?.accepted) onError(new Error('Messaging practice lease expired'), receipt.id);
   }

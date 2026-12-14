@@ -20,9 +20,14 @@ const sendLineSavedReceipt=async result=>{
  if(lineReceiptSent.has(receipt.id))return true;
  if(lineReceiptAttempts.has(receipt.id)||!canSendLine()){status(${JSON.stringify(failed)},true);return false;}
  lineReceiptAttempts.add(receipt.id);lineDeliveryBusy=true;syncClosing();
- try{await liff.sendMessages(messages);lineReceiptSent.add(receipt.id);return true;}
+ let started;let measurement='line_liff_receipt_unconfirmed';
+ try{started=globalThis.performance?.now();}catch{}
+ try{await liff.sendMessages(messages);measurement='line_liff_receipt_completed';lineReceiptSent.add(receipt.id);return true;}
  catch{status(${JSON.stringify(failed)},true);return false;}
- finally{lineDeliveryBusy=false;syncClosing();}
+ finally{
+  try{if(Number.isFinite(started)){globalThis.performance.clearMeasures(measurement);globalThis.performance.measure(measurement,{start:started,end:globalThis.performance.now()});}}catch{}
+  lineDeliveryBusy=false;syncClosing();
+ }
 };
 const closeMiniapp=()=>{if(lineDeliveryBusy||!canCloseLine())return false;leaving=true;syncClosing();try{liff.closeWindow();return true;}catch{leaving=false;syncClosing();return false;}};`;
 };

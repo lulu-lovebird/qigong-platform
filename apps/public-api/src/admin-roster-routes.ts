@@ -91,28 +91,146 @@ export const registerAdminRosterRoutes = (
       );
   });
 
+  type RosterTimingEndpoint = 'capabilities' | 'list';
+  type RosterTimingOutcome = 'ok' | 'unauthenticated' | 'invalid_query' | 'forbidden' | 'error';
+  const roundMs = (ms: number) => Math.round(Math.max(0, ms) * 10) / 10;
+  const pageBucket = (page: number): '1' | '2-10' | '11+' =>
+    page <= 1 ? '1' : page <= 10 ? '2-10' : '11+';
+  const emitRosterTiming = (record: {
+    endpoint: RosterTimingEndpoint;
+    statusCode: 200 | 400 | 401 | 403 | 503;
+    outcome: RosterTimingOutcome;
+    durationMs: number;
+    authMs: number;
+    queryMs: number;
+    hasQuery: boolean;
+    pageBucket: '1' | '2-10' | '11+' | 'none' | 'unknown';
+  }) => {
+    try {
+      console.info(JSON.stringify({ event: 'admin_roster_timing', ...record }));
+    } catch {
+      // Timing diagnostics must never fail roster responses.
+    }
+  };
+
   app.get('/admin/api/learner-roster/capabilities', async (request, reply) => {
+    const startedAt = performance.now();
     reply.header('cache-control', 'no-store');
     const principal = await principalFor(request);
-    if (!principal) return reply.code(401).send({ error: 'unauthenticated' });
-    return getCapabilities(principal, request.id);
+    const authMs = roundMs(performance.now() - startedAt);
+    if (!principal) {
+      emitRosterTiming({
+        endpoint: 'capabilities',
+        statusCode: 401,
+        outcome: 'unauthenticated',
+        durationMs: roundMs(performance.now() - startedAt),
+        authMs,
+        queryMs: 0,
+        hasQuery: false,
+        pageBucket: 'none'
+      });
+      return reply.code(401).send({ error: 'unauthenticated' });
+    }
+    const queryStartedAt = performance.now();
+    try {
+      const cap = await getCapabilities(principal, request.id);
+      const queryMs = roundMs(performance.now() - queryStartedAt);
+      const durationMs = roundMs(performance.now() - startedAt);
+      reply.header('server-timing', `total;dur=${durationMs.toFixed(1)}`);
+      emitRosterTiming({
+        endpoint: 'capabilities',
+        statusCode: 200,
+        outcome: 'ok',
+        durationMs,
+        authMs,
+        queryMs,
+        hasQuery: false,
+        pageBucket: 'none'
+      });
+      return cap;
+    } catch (e) {
+      const mapped = mapError(e);
+      const statusCode = mapped.status === 403 ? 403 : mapped.status === 400 ? 400 : 503;
+      emitRosterTiming({
+        endpoint: 'capabilities',
+        statusCode,
+        outcome: statusCode === 403 ? 'forbidden' : statusCode === 400 ? 'invalid_query' : 'error',
+        durationMs: roundMs(performance.now() - startedAt),
+        authMs,
+        queryMs: roundMs(performance.now() - queryStartedAt),
+        hasQuery: false,
+        pageBucket: 'none'
+      });
+      return reply.code(mapped.status).send({ error: mapped.code });
+    }
   });
 
   app.get('/admin/api/learner-roster', async (request, reply) => {
+    const startedAt = performance.now();
     reply.header('cache-control', 'no-store');
     const principal = await principalFor(request);
-    if (!principal) return reply.code(401).send({ error: 'unauthenticated' });
+    const authMs = roundMs(performance.now() - startedAt);
     const parsed = rosterQuerySchema.safeParse(request.query ?? {});
-    if (!parsed.success) return reply.code(400).send({ error: 'invalid_roster_request' });
+    const meta = parsed.success
+      ? { hasQuery: parsed.data.q.length > 0, pageBucket: pageBucket(parsed.data.page) }
+      : { hasQuery: false, pageBucket: 'unknown' as const };
+    if (!principal) {
+      emitRosterTiming({
+        endpoint: 'list',
+        statusCode: 401,
+        outcome: 'unauthenticated',
+        durationMs: roundMs(performance.now() - startedAt),
+        authMs,
+        queryMs: 0,
+        ...meta
+      });
+      return reply.code(401).send({ error: 'unauthenticated' });
+    }
+    if (!parsed.success) {
+      emitRosterTiming({
+        endpoint: 'list',
+        statusCode: 400,
+        outcome: 'invalid_query',
+        durationMs: roundMs(performance.now() - startedAt),
+        authMs,
+        queryMs: 0,
+        ...meta
+      });
+      return reply.code(400).send({ error: 'invalid_roster_request' });
+    }
+    const queryStartedAt = performance.now();
     try {
-      return await execute(
+      const result = await execute(
         principal,
         request.id,
         'SELECT admin.list_learner_roster($1, $2) AS data',
         [parsed.data.page, parsed.data.q]
       );
+      const queryMs = roundMs(performance.now() - queryStartedAt);
+      const durationMs = roundMs(performance.now() - startedAt);
+      reply.header('server-timing', `total;dur=${durationMs.toFixed(1)}`);
+      emitRosterTiming({
+        endpoint: 'list',
+        statusCode: 200,
+        outcome: 'ok',
+        durationMs,
+        authMs,
+        queryMs,
+        ...meta
+      });
+      return result;
     } catch (e) {
       const mapped = mapError(e);
+      const statusCode = mapped.status === 403 ? 403 : mapped.status === 400 ? 400 : 503;
+      emitRosterTiming({
+        endpoint: 'list',
+        statusCode,
+        outcome: statusCode === 403 ? 'forbidden' : statusCode === 400 ? 'invalid_query' : 'error',
+        durationMs: roundMs(performance.now() - startedAt),
+        authMs,
+        queryMs: roundMs(performance.now() - queryStartedAt),
+        ...meta
+      });
       return reply.code(mapped.status).send({ error: mapped.code });
     }
   });

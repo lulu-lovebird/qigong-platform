@@ -18,7 +18,11 @@ const timingCapture = (throws = false) => {
   const write = (value: unknown) => {
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return;
     const record = value as Record<string, unknown>;
-    if (throws && typeof record.event === 'string' && /^(line_|workspace_)/.test(record.event))
+    if (
+      throws &&
+      typeof record.event === 'string' &&
+      /^(line_|workspace_|checkin_)/.test(record.event)
+    )
       throw Error('synthetic-log-error');
     records.push(record);
   };
@@ -46,7 +50,7 @@ interface Profile {
   totalDays: number;
 }
 describe('LINE save transaction timing boundaries', () => {
-  it.each(['ok', 'sql-fail', 'commit-fail', 'sink-fail'] as const)(
+  it.each(['ok', 'setup-fail', 'sql-fail', 'commit-fail', 'sink-fail'] as const)(
     'does not confuse SQL return with commit: %s',
     async (outcome) => {
       const capture = timingCapture(outcome === 'sink-fail');
@@ -62,6 +66,8 @@ describe('LINE save transaction timing boundaries', () => {
         finishCommit = resolve;
       });
       const query = vi.fn(async (sql: string) => {
+        if (outcome === 'setup-fail' && sql.includes('qigong.line_receipt_mode'))
+          throw Object.assign(Error('synthetic-private-setup'), { code: '57014' });
         if (sql.includes('platform.community_workspace_save')) {
           if (outcome === 'sql-fail')
             throw Object.assign(Error('synthetic-private-query'), { code: '55P03' });
@@ -101,21 +107,24 @@ describe('LINE save transaction timing boundaries', () => {
         })
         .then((response) => response);
       try {
-        if (outcome !== 'sql-fail') {
+        const phases = () => capture.records.filter((r) => r.event === 'checkin_db_phase');
+        if (outcome !== 'sql-fail' && outcome !== 'setup-fail') {
           await reached;
           expect(capture.records.some((r) => r.event === 'workspace_save_db_completed')).toBe(
             false
           );
-          if (outcome !== 'sink-fail')
-            expect(capture.records.some((r) => r.event === 'workspace_save_sql_completed')).toBe(
-              true
-            );
+          if (outcome !== 'sink-fail') {
+            expect(phases().map((r) => [r.phase, r.ok])).toEqual([
+              ['acquire', true],
+              ['setup', true],
+              ['channel_setup', true],
+              ['statement', true]
+            ]);
+          }
           finishCommit();
         }
         const response = await pending;
-        expect(response.statusCode).toBe(
-          outcome === 'sql-fail' || outcome === 'commit-fail' ? 503 : 200
-        );
+        expect(response.statusCode).toBe(outcome === 'ok' || outcome === 'sink-fail' ? 200 : 503);
         if (outcome !== 'sink-fail') {
           expect(
             capture.records.filter((r) => r.event === 'workspace_save_db_completed')
@@ -123,10 +132,34 @@ describe('LINE save transaction timing boundaries', () => {
           expect(
             capture.records.filter((r) => r.event === 'workspace_save_db_failed')
           ).toHaveLength(outcome === 'ok' ? 0 : 1);
-          if (outcome === 'sql-fail')
-            expect(
-              capture.records.find((r) => r.event === 'workspace_save_sql_failed')?.err
-            ).toEqual({ category: 'database', code: '55P03' });
+          expect(
+            capture.records.some(
+              (r) => typeof r.event === 'string' && r.event.startsWith('workspace_save_sql_')
+            )
+          ).toBe(false);
+          const lastPhase =
+            outcome === 'setup-fail'
+              ? 'channel_setup'
+              : outcome === 'sql-fail'
+                ? 'statement'
+                : 'commit';
+          const order = ['acquire', 'setup', 'channel_setup', 'statement', 'commit'];
+          expect(phases().map((r) => r.phase)).toEqual(
+            order.slice(0, order.indexOf(lastPhase) + 1)
+          );
+          expect(
+            phases().every(
+              (r) => typeof r.responseTime === 'number' && r.channel === 'line' && !('reqId' in r)
+            )
+          ).toBe(true);
+          expect(phases().at(-1)).toMatchObject(
+            outcome === 'ok'
+              ? { ok: true }
+              : {
+                  ok: false,
+                  err: { category: 'database', code: outcome === 'sql-fail' ? '55P03' : '57014' }
+                }
+          );
           if (outcome === 'commit-fail')
             expect(
               capture.records.find((r) => r.event === 'workspace_save_db_failed')?.err
@@ -135,6 +168,7 @@ describe('LINE save transaction timing boundaries', () => {
         for (const word of [
           'synthetic-private-id-token',
           'synthetic-private-note',
+          'synthetic-private-setup',
           'synthetic-private-query',
           'synthetic-private-commit'
         ])

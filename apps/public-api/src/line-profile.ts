@@ -12,10 +12,24 @@ const name = z
 export const verifiedLineIdentitySchema = z
   .object({ subject: z.string().regex(/^U[0-9a-f]{32}$/), displayName: name.optional() })
   .strict();
+type VerifyReason =
+  | 'rejected'
+  | 'rate_limited'
+  | 'provider_unavailable'
+  | 'invalid_response'
+  | 'timeout'
+  | 'transport';
+export class LineIdentityVerificationError extends Error {
+  constructor(readonly reason: VerifyReason) {
+    super('LINE ID token verification failed');
+  }
+}
+
 export const verifyLineIdentity = async (
   idToken: string,
   channelId: string
 ): Promise<VerifiedLineIdentity> => {
+  let readingResponse = false;
   try {
     const response = await fetch('https://api.line.me/oauth2/v2.1/verify', {
       method: 'POST',
@@ -23,7 +37,15 @@ export const verifyLineIdentity = async (
       body: new URLSearchParams({ id_token: idToken, client_id: channelId }),
       signal: AbortSignal.timeout(5000)
     });
-    if (!response.ok) throw Error('Unaccepted identity');
+    if (!response.ok)
+      throw new LineIdentityVerificationError(
+        response.status === 429
+          ? 'rate_limited'
+          : response.status >= 500
+            ? 'provider_unavailable'
+            : 'rejected'
+      );
+    readingResponse = true;
     const claims = z
       .object({
         sub: z.string().regex(/^U[0-9a-f]{32}$/),
@@ -38,10 +60,17 @@ export const verifyLineIdentity = async (
       claims.exp <= Date.now() / 1000 ||
       claims.iss !== 'https://access.line.me'
     )
-      throw Error('Invalid identity');
+      throw new LineIdentityVerificationError('rejected');
     const display = name.safeParse(claims.name);
     return { subject: claims.sub, ...(display.success ? { displayName: display.data } : {}) };
-  } catch {
-    throw new Error('LINE ID token verification failed');
+  } catch (error) {
+    if (error instanceof LineIdentityVerificationError) throw error;
+    throw new LineIdentityVerificationError(
+      error instanceof Error && (error.name === 'TimeoutError' || error.name === 'AbortError')
+        ? 'timeout'
+        : readingResponse
+          ? 'invalid_response'
+          : 'transport'
+    );
   }
 };
