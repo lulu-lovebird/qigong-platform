@@ -963,7 +963,14 @@ rosterPgSuite('SG/MY/HK roster partial name matching (PostgreSQL)', () => {
 });
 
 describe('admin learner roster page client behavior', () => {
-  const runPage = (fetchImpl: typeof fetch) => {
+  const runPage = (
+    fetchImpl: typeof fetch,
+    overrides: {
+      AbortSignal?: unknown;
+      setTimeout?: typeof setTimeout;
+      clearTimeout?: typeof clearTimeout;
+    } = {}
+  ) => {
     const html = renderAdminRosterPage('zh_TW', false);
     const fields = new Map<string, Record<string, unknown>>();
     const makeEl = (tag = 'div'): Record<string, unknown> => {
@@ -1016,7 +1023,9 @@ describe('admin learner roster page client behavior', () => {
         fetch: fetchMock,
         URLSearchParams,
         AbortController,
-        AbortSignal,
+        AbortSignal: overrides.AbortSignal ?? AbortSignal,
+        setTimeout: overrides.setTimeout ?? setTimeout,
+        clearTimeout: overrides.clearTimeout ?? clearTimeout,
         Blob,
         URL,
         location: { href: 'https://checkin.baiyinqigong.org/admin/learner-roster', search: '' },
@@ -1159,5 +1168,140 @@ describe('admin learner roster page client behavior', () => {
     }) => Promise<void>;
     await capFailSubmit({ preventDefault: () => {} });
     expect(capFailCalls).toEqual(['/admin/api/learner-roster/capabilities']);
+  });
+
+  it('supports active abort and 30s timeout via fake timers even without AbortSignal.any, without unlocking concurrent writes', async () => {
+    vi.useFakeTimers();
+    try {
+      const NoAnySignal = { timeout: AbortSignal.timeout.bind(AbortSignal) };
+      let listCall = 0;
+      const readSignals: Array<AbortSignal | null | undefined> = [];
+      const page = runPage(
+        async (input, init) => {
+          const url =
+            typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+          if (url.includes('/capabilities')) {
+            return Response.json({ canImportRoster: true, hasGlobalScope: true, regions: [] });
+          }
+          listCall++;
+          readSignals.push(init?.signal);
+          if (listCall === 1) {
+            return new Promise<Response>((_resolve, reject) => {
+              init?.signal?.addEventListener('abort', () =>
+                reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }))
+              );
+            });
+          }
+          return new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () =>
+              reject(Object.assign(new Error('Aborted'), { name: 'AbortError' }))
+            );
+          });
+        },
+        { AbortSignal: NoAnySignal, setTimeout, clearTimeout }
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(readSignals).toHaveLength(1);
+      expect(readSignals[0]?.aborted).toBe(false);
+
+      // Active reload aborts first read without AbortSignal.any.
+      const reload = page.fields.get('roster-reload')!.onclick as () => void;
+      reload();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(readSignals[0]?.aborted).toBe(true);
+      expect(readSignals).toHaveLength(2);
+      expect((page.fields.get('status')!.dataset as Record<string, string>).error).toBe('false');
+
+      // Advancing 30s triggers timeout on second read, shows error, and unlocks readBusy.
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(readSignals[1]?.aborted).toBe(true);
+      expect((page.fields.get('status')!.dataset as Record<string, string>).error).toBe('true');
+      expect(page.fields.get('roster-import-btn')!.disabled).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('revokes access, clears sensitive entries, and stays locked on POST or DELETE 401/403 without auto-retry', async () => {
+    for (const statusCode of [401, 403] as const) {
+      const seenUrls: string[] = [];
+      const page = runPage(async (input) => {
+        const url =
+          typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        seenUrls.push(url);
+        if (url.includes('/capabilities')) {
+          return Response.json({ canImportRoster: true, hasGlobalScope: true, regions: [] });
+        }
+        if (url.includes('/import')) {
+          return Response.json({ error: 'denied' }, { status: statusCode });
+        }
+        return Response.json({
+          total: 1,
+          entries: [
+            {
+              id: 'e1',
+              name: 'Sensitive Learner',
+              phone: '+886912345678',
+              email: 's@example.com',
+              className: 'C1',
+              regionCode: null
+            }
+          ]
+        });
+      });
+      await settle();
+      expect(page.fields.get('roster-entries')!.textContent).toContain('Sensitive Learner');
+
+      page.fields.get('roster-file')!.files = [
+        { text: async () => 'name,phone,email,class\nA,0912345678,,C' }
+      ];
+      const submit = page.fields.get('roster-upload-form')!.onsubmit as (e: {
+        preventDefault: () => void;
+      }) => Promise<void>;
+      await submit({ preventDefault: () => {} });
+      await settle();
+
+      expect((page.fields.get('status')!.dataset as Record<string, string>).error).toBe('true');
+      expect(page.fields.get('roster-entries')!.children).toHaveLength(0);
+      expect(page.fields.get('roster-region')!.children).toHaveLength(0);
+      expect(page.fields.get('roster-import-btn')!.disabled).toBe(true);
+      expect(page.fields.get('roster-search-btn')!.disabled).toBe(true);
+      expect(seenUrls.filter((u) => u.includes('/import'))).toHaveLength(1);
+    }
+
+    // Also test DELETE 403 clears entries and locks controls.
+    const delPage = runPage(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes('/capabilities')) {
+        return Response.json({ canImportRoster: true, hasGlobalScope: true, regions: [] });
+      }
+      if (url.includes('/learner-roster/e1')) {
+        return Response.json({ error: 'denied' }, { status: 403 });
+      }
+      return Response.json({
+        total: 1,
+        entries: [
+          {
+            id: 'e1',
+            name: 'Delete Target',
+            phone: null,
+            email: null,
+            className: 'C1',
+            regionCode: null
+          }
+        ]
+      });
+    });
+    await settle();
+    const delBtn = (
+      (delPage.fields.get('roster-entries')!.children as Array<Record<string, unknown>>)[0]!
+        .children as Array<Record<string, unknown>>
+    ).at(-1)!;
+    await (delBtn.onclick as () => Promise<void>)();
+    await settle();
+    expect((delPage.fields.get('status')!.dataset as Record<string, string>).error).toBe('true');
+    expect(delPage.fields.get('roster-entries')!.children).toHaveLength(0);
+    expect(delPage.fields.get('roster-import-btn')!.disabled).toBe(true);
+    expect(delPage.fields.get('roster-search-btn')!.disabled).toBe(true);
   });
 });

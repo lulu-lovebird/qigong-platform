@@ -754,5 +754,43 @@ describe('ported administrator interface generated scripts', () => {
     expect(pagedUrl.searchParams.get('q')).toBeNull();
     expect(pagedUrl.searchParams.get('period')).toBe('week');
     expect(pagedUrl.searchParams.get('date')).toBe(overview.range.today);
+
+    // Partial non-403 panel failure must not be overwritten by another panel's success until retry succeeds.
+    let failChecked = true;
+    const partialFailPage = fixture('overview', '?date=2026-10-08', async (input) => {
+      const url = requestUrl(input);
+      if (
+        url.includes('/status') &&
+        url.includes('state=checked') &&
+        url.includes('page=2') &&
+        failChecked
+      ) {
+        return Response.json({ error: 'report_unavailable' }, { status: 503 });
+      }
+      return mockResponse(url);
+    });
+    await settle();
+    const buttons = descendants(partialFailPage.fields.get('report')!).filter(
+      (el) => el.tag === 'button' && el.textContent === '下一頁'
+    );
+    const checkedNextBtn = buttons[0]!;
+    const pendingNextBtn = buttons[1]!;
+    dispatch(checkedNextBtn, 'click');
+    await settle();
+    expect(partialFailPage.fields.get('status')!.dataset.error).toBe('true');
+    const errText = partialFailPage.fields.get('status')!.textContent;
+
+    dispatch(pendingNextBtn, 'click');
+    await settle();
+    expect(partialFailPage.fields.get('status')!.dataset.error).toBe('true');
+    expect(partialFailPage.fields.get('status')!.textContent).toBe(errText);
+
+    failChecked = false;
+    await settle();
+    // Retry checked panel directly via filter reload -> clears error.
+    dispatch(partialFailPage.fields.get('filters')!, 'submit');
+    await settle();
+    expect(partialFailPage.fields.get('status')!.dataset.error).toBe('false');
+    expect(partialFailPage.fields.get('status')!.textContent).toContain('已載入');
   });
 });

@@ -329,6 +329,16 @@ ${page === 'leaderboard' ? `<label>${text.periodRanking}<select id="top"><option
   let mainController=null,appliedQuery=null,appliedDate='';
   const panelControllers={checked:null,pending:null,leaderboard:null,search:null,person:null};
   const panelGens={checked:0,pending:0,leaderboard:0,search:0,person:0};
+  const panelErrors=new Map();
+  const setStatusOk=()=>{
+    if(panelErrors.size){
+      $('status').textContent=panelErrors.values().next().value;
+      $('status').dataset.error='true';
+      return;
+    }
+    $('status').textContent=t.loaded;
+    $('status').dataset.error='false';
+  };
   const abortSlot=(holder,key)=>{if(holder[key]){try{holder[key].abort();}catch{}} holder[key]=typeof AbortController==='function'?new AbortController():null;return holder[key]?.signal;};
   const abortMain=()=>{if(mainController){try{mainController.abort();}catch{}} mainController=typeof AbortController==='function'?new AbortController():null;for(const key of Object.keys(panelControllers)){if(panelControllers[key]){try{panelControllers[key].abort();}catch{}} panelControllers[key]=null;}return mainController?.signal;};
   const isAbortError=error=>Boolean(error&&typeof error==='object'&&error.name==='AbortError');
@@ -368,6 +378,7 @@ ${page === 'leaderboard' ? `<label>${text.periodRanking}<select id="top"><option
   const withValues=(query,values) => { const copy=new URLSearchParams(query); for(const [key,value] of Object.entries(values)) if(value) copy.set(key,String(value)); return copy; };
   function failPage(error) {
     ++generation;
+    panelErrors.clear();
     abortMain();
     $('report').replaceChildren();
     $('status').textContent=localizedFailure(error,t.loadFailed);
@@ -402,17 +413,21 @@ ${page === 'leaderboard' ? `<label>${text.periodRanking}<select id="top"><option
   async function reloadStatus(panel,state) {
     const ownGen=generation,ownPanel=++panelGens[state],signal=abortSlot(panelControllers,state),q=appliedQuery||query(),date=appliedDate;
     const isCurrent=()=>ownGen===generation&&ownPanel===panelGens[state];
-    $('status').textContent=t.loading; $('status').dataset.error='false';
+    panelErrors.delete(state);
+    if(!panelErrors.size) { $('status').textContent=t.loading; $('status').dataset.error='false'; }
     try {
       const data=await api('status',withValues(q,{date,state,page:state==='checked'?checkedPage:pendingPage}),signal,isCurrent);
       if(!isCurrent()) return;
+      panelErrors.delete(state);
       renderStatusPanel(panel,data,state);
-      $('status').textContent=t.loaded;
+      setStatusOk();
     } catch(error) {
       if(isAbortError(error) || !isCurrent()) return;
       if(error?.status===403) { failPage(error); return; }
       panel.replaceChildren();
-      $('status').textContent=localizedFailure(error,t.loadFailed); $('status').dataset.error='true';
+      const msg=localizedFailure(error,t.loadFailed);
+      panelErrors.set(state,msg);
+      $('status').textContent=msg; $('status').dataset.error='true';
     }
   }
   function renderLeaderboardAll(panel,data) {
@@ -422,17 +437,21 @@ ${page === 'leaderboard' ? `<label>${text.periodRanking}<select id="top"><option
   async function reloadLeaderboard(panel) {
     const ownGen=generation,ownPanel=++panelGens.leaderboard,signal=abortSlot(panelControllers,'leaderboard'),q=appliedQuery||query();
     const isCurrent=()=>ownGen===generation&&ownPanel===panelGens.leaderboard;
-    $('status').textContent=t.loading; $('status').dataset.error='false';
+    panelErrors.delete('leaderboard');
+    if(!panelErrors.size) { $('status').textContent=t.loading; $('status').dataset.error='false'; }
     try {
       const data=await api('leaderboard',withValues(q,{page:currentPage}),signal,isCurrent);
       if(!isCurrent()) return;
+      panelErrors.delete('leaderboard');
       renderLeaderboardAll(panel,data);
-      $('status').textContent=t.loaded;
+      setStatusOk();
     } catch(error) {
       if(isAbortError(error) || !isCurrent()) return;
       if(error?.status===403) { failPage(error); return; }
       panel.replaceChildren();
-      $('status').textContent=localizedFailure(error,t.loadFailed); $('status').dataset.error='true';
+      const msg=localizedFailure(error,t.loadFailed);
+      panelErrors.set('leaderboard',msg);
+      $('status').textContent=msg; $('status').dataset.error='true';
     }
   }
   function renderSearchPanel(panel,people,personContainer) {
@@ -443,17 +462,21 @@ ${page === 'leaderboard' ? `<label>${text.periodRanking}<select id="top"><option
   async function reloadSearch(panel,personContainer) {
     const ownGen=generation,ownPanel=++panelGens.search,signal=abortSlot(panelControllers,'search'),q=appliedQuery||query();
     const isCurrent=()=>ownGen===generation&&ownPanel===panelGens.search;
-    $('status').textContent=t.loading; $('status').dataset.error='false';
+    panelErrors.delete('search');
+    if(!panelErrors.size) { $('status').textContent=t.loading; $('status').dataset.error='false'; }
     try {
       const people=await api('search',withValues(q,{page:currentPage}),signal,isCurrent);
       if(!isCurrent()) return;
+      panelErrors.delete('search');
       renderSearchPanel(panel,people,personContainer);
-      $('status').textContent=t.loaded;
+      setStatusOk();
     } catch(error) {
       if(isAbortError(error) || !isCurrent()) return;
       if(error?.status===403) { failPage(error); return; }
       panel.replaceChildren();
-      $('status').textContent=localizedFailure(error,t.loadFailed); $('status').dataset.error='true';
+      const msg=localizedFailure(error,t.loadFailed);
+      panelErrors.set('search',msg);
+      $('status').textContent=msg; $('status').dataset.error='true';
     }
   }
   function renderPersonContainer(container,data) {
@@ -464,24 +487,29 @@ ${page === 'leaderboard' ? `<label>${text.periodRanking}<select id="top"><option
     container.replaceChildren(detail,historyPanel);
   }
   async function reloadPerson(container) {
-    if(!selectedPerson) { container.replaceChildren(); return; }
+    if(!selectedPerson) { panelErrors.delete('person'); container.replaceChildren(); return; }
     const ownGen=generation,ownPanel=++panelGens.person,signal=abortSlot(panelControllers,'person'),q=appliedQuery||query();
     const isCurrent=()=>ownGen===generation&&ownPanel===panelGens.person;
-    $('status').textContent=t.loading; $('status').dataset.error='false';
+    panelErrors.delete('person');
+    if(!panelErrors.size) { $('status').textContent=t.loading; $('status').dataset.error='false'; }
     try {
       const data=await api('person',withValues(q,{personId:selectedPerson,page:historyPage}),signal,isCurrent);
       if(!isCurrent()) return;
+      panelErrors.delete('person');
       renderPersonContainer(container,data);
-      $('status').textContent=t.loaded;
+      setStatusOk();
     } catch(error) {
       if(isAbortError(error) || !isCurrent()) return;
       if(error?.status===403) { failPage(error); return; }
       container.replaceChildren();
-      $('status').textContent=localizedFailure(error,t.loadFailed); $('status').dataset.error='true';
+      const msg=localizedFailure(error,t.loadFailed);
+      panelErrors.set('person',msg);
+      $('status').textContent=msg; $('status').dataset.error='true';
     }
   }
   async function load() {
     const own=++generation,signal=abortMain(),q=query(),requestedDate=$('date')?.value||'';
+    panelErrors.clear();
     appliedQuery=q; appliedDate=requestedDate;
     const isCurrent=()=>own===generation;
     $('report').replaceChildren();

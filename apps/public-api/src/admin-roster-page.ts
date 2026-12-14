@@ -253,13 +253,51 @@ export const adminRosterScript = String.raw`
     pager();
   };
   const api=async(path,opts={})=>{
+    if(opts.signal?.aborted) throw abortedError();
     const headers={...(opts.body?{'content-type':'application/json','x-csrf-token':csrf()}:opts.method==='DELETE'?{'x-csrf-token':csrf()}:{})};
-    const timeout=typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function'?AbortSignal.timeout(30000):undefined;
-    const signal=opts.signal&&timeout&&typeof AbortSignal.any==='function'?AbortSignal.any([timeout,opts.signal]):opts.signal||timeout;
-    const r=await fetch(path,{method:opts.method||'GET',credentials:'same-origin',cache:'no-store',...(signal?{signal}:{}),headers,body:opts.body?JSON.stringify(opts.body):undefined});
-    const data=await r.json().catch(()=>({}));
-    if(!r.ok){const e=new Error(data.error||'roster_error');e.status=r.status;e.data=data;throw e;}
-    return data;
+    let timer=null,timedOut=false,onAbort=null;
+    const ctrl=typeof AbortController==='function'?new AbortController():null;
+    if(ctrl){
+      timer=setTimeout(()=>{timedOut=true;ctrl.abort();},30000);
+      if(opts.signal&&typeof opts.signal.addEventListener==='function'){
+        onAbort=()=>{ctrl.abort();};
+        opts.signal.addEventListener('abort',onAbort,{once:true});
+      }
+    }
+    const signal=ctrl?.signal||opts.signal;
+    try{
+      const r=await fetch(path,{method:opts.method||'GET',credentials:'same-origin',cache:'no-store',...(signal?{signal}:{}),headers,body:opts.body?JSON.stringify(opts.body):undefined}).catch(err=>{
+        if(timedOut) throw new Error('roster_timeout');
+        if(opts.signal?.aborted) throw abortedError();
+        throw err;
+      });
+      if(timedOut) throw new Error('roster_timeout');
+      if(opts.signal?.aborted) throw abortedError();
+      const data=await r.json().catch(err=>{
+        if(timedOut) throw new Error('roster_timeout');
+        if(opts.signal?.aborted) throw abortedError();
+        if(isAbortError(err)) throw err;
+        return {};
+      });
+      if(!r.ok){const e=new Error(data.error||'roster_error');e.status=r.status;e.data=data;throw e;}
+      return data;
+    }finally{
+      if(timer!==null)clearTimeout(timer);
+      if(opts.signal&&onAbort&&typeof opts.signal.removeEventListener==='function')opts.signal.removeEventListener('abort',onAbort);
+    }
+  };
+  const abortedError=()=>{const e=new Error('Aborted');e.name='AbortError';return e;};
+  const revokeAccess=msg=>{
+    capReady=false;
+    hasGlobalScope=false;
+    ++generation;
+    if(readController){try{readController.abort();}catch{} readController=null;}
+    $('roster-region').replaceChildren();
+    $('roster-entries').replaceChildren();
+    $('roster-import-errors').hidden=true;
+    $('roster-import-errors').replaceChildren();
+    status(msg,true);
+    syncLock();
   };
   const loadCapabilities=async()=>{
     capReady=false;
@@ -329,7 +367,8 @@ export const adminRosterScript = String.raw`
           await api('/admin/api/learner-roster/'+encodeURIComponent(entry.id),{method:'DELETE'});
           status(t.deleted);
           await load();
-        }catch{
+        }catch(err){
+          if(err?.status===401||err?.status===403){revokeAccess(t.failed);return;}
           status(t.failed,true);
         }finally{
           writeLocked=false;
@@ -356,7 +395,7 @@ export const adminRosterScript = String.raw`
       status('');
     }catch(err){
       if(isAbortError(err)||own!==generation)return;
-      if(err?.status===401||err?.status===403)capReady=false;
+      if(err?.status===401||err?.status===403){revokeAccess(t.failed);return;}
       $('roster-entries').replaceChildren();
       status(t.failed,true);
     }finally{
@@ -406,6 +445,7 @@ export const adminRosterScript = String.raw`
       page=1;
       await load();
     }catch(err){
+      if(err?.status===401||err?.status===403){revokeAccess(t.importFailed);return;}
       const errList=err?.data?.errors;
       if(Array.isArray(errList)&&errList.length){
         const heading=node('strong',t.rowErrorsHeading);
