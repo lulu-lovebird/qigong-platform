@@ -9,7 +9,7 @@ import {
   type VersionedLearnerRequest
 } from './achievement-version-compat.js';
 import { isLearnerPrivacyError } from './learner-privacy-routes.js';
-import { logCheckinMetric, ownLogValue } from './log-privacy.js';
+import { classifyWorkspaceSaveConflict, logCheckinMetric } from './log-privacy.js';
 import {
   renderTelegramWorkspacePage,
   telegramWorkspacePaths,
@@ -48,27 +48,6 @@ const originAllowed = (origin: unknown, type: unknown) =>
   typeof type === 'string' &&
   type.startsWith('application/json');
 const responseObject = z.record(z.string(), z.unknown());
-const conflicts = {
-  'workspace version conflict': 'version',
-  'workspace request conflict': 'request_payload',
-  'workspace timezone unconfirmed': 'timezone_unconfirmed',
-  'workspace timezone cooldown': 'timezone_cooldown',
-  'workspace timezone window differs': 'timezone_window',
-  'invalid workspace timezone': 'timezone_invalid',
-  'workspace region unavailable': 'region_unavailable',
-  'practice date has no region assignment': 'region_assignment',
-  'checkin correction unavailable': 'correction_window',
-  'makeup deadline passed': 'makeup_deadline',
-  'invalid or duplicate practice method': 'invalid_method',
-  'invalid practice note': 'invalid_note',
-  'invalid feeling tags': 'invalid_tags'
-} as const;
-const conflictReason = (error: Error) => {
-  const message = error.message;
-  if (Object.hasOwn(conflicts, message)) return conflicts[message as keyof typeof conflicts];
-  const code = ownLogValue(error, 'code');
-  return code === '40001' ? 'serialization' : code === '23505' ? 'unique_constraint' : undefined;
-};
 
 export const registerTelegramWorkspace = (app: FastifyInstance, pool: Pool) => {
   for (const page of Object.keys(telegramWorkspacePaths) as TelegramWorkspacePage[]) {
@@ -96,7 +75,7 @@ export const registerTelegramWorkspace = (app: FastifyInstance, pool: Pool) => {
     sql: string,
     values: unknown[],
     versioned?: VersionedLearnerRequest,
-    save = false
+    onSaveCommitted?: () => void
   ) => {
     const result = await withRequestContext(
       pool,
@@ -110,13 +89,15 @@ export const registerTelegramWorkspace = (app: FastifyInstance, pool: Pool) => {
         return (await measureStatement(() => client.query<{ data: unknown }>(sql, values))).rows[0]
           ?.data;
       },
-      save
-        ? (timing) =>
+      onSaveCommitted
+        ? (timing) => {
+            if (timing.phase === 'commit' && timing.ok) onSaveCommitted();
             logCheckinMetric(app.log, {
               event: 'checkin_db_phase',
               channel: 'telegram',
               ...timing
-            })
+            });
+          }
         : undefined
     );
     return responseObject.parse(result);
@@ -125,7 +106,11 @@ export const registerTelegramWorkspace = (app: FastifyInstance, pool: Pool) => {
     error: unknown
   ):
     | { status: 403 | 503; code: string }
-    | { status: 409; code: string; reason: NonNullable<ReturnType<typeof conflictReason>> } => {
+    | {
+        status: 409;
+        code: string;
+        reason: NonNullable<ReturnType<typeof classifyWorkspaceSaveConflict>>;
+      } => {
     if (isLearnerPrivacyError(error))
       return {
         status: 403,
@@ -141,7 +126,7 @@ export const registerTelegramWorkspace = (app: FastifyInstance, pool: Pool) => {
         )
       )
         return { status: 403, code: 'workspace_access_unavailable' };
-      const reason = conflictReason(error);
+      const reason = classifyWorkspaceSaveConflict(error);
       if (reason) return { status: 409, code: 'workspace_conflict', reason };
     }
     return { status: 503, code: 'workspace_unavailable' };
@@ -225,6 +210,7 @@ export const registerTelegramWorkspace = (app: FastifyInstance, pool: Pool) => {
       return reply.code(403).send({ error: 'invalid_origin' });
     const input = telegramPracticeSaveSchema.safeParse(request.body);
     if (!input.success) return reply.code(400).send({ error: 'invalid_workspace_save' });
+    let committed = false;
     try {
       const value = input.data;
       return await execute(
@@ -241,7 +227,9 @@ export const registerTelegramWorkspace = (app: FastifyInstance, pool: Pool) => {
           value.communityNotice ?? null
         ],
         undefined,
-        true
+        () => {
+          committed = true;
+        }
       );
     } catch (error) {
       const outcome = failure(error);
@@ -250,6 +238,13 @@ export const registerTelegramWorkspace = (app: FastifyInstance, pool: Pool) => {
           event: 'checkin_save_conflict',
           channel: 'telegram',
           reason: outcome.reason
+        });
+      if (outcome.status === 503)
+        logCheckinMetric(app.log, {
+          event: 'checkin_save_failed',
+          channel: 'telegram',
+          reason: committed ? 'response_failed_after_commit' : 'transaction_unconfirmed',
+          err: error
         });
       return reply.code(outcome.status).send({ error: outcome.code });
     }

@@ -1,6 +1,11 @@
 import { localeSchema, resolveLocale } from './ui-localization.js';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import { logCheckinMetric, logWorkspaceTiming, ownLogValue } from './log-privacy.js';
+import {
+  classifyWorkspaceSaveConflict,
+  logCheckinMetric,
+  logWorkspaceTiming,
+  ownLogValue
+} from './log-privacy.js';
 import { withRequestContext, type Pool } from '@qigong/database';
 import { z } from 'zod';
 import { whatsappWorkspaceCredentialSchema } from './whatsapp-browser-session.js';
@@ -225,13 +230,32 @@ export const registerChannelWorkspace = (
                   pool,
                   'qigong_api_runtime',
                   { requestId: request.id },
-                  async (c) => {
-                    await c.query("SELECT set_config('qigong.line_receipt_mode',$1,TRUE)", [
-                      v.lineReceiptMode ?? ''
-                    ]);
-                    const sqlStarted = performance.now();
-                    const response = await c
-                      .query<{ data: unknown }>(
+                  async (c, measureStatement) => {
+                    const setupStarted = performance.now();
+                    try {
+                      await c.query("SELECT set_config('qigong.line_receipt_mode',$1,TRUE)", [
+                        v.lineReceiptMode ?? ''
+                      ]);
+                    } catch (error) {
+                      logCheckinMetric(app.log, {
+                        event: 'checkin_db_phase',
+                        channel: 'line',
+                        phase: 'channel_setup',
+                        durationMs: performance.now() - setupStarted,
+                        ok: false,
+                        error
+                      });
+                      throw error;
+                    }
+                    logCheckinMetric(app.log, {
+                      event: 'checkin_db_phase',
+                      channel: 'line',
+                      phase: 'channel_setup',
+                      durationMs: performance.now() - setupStarted,
+                      ok: true
+                    });
+                    const response = await measureStatement(() =>
+                      c.query<{ data: unknown }>(
                         'SELECT platform.community_workspace_save($1,$2,$3,$4,$5,$6,$7,$8,$9) data',
                         [
                           provider,
@@ -245,28 +269,7 @@ export const registerChannelWorkspace = (
                           v.communityNotice ?? null
                         ]
                       )
-                      .then(
-                        (response) => {
-                          // Statement completion is not transaction commit.
-                          logWorkspaceTiming(app.log, 'workspace_save_sql_completed', sqlStarted);
-                          return response;
-                        },
-                        (error: unknown) => {
-                          if (
-                            ownLogValue(error, 'code') === 'P0001' &&
-                            ownLogValue(error, 'message') ===
-                              'practice date has no region assignment'
-                          )
-                            regionConflict = error;
-                          logWorkspaceTiming(
-                            app.log,
-                            'workspace_save_sql_failed',
-                            sqlStarted,
-                            error
-                          );
-                          throw error;
-                        }
-                      );
+                    );
                     const saved = z.record(z.string(), z.unknown()).parse(response.rows[0]?.data);
                     // An old open LIFF page still sends badge-only messages: leave the Bot
                     // as owner, and hide new top-level badge data to prevent duplicate sends.
@@ -290,6 +293,14 @@ export const registerChannelWorkspace = (
                     };
                   },
                   (timing) => {
+                    if (
+                      timing.phase === 'statement' &&
+                      !timing.ok &&
+                      ownLogValue(timing.error, 'code') === 'P0001' &&
+                      ownLogValue(timing.error, 'message') ===
+                        'practice date has no region assignment'
+                    )
+                      regionConflict = timing.error;
                     logCheckinMetric(app.log, {
                       event: 'checkin_db_phase',
                       channel: 'line',
@@ -366,6 +377,14 @@ export const registerChannelWorkspace = (
           );
         } catch (e) {
           const f = fail(e);
+          if (provider === 'line' && mode === 'save' && f.status === 409)
+            logCheckinMetric(app.log, {
+              event: 'checkin_save_conflict',
+              channel: 'line',
+              reason:
+                (e instanceof Error ? classifyWorkspaceSaveConflict(e) : undefined) ??
+                'other_conflict'
+            });
           return reply.code(f.status).send({ error: f.error });
         }
       }
