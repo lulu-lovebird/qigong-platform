@@ -1304,4 +1304,103 @@ describe('admin learner roster page client behavior', () => {
     expect(delPage.fields.get('roster-import-btn')!.disabled).toBe(true);
     expect(delPage.fields.get('roster-search-btn')!.disabled).toBe(true);
   });
+
+  it('handles 401/403 on GET, POST, and DELETE immediately without awaiting hanging or failing body, before and after 30s timer', async () => {
+    vi.useFakeTimers();
+    try {
+      for (const methodKind of ['GET', 'POST', 'DELETE'] as const) {
+        for (const statusCode of [401, 403] as const) {
+          let listCalls = 0;
+          let bodyCancelled = false;
+          const makeHangingOrFailingResponse = (): Response =>
+            ({
+              ok: false,
+              status: statusCode,
+              body: {
+                cancel: async () => {
+                  bodyCancelled = true;
+                }
+              },
+              json:
+                statusCode === 401
+                  ? () => new Promise(() => {}) // hanging body
+                  : () => Promise.reject(new Error('corrupt body')) // failing body
+            }) as unknown as Response;
+
+          const page = runPage(
+            async (input) => {
+              const url =
+                typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+              if (url.includes('/capabilities')) {
+                return Response.json({ canImportRoster: true, hasGlobalScope: true, regions: [] });
+              }
+              if (methodKind === 'POST' && url.includes('/import')) {
+                return makeHangingOrFailingResponse();
+              }
+              if (methodKind === 'DELETE' && url.includes('/learner-roster/e1')) {
+                return makeHangingOrFailingResponse();
+              }
+              listCalls++;
+              if (methodKind === 'GET' && listCalls === 2) {
+                return makeHangingOrFailingResponse();
+              }
+              return Response.json({
+                total: 1,
+                entries: [
+                  {
+                    id: 'e1',
+                    name: 'Sensitive Learner',
+                    phone: '+886912345678',
+                    email: 's@example.com',
+                    className: 'C1',
+                    regionCode: null
+                  }
+                ]
+              });
+            },
+            { setTimeout, clearTimeout }
+          );
+          await vi.advanceTimersByTimeAsync(0);
+          expect(page.fields.get('roster-entries')!.textContent).toContain('Sensitive Learner');
+
+          if (methodKind === 'GET') {
+            (page.fields.get('roster-reload')!.onclick as () => void)();
+          } else if (methodKind === 'POST') {
+            page.fields.get('roster-file')!.files = [
+              { text: async () => 'name,phone,email,class\nA,0912345678,,C' }
+            ];
+            void (
+              page.fields.get('roster-upload-form')!.onsubmit as (e: {
+                preventDefault: () => void;
+              }) => Promise<void>
+            )({ preventDefault: () => {} });
+          } else {
+            const delBtn = (
+              (page.fields.get('roster-entries')!.children as Array<Record<string, unknown>>)[0]!
+                .children as Array<Record<string, unknown>>
+            ).at(-1)!;
+            void (delBtn.onclick as () => Promise<void>)();
+          }
+
+          // Immediately before 30s timeout: entries/regions cleared, error shown, controls locked, body cancelled.
+          await vi.advanceTimersByTimeAsync(0);
+          expect(bodyCancelled).toBe(true);
+          expect((page.fields.get('status')!.dataset as Record<string, string>).error).toBe('true');
+          expect(page.fields.get('roster-entries')!.children).toHaveLength(0);
+          expect(page.fields.get('roster-region')!.children).toHaveLength(0);
+          expect(page.fields.get('roster-import-btn')!.disabled).toBe(true);
+          expect(page.fields.get('roster-search-btn')!.disabled).toBe(true);
+
+          // After 30s timeout: still locked and error state preserved.
+          await vi.advanceTimersByTimeAsync(30000);
+          expect((page.fields.get('status')!.dataset as Record<string, string>).error).toBe('true');
+          expect(page.fields.get('roster-entries')!.children).toHaveLength(0);
+          expect(page.fields.get('roster-import-btn')!.disabled).toBe(true);
+          expect(page.fields.get('roster-search-btn')!.disabled).toBe(true);
+        }
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
