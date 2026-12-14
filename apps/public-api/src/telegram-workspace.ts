@@ -9,6 +9,7 @@ import {
   type VersionedLearnerRequest
 } from './achievement-version-compat.js';
 import { isLearnerPrivacyError } from './learner-privacy-routes.js';
+import { logCheckinMetric, ownLogValue } from './log-privacy.js';
 import {
   renderTelegramWorkspacePage,
   telegramWorkspacePaths,
@@ -47,6 +48,27 @@ const originAllowed = (origin: unknown, type: unknown) =>
   typeof type === 'string' &&
   type.startsWith('application/json');
 const responseObject = z.record(z.string(), z.unknown());
+const conflicts = {
+  'workspace version conflict': 'version',
+  'workspace request conflict': 'request_payload',
+  'workspace timezone unconfirmed': 'timezone_unconfirmed',
+  'workspace timezone cooldown': 'timezone_cooldown',
+  'workspace timezone window differs': 'timezone_window',
+  'invalid workspace timezone': 'timezone_invalid',
+  'workspace region unavailable': 'region_unavailable',
+  'practice date has no region assignment': 'region_assignment',
+  'checkin correction unavailable': 'correction_window',
+  'makeup deadline passed': 'makeup_deadline',
+  'invalid or duplicate practice method': 'invalid_method',
+  'invalid practice note': 'invalid_note',
+  'invalid feeling tags': 'invalid_tags'
+} as const;
+const conflictReason = (error: Error) => {
+  const message = error.message;
+  if (Object.hasOwn(conflicts, message)) return conflicts[message as keyof typeof conflicts];
+  const code = ownLogValue(error, 'code');
+  return code === '40001' ? 'serialization' : code === '23505' ? 'unique_constraint' : undefined;
+};
 
 export const registerTelegramWorkspace = (app: FastifyInstance, pool: Pool) => {
   for (const page of Object.keys(telegramWorkspacePaths) as TelegramWorkspacePage[]) {
@@ -73,23 +95,37 @@ export const registerTelegramWorkspace = (app: FastifyInstance, pool: Pool) => {
     requestId: string,
     sql: string,
     values: unknown[],
-    versioned?: VersionedLearnerRequest
+    versioned?: VersionedLearnerRequest,
+    save = false
   ) => {
     const result = await withRequestContext(
       pool,
       'qigong_api_runtime',
       { requestId },
-      async (client) => {
+      async (client, measureStatement) => {
         if (versioned) {
           const data = await readVersionedLearnerAchievements(client, versioned);
           if (data !== null) return data;
         }
-        return (await client.query<{ data: unknown }>(sql, values)).rows[0]?.data;
-      }
+        return (await measureStatement(() => client.query<{ data: unknown }>(sql, values))).rows[0]
+          ?.data;
+      },
+      save
+        ? (timing) =>
+            logCheckinMetric(app.log, {
+              event: 'checkin_db_phase',
+              channel: 'telegram',
+              ...timing
+            })
+        : undefined
     );
     return responseObject.parse(result);
   };
-  const failure = (error: unknown): { status: 403 | 409 | 503; code: string } => {
+  const failure = (
+    error: unknown
+  ):
+    | { status: 403 | 503; code: string }
+    | { status: 409; code: string; reason: NonNullable<ReturnType<typeof conflictReason>> } => {
     if (isLearnerPrivacyError(error))
       return {
         status: 403,
@@ -105,13 +141,8 @@ export const registerTelegramWorkspace = (app: FastifyInstance, pool: Pool) => {
         )
       )
         return { status: 403, code: 'workspace_access_unavailable' };
-      if (
-        /^(workspace (version conflict|request conflict|timezone unconfirmed|timezone cooldown|timezone window differs|region unavailable)|invalid workspace timezone|checkin correction unavailable|makeup deadline passed|practice date has no region assignment|invalid or duplicate practice method|invalid practice note|invalid feeling tags)$/.test(
-          error.message
-        ) ||
-        ('code' in error && (error.code === '40001' || error.code === '23505'))
-      )
-        return { status: 409, code: 'workspace_conflict' };
+      const reason = conflictReason(error);
+      if (reason) return { status: 409, code: 'workspace_conflict', reason };
     }
     return { status: 503, code: 'workspace_unavailable' };
   };
@@ -208,12 +239,18 @@ export const registerTelegramWorkspace = (app: FastifyInstance, pool: Pool) => {
           value.practiceNote ?? null,
           value.feelingTagIds ?? null,
           value.communityNotice ?? null
-        ]
+        ],
+        undefined,
+        true
       );
     } catch (error) {
       const outcome = failure(error);
-      if (outcome.status === 503)
-        app.log.error({ requestId: request.id }, 'Telegram workspace save failed');
+      if (outcome.status === 409)
+        logCheckinMetric(app.log, {
+          event: 'checkin_save_conflict',
+          channel: 'telegram',
+          reason: outcome.reason
+        });
       return reply.code(outcome.status).send({ error: outcome.code });
     }
   });

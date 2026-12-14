@@ -115,29 +115,62 @@ export const checkApiRuntimePreflight = async (pool: Pool): Promise<RuntimePrefl
   }
 };
 
+type DatabasePhase = 'acquire' | 'setup' | 'statement' | 'commit';
+type DatabaseTiming = { phase: DatabasePhase; durationMs: number } & (
+  { ok: true } | { ok: false; error: unknown }
+);
+type MeasureStatement = <Result>(run: () => Promise<Result>) => Promise<Result>;
+
 export const withRequestContext = async <Result>(
   pool: Pool,
   role: RuntimeRole,
   context: RequestSecurityContext,
-  callback: (client: PoolClient) => Promise<Result>
+  callback: (client: PoolClient, measureStatement: MeasureStatement) => Promise<Result>,
+  observe?: (timing: DatabaseTiming) => void
 ): Promise<Result> => {
   if (!Object.hasOwn(runtimeRoleSql, role)) throw new Error('unsupported runtime role');
   validateUuid('requestId', context.requestId, true);
   validateUuid('personId', context.personId);
   validateUuid('principalId', context.principalId);
 
-  const client = await pool.connect();
+  const measure = <Value>(phase: DatabasePhase, run: () => Promise<Value>): Promise<Value> => {
+    if (!observe) return run();
+    const started = performance.now();
+    const report = (outcome: { ok: true } | { ok: false; error: unknown }) => {
+      try {
+        observe({ phase, durationMs: performance.now() - started, ...outcome });
+      } catch {
+        // Diagnostic sinks cannot affect the transaction or mask its original failure.
+      }
+    };
+    return (async () => {
+      try {
+        const value = await run();
+        report({ ok: true });
+        return value;
+      } catch (error) {
+        report({ ok: false, error });
+        throw error;
+      }
+    })();
+  };
+  const client = await measure('acquire', () => pool.connect());
   let released = false;
   try {
-    await client.query('BEGIN');
-    await client.query(runtimeRoleSql[role]);
-    await client.query(`SELECT set_config('qigong.request_id', $1, TRUE)`, [context.requestId]);
-    await client.query(`SELECT set_config('qigong.person_id', $1, TRUE)`, [context.personId ?? '']);
-    await client.query(`SELECT set_config('qigong.principal_id', $1, TRUE)`, [
-      context.principalId ?? ''
-    ]);
-    const result = await callback(client);
-    await client.query('COMMIT');
+    const setup = async () => {
+      await client.query('BEGIN');
+      await client.query(runtimeRoleSql[role]);
+      await client.query(`SELECT set_config('qigong.request_id', $1, TRUE)`, [context.requestId]);
+      await client.query(`SELECT set_config('qigong.person_id', $1, TRUE)`, [
+        context.personId ?? ''
+      ]);
+      await client.query(`SELECT set_config('qigong.principal_id', $1, TRUE)`, [
+        context.principalId ?? ''
+      ]);
+    };
+    await measure('setup', setup);
+    const result = await callback(client, (run) => measure('statement', run));
+    await measure('commit', () => client.query('COMMIT'));
     return result;
   } catch (error) {
     try {

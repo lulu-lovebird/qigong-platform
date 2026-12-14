@@ -1040,12 +1040,12 @@ describe('LINE save verification timing without private data', () => {
           ])
         );
         for (const r of events) {
-          expect(r.reqId).toBe(f.traceId);
+          expect(r).not.toHaveProperty('reqId');
           expect(r.responseTime).toEqual(expect.any(Number));
           expect(Object.keys(r).sort()).toEqual(
             (r.err
-              ? ['event', 'reqId', 'responseTime', 'route', 'err']
-              : ['event', 'reqId', 'responseTime', 'route']
+              ? ['event', 'responseTime', 'route', 'err']
+              : ['event', 'responseTime', 'route']
             ).sort()
           );
         }
@@ -1066,7 +1066,13 @@ describe('LINE save verification timing without private data', () => {
     try {
       expect((await f.save()).statusCode).toBe(401);
       expect(f.query).not.toHaveBeenCalled();
-      expect(f.records.some((r) => r.event === 'line_identity_verify_failed')).toBe(true);
+      expect(f.records.find((r) => r.event === 'line_identity_verify_failed')).toEqual({
+        event: 'line_identity_verify_failed',
+        route: '/line/workspace/save',
+        responseTime: expect.any(Number),
+        err: { category: 'internal' },
+        reason: 'invalid_response'
+      });
       expect(f.records.some((r) => r.event === 'workspace_save_db_completed')).toBe(false);
       expect(JSON.stringify(f.records)).not.toContain(sentinel);
     } finally {

@@ -1,4 +1,7 @@
 import type { FastifyBaseLogger } from 'fastify';
+import { runInNewContext } from 'node:vm';
+import { linePracticeReceiptClient } from '../src/line-practice-receipt-client.js';
+import { verifyLineIdentity } from '../src/line-profile.js';
 import { describe, expect, it, vi } from 'vitest';
 import {
   classifyLogFailure,
@@ -490,6 +493,97 @@ describe('separate worker boundaries', () => {
 
 describe('workspace timing privacy', () => {
   it.each([
+    [429, '{}', 'rate_limited'],
+    [502, '{}', 'provider_unavailable'],
+    [400, '{}', 'rejected'],
+    [200, 'invalid JSON', 'invalid_response']
+  ] as const)(
+    'classifies LINE verify HTTP %s without retaining remote content',
+    async (status, body, reason) => {
+      const fetchMock = vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(new Response(body, { status, headers: { 'x-private-token': secret } }));
+      vi.stubGlobal('fetch', fetchMock);
+      try {
+        await expect(verifyLineIdentity(secret, 'synthetic-line-channel')).rejects.toMatchObject({
+          message: 'LINE ID token verification failed',
+          reason
+        });
+        expect(fetchMock).toHaveBeenCalledOnce();
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    }
+  );
+
+  it.each([true, false])(
+    'times LIFF delivery locally and never re-sends (accepted: %s)',
+    async (accepted) => {
+      const sendMessages = vi.fn(async () => {
+        if (!accepted) throw Error(secret);
+      });
+      const measures = vi.fn();
+      const clearMeasures = vi.fn();
+      const result = await (runInNewContext(
+        `${linePracticeReceiptClient('en')}
+      (async()=>[await sendLineSavedReceipt(receipt),await sendLineSavedReceipt(receipt)])()`,
+        {
+          receipt: { lineReceipt: { id: requestId, text: secret } },
+          selectedDate: '2026-12-01',
+          status: vi.fn(),
+          syncClosing: vi.fn(),
+          liff: { isInClient: () => true, sendMessages },
+          performance: { now: () => 5, measure: measures, clearMeasures }
+        }
+      ) as Promise<boolean[]>);
+      expect(result).toEqual([accepted, accepted]);
+      expect(sendMessages).toHaveBeenCalledOnce();
+      const name = accepted ? 'line_liff_receipt_completed' : 'line_liff_receipt_unconfirmed';
+      expect(clearMeasures.mock.calls).toEqual([[name]]);
+      expect(measures.mock.calls).toEqual([[name, { start: 5, end: 5 }]]);
+    }
+  );
+
+  it('does not inherit an HTTP request id or serialize private diagnostic fields', () => {
+    const { sink, records } = captureSink();
+    const logger = createPrivacyLogger(sink, routes).child({ reqId: requestId });
+    logger.info({
+      event: 'checkin_db_phase',
+      channel: 'telegram',
+      phase: 'commit',
+      ok: false,
+      responseTime: 5,
+      err: { code: '57014', detail: secret },
+      reqId: requestId,
+      rawQuery: secret
+    });
+    logWorkspaceTiming(
+      logger,
+      'line_identity_verify_failed',
+      performance.now(),
+      new Error(secret),
+      'timeout'
+    );
+    expect(records.map(([record]) => record)).toEqual([
+      {
+        event: 'checkin_db_phase',
+        channel: 'telegram',
+        phase: 'commit',
+        ok: false,
+        responseTime: 5,
+        err: { category: 'database', code: '57014' }
+      },
+      {
+        event: 'line_identity_verify_failed',
+        responseTime: expect.any(Number),
+        reason: 'timeout',
+        err: { category: 'internal' }
+      }
+    ]);
+    expect(JSON.stringify(records)).not.toContain(secret);
+    expect(JSON.stringify(records)).not.toContain(requestId);
+  });
+  it.each([
     'line_identity_verify_completed',
     'line_identity_verify_failed',
     'line_profile_refresh_completed',
@@ -506,11 +600,10 @@ describe('workspace timing privacy', () => {
       query: secret,
       parameters: [secret]
     });
-    logWorkspaceTiming(sink, event, requestId, performance.now(), error);
+    logWorkspaceTiming(sink, event, performance.now(), error);
     expect(records).toHaveLength(1);
     expect(records[0]?.[0]).toEqual({
       event,
-      reqId: requestId,
       route: '/line/workspace/save',
       responseTime: expect.any(Number),
       err: { category: 'database', code: '57014' }
@@ -518,9 +611,9 @@ describe('workspace timing privacy', () => {
     expect(JSON.stringify(records)).not.toContain(secret);
     expect(records[0]?.[1]).toBe(event);
   });
-  it('contains sink failure and drops invalid identifiers and nonfinite timing', () => {
+  it('contains sink failure and drops nonfinite timing', () => {
     const { sink, records } = captureSink();
-    logWorkspaceTiming(sink, 'workspace_save_db_failed', secret, NaN, new Error(secret));
+    logWorkspaceTiming(sink, 'workspace_save_db_failed', NaN, new Error(secret));
     expect(records[0]?.[0]).toEqual({
       event: 'workspace_save_db_failed',
       route: '/line/workspace/save',
@@ -530,7 +623,7 @@ describe('workspace timing privacy', () => {
       throw new Error(secret);
     };
     expect(() =>
-      logWorkspaceTiming(sink, 'workspace_save_db_completed', requestId, performance.now())
+      logWorkspaceTiming(sink, 'workspace_save_db_completed', performance.now())
     ).not.toThrow();
   });
 });

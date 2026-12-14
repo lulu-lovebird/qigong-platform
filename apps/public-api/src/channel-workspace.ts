@@ -1,6 +1,6 @@
 import { localeSchema, resolveLocale } from './ui-localization.js';
 import type { FastifyInstance, FastifyRequest, FastifyReply } from 'fastify';
-import { logWorkspaceTiming } from './log-privacy.js';
+import { logCheckinMetric, logWorkspaceTiming, ownLogValue } from './log-privacy.js';
 import { withRequestContext, type Pool } from '@qigong/database';
 import { z } from 'zod';
 import { whatsappWorkspaceCredentialSchema } from './whatsapp-browser-session.js';
@@ -140,18 +140,12 @@ export const registerChannelWorkspace = (
         bodyLimit: 16384,
         ...(provider === 'line' && mode === 'save'
           ? {
-              onRequest: async (request: FastifyRequest, reply: FastifyReply) => {
-                const requestId = request.id,
-                  startedAt = performance.now();
+              onRequest: async (_request: FastifyRequest, reply: FastifyReply) => {
+                const startedAt = performance.now();
                 // Observe response loss even before body parsing. Capture no body or credentials.
                 reply.raw.once('close', () => {
                   if (!reply.raw.writableFinished)
-                    logWorkspaceTiming(
-                      app.log,
-                      'workspace_save_response_interrupted',
-                      requestId,
-                      startedAt
-                    );
+                    logWorkspaceTiming(app.log, 'workspace_save_response_interrupted', startedAt);
                 });
               }
             }
@@ -225,6 +219,7 @@ export const registerChannelWorkspace = (
             const v = saveInput.parse(data);
             if (provider === 'line') {
               const dbStarted = performance.now();
+              let regionConflict: unknown;
               try {
                 const result = await withRequestContext(
                   pool,
@@ -253,19 +248,19 @@ export const registerChannelWorkspace = (
                       .then(
                         (response) => {
                           // Statement completion is not transaction commit.
-                          logWorkspaceTiming(
-                            app.log,
-                            'workspace_save_sql_completed',
-                            request.id,
-                            sqlStarted
-                          );
+                          logWorkspaceTiming(app.log, 'workspace_save_sql_completed', sqlStarted);
                           return response;
                         },
                         (error: unknown) => {
+                          if (
+                            ownLogValue(error, 'code') === 'P0001' &&
+                            ownLogValue(error, 'message') ===
+                              'practice date has no region assignment'
+                          )
+                            regionConflict = error;
                           logWorkspaceTiming(
                             app.log,
                             'workspace_save_sql_failed',
-                            request.id,
                             sqlStarted,
                             error
                           );
@@ -293,19 +288,29 @@ export const registerChannelWorkspace = (
                         messages: buildPracticeReceiptMessages(receipt.payload)
                       }
                     };
+                  },
+                  (timing) => {
+                    logCheckinMetric(app.log, {
+                      event: 'checkin_db_phase',
+                      channel: 'line',
+                      ...timing
+                    });
                   }
                 );
                 // withRequestContext has awaited COMMIT before this event can be emitted.
-                logWorkspaceTiming(app.log, 'workspace_save_db_completed', request.id, dbStarted);
+                logWorkspaceTiming(app.log, 'workspace_save_db_completed', dbStarted);
                 return result;
               } catch (error) {
-                logWorkspaceTiming(
-                  app.log,
-                  'workspace_save_db_failed',
-                  request.id,
-                  dbStarted,
-                  error
-                );
+                logWorkspaceTiming(app.log, 'workspace_save_db_failed', dbStarted, error);
+                // Do not translate pool/setup/COMMIT/rollback failures into a business conflict.
+                if (regionConflict !== undefined && error === regionConflict) {
+                  logCheckinMetric(app.log, {
+                    event: 'checkin_save_conflict',
+                    channel: 'line',
+                    reason: 'region_assignment'
+                  });
+                  return reply.code(409).send({ error: 'workspace_conflict' });
+                }
                 throw error;
               }
             }
