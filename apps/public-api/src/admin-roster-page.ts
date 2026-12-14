@@ -190,7 +190,7 @@ export const renderAdminRosterPage = (locale: AdminLocale, canManageAdmins: bool
     </section>
     <form id="roster-filter" class="filters">
       <label><input id="roster-query" maxlength="100" placeholder="${t.queryPlaceholder}"></label>
-      <button type="submit">${t.searchButton}</button>
+      <button id="roster-search-btn" type="submit">${t.searchButton}</button>
       <button id="roster-reload" type="button" class="secondary">${t.reloadButton}</button>
     </form>
     <div id="roster-entries"></div>
@@ -225,8 +225,9 @@ export const renderAdminRosterPage = (locale: AdminLocale, canManageAdmins: bool
 export const adminRosterScript = String.raw`
 (()=>{
   const $=id=>document.getElementById(id),c=rosterConfig,t=rosterUI;
-  let page=1,total=0,q='',busy=false,generation=0;
+  let page=1,total=0,q='',busy=false,readBusy=false,writeLocked=false,capReady=false,hasGlobalScope=false,generation=0,readController=null;
   const node=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
+  const isAbortError=err=>Boolean(err&&typeof err==='object'&&err.name==='AbortError');
   const status=(text,error=false)=>{$('status').textContent=text;$('status').dataset.error=String(error);};
   const csrf=()=>document.cookie.split('; ').find(x=>x.startsWith('__Host-qigong-admin-csrf='))?.split('=')[1]||'';
   const regionToCode=code=>{
@@ -237,34 +238,90 @@ export const adminRosterScript = String.raw`
     return null;
   };
   const pager=()=>{
-    $('roster-prev').disabled=busy||page<=1;
-    $('roster-next').disabled=busy||page*20>=total;
+    const disabled=writeLocked||!capReady;
+    $('roster-prev').disabled=disabled||page<=1;
+    $('roster-next').disabled=disabled||page*20>=total;
     $('roster-page').textContent=page+' / '+Math.max(1,Math.ceil(total/20));
   };
-  const lock=value=>{
-    busy=value;
-    for(const id of ['roster-import-btn','roster-template-btn','roster-reload','roster-query','roster-region','roster-country-code','roster-file'])
-      if($(id))$(id).disabled=value;
+  const syncLock=()=>{
+    const locked=writeLocked||!capReady;
+    busy=readBusy||locked;
+    for(const id of ['roster-import-btn','roster-template-btn','roster-region','roster-country-code','roster-file'])
+      if($(id))$(id).disabled=busy;
+    for(const id of ['roster-reload','roster-search-btn','roster-query'])
+      if($(id))$(id).disabled=locked;
     pager();
   };
   const api=async(path,opts={})=>{
+    if(opts.signal?.aborted) throw abortedError();
     const headers={...(opts.body?{'content-type':'application/json','x-csrf-token':csrf()}:opts.method==='DELETE'?{'x-csrf-token':csrf()}:{})};
-    const r=await fetch(path,{method:opts.method||'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(30000),headers,body:opts.body?JSON.stringify(opts.body):undefined});
-    const data=await r.json().catch(()=>({}));
-    if(!r.ok){const e=new Error(data.error||'roster_error');e.status=r.status;e.data=data;throw e;}
-    return data;
+    let timer=null,timedOut=false,onAbort=null;
+    const ctrl=typeof AbortController==='function'?new AbortController():null;
+    if(ctrl){
+      timer=setTimeout(()=>{timedOut=true;ctrl.abort();},30000);
+      if(opts.signal&&typeof opts.signal.addEventListener==='function'){
+        onAbort=()=>{ctrl.abort();};
+        opts.signal.addEventListener('abort',onAbort,{once:true});
+      }
+    }
+    const signal=ctrl?.signal||opts.signal;
+    try{
+      const r=await fetch(path,{method:opts.method||'GET',credentials:'same-origin',cache:'no-store',...(signal?{signal}:{}),headers,body:opts.body?JSON.stringify(opts.body):undefined}).catch(err=>{
+        if(timedOut) throw new Error('roster_timeout');
+        if(opts.signal?.aborted) throw abortedError();
+        throw err;
+      });
+      if(timedOut) throw new Error('roster_timeout');
+      if(opts.signal?.aborted) throw abortedError();
+      if(r.status===401||r.status===403){
+        if(r.body&&typeof r.body.cancel==='function'){try{void r.body.cancel();}catch{}}
+        const e=new Error(r.status===401?'unauthenticated':'roster_access_denied');
+        e.status=r.status;
+        throw e;
+      }
+      const data=await r.json().catch(err=>{
+        if(timedOut) throw new Error('roster_timeout');
+        if(opts.signal?.aborted) throw abortedError();
+        if(isAbortError(err)) throw err;
+        return {};
+      });
+      if(!r.ok){const e=new Error(data.error||'roster_error');e.status=r.status;e.data=data;throw e;}
+      return data;
+    }finally{
+      if(timer!==null)clearTimeout(timer);
+      if(opts.signal&&onAbort&&typeof opts.signal.removeEventListener==='function')opts.signal.removeEventListener('abort',onAbort);
+    }
+  };
+  const abortedError=()=>{const e=new Error('Aborted');e.name='AbortError';return e;};
+  const revokeAccess=msg=>{
+    capReady=false;
+    hasGlobalScope=false;
+    ++generation;
+    if(readController){try{readController.abort();}catch{} readController=null;}
+    $('roster-region').replaceChildren();
+    $('roster-entries').replaceChildren();
+    $('roster-import-errors').hidden=true;
+    $('roster-import-errors').replaceChildren();
+    status(msg,true);
+    syncLock();
   };
   const loadCapabilities=async()=>{
+    capReady=false;
+    syncLock();
     try{
       const cap=await api('/admin/api/learner-roster/capabilities');
+      if(!cap||cap.canImportRoster===false) throw new Error('roster_access_denied');
+      hasGlobalScope=Boolean(cap.hasGlobalScope);
+      const regions=Array.isArray(cap.regions)?cap.regions:[];
+      if(!hasGlobalScope&&!regions.length) throw new Error('roster_access_denied');
       const select=$('roster-region');
       select.replaceChildren();
-      if(cap.hasGlobalScope){
+      if(hasGlobalScope){
         const allOpt=node('option',t.allRegions);
         allOpt.value='';
         select.append(allOpt);
       }
-      for(const reg of cap.regions||[]){
+      for(const reg of regions){
         const label=c.locale==='en'?reg.nameEn:reg.nameZhTw;
         const opt=node('option',label+' ('+reg.code+')');
         opt.value=reg.code;
@@ -277,7 +334,18 @@ export const adminRosterScript = String.raw`
         const nextCode=regionToCode(select.value);
         if(nextCode)$('roster-country-code').value=nextCode;
       };
-    }catch{}
+      capReady=true;
+      syncLock();
+      return true;
+    }catch{
+      capReady=false;
+      hasGlobalScope=false;
+      $('roster-region').replaceChildren();
+      $('roster-entries').replaceChildren();
+      syncLock();
+      status(t.failed,true);
+      return false;
+    }
   };
   const render=data=>{
     total=data.total||0;
@@ -298,16 +366,19 @@ export const adminRosterScript = String.raw`
       del.type='button';
       del.className='secondary';
       del.onclick=async()=>{
-        if(busy||!confirm(t.confirmDelete))return;
-        lock(true);
+        if(busy||writeLocked||!capReady||!confirm(t.confirmDelete))return;
+        writeLocked=true;
+        syncLock();
         try{
           await api('/admin/api/learner-roster/'+encodeURIComponent(entry.id),{method:'DELETE'});
           status(t.deleted);
           await load();
-        }catch{
+        }catch(err){
+          if(err?.status===401||err?.status===403){revokeAccess(t.failed);return;}
           status(t.failed,true);
         }finally{
-          lock(false);
+          writeLocked=false;
+          syncLock();
         }
       };
       card.append(del);
@@ -316,18 +387,25 @@ export const adminRosterScript = String.raw`
     pager();
   };
   const load=async()=>{
+    if(!capReady)return;
     const own=++generation;
-    lock(true);
+    if(readController){try{readController.abort();}catch{}}
+    readController=typeof AbortController==='function'?new AbortController():null;
+    readBusy=true;
+    syncLock();
     status(t.loading);
     try{
-      const data=await api('/admin/api/learner-roster?'+new URLSearchParams({page:String(page),q}));
-      if(own!==generation)return;
+      const data=await api('/admin/api/learner-roster?'+new URLSearchParams({page:String(page),q}),{signal:readController?.signal});
+      if(own!==generation||!capReady)return;
       render(data);
       status('');
-    }catch{
-      if(own===generation)status(t.failed,true);
+    }catch(err){
+      if(isAbortError(err)||own!==generation)return;
+      if(err?.status===401||err?.status===403){revokeAccess(t.failed);return;}
+      $('roster-entries').replaceChildren();
+      status(t.failed,true);
     }finally{
-      if(own===generation)lock(false);
+      if(own===generation){readBusy=false;syncLock();}
     }
   };
   $('roster-template-btn').onclick=()=>{
@@ -340,17 +418,19 @@ export const adminRosterScript = String.raw`
   };
   $('roster-upload-form').onsubmit=async e=>{
     e.preventDefault();
-    if(busy)return;
+    if(busy||writeLocked||!capReady)return;
     const fileInput=$('roster-file');
     const file=fileInput.files&&fileInput.files[0];
     if(!file){status(t.noFileSelected,true);return;}
-    lock(true);
+    const regionCode=$('roster-region').value||null;
+    if(!hasGlobalScope&&!regionCode){status(t.importFailed,true);return;}
+    writeLocked=true;
+    syncLock();
     status(t.importing);
     $('roster-import-errors').hidden=true;
     $('roster-import-errors').replaceChildren();
     try{
       const csvText=await file.text();
-      const regionCode=$('roster-region').value||null;
       const defaultCountryCode=$('roster-country-code').value||'+886';
       const res=await api('/admin/api/learner-roster/import',{method:'POST',body:{csvText,regionCode,defaultCountryCode}});
       const errList=res.errors||[];
@@ -371,6 +451,7 @@ export const adminRosterScript = String.raw`
       page=1;
       await load();
     }catch(err){
+      if(err?.status===401||err?.status===403){revokeAccess(t.importFailed);return;}
       const errList=err?.data?.errors;
       if(Array.isArray(errList)&&errList.length){
         const heading=node('strong',t.rowErrorsHeading);
@@ -384,13 +465,14 @@ export const adminRosterScript = String.raw`
       }
       status(t.importFailed,true);
     }finally{
-      lock(false);
+      writeLocked=false;
+      syncLock();
     }
   };
-  $('roster-reload').onclick=()=>load();
-  $('roster-prev').onclick=()=>{if(page>1){page--;load();}};
-  $('roster-next').onclick=()=>{page++;load();};
-  $('roster-filter').onsubmit=e=>{e.preventDefault();q=$('roster-query').value.trim();page=1;load();};
-  loadCapabilities().then(load);
+  $('roster-reload').onclick=()=>{if(!writeLocked&&capReady)void load();};
+  $('roster-prev').onclick=()=>{if(!writeLocked&&capReady&&page>1){page--;void load();}};
+  $('roster-next').onclick=()=>{if(!writeLocked&&capReady){page++;void load();}};
+  $('roster-filter').onsubmit=e=>{e.preventDefault();if(writeLocked||!capReady)return;q=$('roster-query').value.trim();page=1;void load();};
+  void loadCapabilities().then(ok=>{if(ok)void load();});
 })();
 `;

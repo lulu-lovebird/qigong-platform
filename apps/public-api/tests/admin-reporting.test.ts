@@ -3,7 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { runMigrations, withRequestContext, type Pool } from '@qigong/database';
 import { buildApp } from '../src/app.js';
 import type { AdminAuthProvider } from '../src/admin-auth.js';
@@ -730,6 +730,147 @@ describeDatabase('restricted administrator reports', () => {
         ).statusCode
       ).toBe(401);
     } finally {
+      await app.close();
+    }
+  });
+
+  it('serves scoped filters view, emits de-identified per-view timing, and preserves empty-page totals and zero-data shapes', async () => {
+    const app = appFactory();
+    const logs: string[] = [];
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation((...args: unknown[]) => {
+      if (typeof args[0] === 'string') logs.push(args[0]);
+    });
+    try {
+      const filtersRegional = await app.inject({
+        method: 'GET',
+        url: '/admin/api/reports/filters?period=30d',
+        headers: cookie()
+      });
+      expect(filtersRegional.statusCode).toBe(200);
+      expect(filtersRegional.headers['cache-control']).toBe('no-store');
+      expect(filtersRegional.headers['server-timing']).toMatch(/^total;dur=\d+\.\d$/);
+      expect(filtersRegional.headers['server-timing']).not.toContain('auth');
+      expect(filtersRegional.json().regions).toEqual([{ id: regionA, name: '甲區' }]);
+
+      const filtersCountry = await app.inject({
+        method: 'GET',
+        url: '/admin/api/reports/filters?period=30d',
+        headers: cookie('country')
+      });
+      expect(filtersCountry.statusCode).toBe(200);
+      expect(filtersCountry.json().regions).toHaveLength(2);
+
+      const unauth = await app.inject({
+        method: 'GET',
+        url: '/admin/api/reports/filters'
+      });
+      expect(unauth.statusCode).toBe(401);
+      expect(unauth.headers['server-timing']).toBeUndefined();
+
+      const denied = await app.inject({
+        method: 'GET',
+        url: '/admin/api/reports/filters',
+        headers: cookie('stats-only')
+      });
+      expect(denied.statusCode).toBe(403);
+      expect(denied.headers['server-timing']).toBeUndefined();
+
+      const invalidView = await app.inject({
+        method: 'GET',
+        url: '/admin/api/reports/bogus_view?q=SensitiveName&region=' + regionA,
+        headers: cookie()
+      });
+      expect(invalidView.statusCode).toBe(400);
+      expect(invalidView.headers['server-timing']).toBeUndefined();
+
+      const zeroOverview = await app.inject({
+        method: 'GET',
+        url: '/admin/api/reports/overview?period=week&platform=line',
+        headers: cookie()
+      });
+      expect(zeroOverview.statusCode).toBe(200);
+      expect(zeroOverview.json().kpis).toEqual({
+        active_users: 0,
+        total_checkins: 0,
+        learners: 1,
+        average_daily: 0
+      });
+
+      const zeroMethods = await app.inject({
+        method: 'GET',
+        url: '/admin/api/reports/methods?period=week&platform=line',
+        headers: cookie()
+      });
+      expect(zeroMethods.statusCode).toBe(200);
+      expect(zeroMethods.json().methods).toEqual([]);
+
+      const beyondLeaderboard = await app.inject({
+        method: 'GET',
+        url: '/admin/api/reports/leaderboard?page=999',
+        headers: cookie()
+      });
+      expect(beyondLeaderboard.statusCode).toBe(200);
+      expect(beyondLeaderboard.json().rows).toEqual([]);
+      expect(beyondLeaderboard.json().total).toBe(3);
+
+      const beyondPerson = await app.inject({
+        method: 'GET',
+        url: `/admin/api/reports/person?personId=${learner}&page=999`,
+        headers: cookie()
+      });
+      expect(beyondPerson.statusCode).toBe(200);
+      expect(beyondPerson.json().history.rows).toEqual([]);
+      expect(beyondPerson.json().history.total).toBe(4);
+
+      const timingEvents = logs
+        .map((line) => {
+          try {
+            return JSON.parse(line) as Record<string, unknown>;
+          } catch {
+            return null;
+          }
+        })
+        .filter(
+          (entry): entry is Record<string, unknown> => entry?.event === 'admin_report_timing'
+        );
+      expect(timingEvents.length).toBeGreaterThanOrEqual(8);
+      for (const entry of timingEvents) {
+        expect(Object.keys(entry).sort()).toEqual([
+          'authMs',
+          'durationMs',
+          'event',
+          'hasPersonId',
+          'hasQuery',
+          'hasRegion',
+          'outcome',
+          'period',
+          'platform',
+          'reportMs',
+          'state',
+          'statusCode',
+          'view'
+        ]);
+        const serialized = JSON.stringify(entry);
+        expect(serialized).not.toContain('SensitiveName');
+        expect(serialized).not.toContain(regionA);
+        expect(serialized).not.toContain(learner);
+        expect(serialized).not.toContain(users.get('regional')!.principalId);
+      }
+      expect(
+        timingEvents.some(
+          (e) => e.view === 'unknown' && e.statusCode === 400 && e.outcome === 'invalid_query'
+        )
+      ).toBe(true);
+      expect(
+        timingEvents.some((e) => e.view === 'filters' && e.statusCode === 200 && e.outcome === 'ok')
+      ).toBe(true);
+      expect(
+        timingEvents.some(
+          (e) => e.view === 'filters' && e.statusCode === 403 && e.outcome === 'forbidden'
+        )
+      ).toBe(true);
+    } finally {
+      infoSpy.mockRestore();
       await app.close();
     }
   });

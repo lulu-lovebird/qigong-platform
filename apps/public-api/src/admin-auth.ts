@@ -334,16 +334,90 @@ export const registerAdminRoutes = (
     });
   }
 
+  type ReportTimingView =
+    'filters' | 'overview' | 'status' | 'leaderboard' | 'methods' | 'search' | 'person' | 'unknown';
+  type ReportTimingOutcome =
+    | 'ok'
+    | 'unauthenticated'
+    | 'invalid_query'
+    | 'forbidden'
+    | 'not_found'
+    | 'bad_request'
+    | 'error';
+  const roundMs = (ms: number) => Math.round(Math.max(0, ms) * 10) / 10;
+  const emitReportTiming = (record: {
+    view: ReportTimingView;
+    statusCode: 200 | 400 | 401 | 403 | 404 | 503;
+    outcome: ReportTimingOutcome;
+    durationMs: number;
+    authMs: number;
+    reportMs: number;
+    period: 'week' | 'month' | 'quarter' | 'year' | '30d' | '90d' | 'unknown';
+    state: 'checked' | 'pending' | 'none' | 'unknown';
+    platform: 'telegram' | 'line' | 'whatsapp' | 'all' | 'unknown';
+    hasRegion: boolean;
+    hasQuery: boolean;
+    hasPersonId: boolean;
+  }) => {
+    try {
+      console.info(JSON.stringify({ event: 'admin_report_timing', ...record }));
+    } catch {
+      // Timing diagnostics must never fail report responses.
+    }
+  };
+
   app.get('/admin/api/reports/:view', async (request, reply) => {
+    const startedAt = performance.now();
     void reply.header('cache-control', 'no-store');
     const principalId = await principalFor(request);
-    if (!principalId) return reply.code(401).send({ error: 'unauthenticated' });
+    const authMs = roundMs(performance.now() - startedAt);
     const params = z.object({ view: reportViewSchema }).safeParse(request.params);
+    const timingView: ReportTimingView = params.success ? params.data.view : 'unknown';
     const query = reportQuerySchema.safeParse(request.query);
-    if (!params.success || !query.success)
+    const timingMeta = query.success
+      ? {
+          period: query.data.period,
+          state: timingView === 'status' ? query.data.state : ('none' as const),
+          platform: query.data.platform ?? ('all' as const),
+          hasRegion: Boolean(query.data.region),
+          hasQuery: query.data.q.length > 0,
+          hasPersonId: Boolean(query.data.personId)
+        }
+      : {
+          period: 'unknown' as const,
+          state: 'unknown' as const,
+          platform: 'unknown' as const,
+          hasRegion: false,
+          hasQuery: false,
+          hasPersonId: false
+        };
+    if (!principalId) {
+      emitReportTiming({
+        view: timingView,
+        statusCode: 401,
+        outcome: 'unauthenticated',
+        durationMs: roundMs(performance.now() - startedAt),
+        authMs,
+        reportMs: 0,
+        ...timingMeta
+      });
+      return reply.code(401).send({ error: 'unauthenticated' });
+    }
+    if (!params.success || !query.success) {
+      emitReportTiming({
+        view: timingView,
+        statusCode: 400,
+        outcome: 'invalid_query',
+        durationMs: roundMs(performance.now() - startedAt),
+        authMs,
+        reportMs: 0,
+        ...timingMeta
+      });
       return reply.code(400).send({ error: 'invalid_report_query' });
+    }
+    const reportStartedAt = performance.now();
     try {
-      return await withRequestContext(
+      const result = await withRequestContext(
         pool,
         'qigong_api_runtime',
         { requestId: request.id, principalId },
@@ -353,9 +427,46 @@ export const registerAdminRoutes = (
             lang: query.data.lang ?? resolveAdminLocale({}, request.headers.cookie)
           })
       );
+      const reportMs = roundMs(performance.now() - reportStartedAt);
+      const durationMs = roundMs(performance.now() - startedAt);
+      void reply.header('server-timing', `total;dur=${durationMs.toFixed(1)}`);
+      emitReportTiming({
+        view: timingView,
+        statusCode: 200,
+        outcome: 'ok',
+        durationMs,
+        authMs,
+        reportMs,
+        ...timingMeta
+      });
+      return result;
     } catch (error) {
-      if (error instanceof ReportError)
+      const reportMs = roundMs(performance.now() - reportStartedAt);
+      const durationMs = roundMs(performance.now() - startedAt);
+      if (error instanceof ReportError) {
+        const statusCode = error.status === 403 ? 403 : error.status === 404 ? 404 : (400 as const);
+        const outcome: ReportTimingOutcome =
+          statusCode === 403 ? 'forbidden' : statusCode === 404 ? 'not_found' : 'bad_request';
+        emitReportTiming({
+          view: timingView,
+          statusCode,
+          outcome,
+          durationMs,
+          authMs,
+          reportMs,
+          ...timingMeta
+        });
         return reply.code(error.status).send({ error: error.message });
+      }
+      emitReportTiming({
+        view: timingView,
+        statusCode: 503,
+        outcome: 'error',
+        durationMs,
+        authMs,
+        reportMs,
+        ...timingMeta
+      });
       app.log.error({ requestId: request.id }, 'admin report unavailable');
       return reply.code(503).send({ error: 'report_unavailable' });
     }
