@@ -668,7 +668,7 @@ describe('ported administrator interface generated scripts', () => {
     );
 
     const signals: AbortSignal[] = [];
-    const abortPage = fixture('overview', '', async (input, init) => {
+    const abortPage = fixture('overview', '?date=2026-10-08', async (input, init) => {
       if (init?.signal) signals.push(init.signal);
       if (signals.length <= 3) {
         return new Promise<Response>((_resolve, reject) => {
@@ -686,5 +686,73 @@ describe('ported administrator interface generated scripts', () => {
     expect(signals.slice(0, 3).every((s) => s.aborted)).toBe(true);
     expect(abortPage.fields.get('status')!.dataset.error).toBe('false');
     expect(abortPage.fields.get('status')!.textContent).toContain('已載入');
+  });
+
+  it('prevents stale 401 redirects, clears sensitive rows on 403 even with concurrent success, and keeps local ops on submitted filters/authoritative date', async () => {
+    let resolveStale401!: (value: Response) => void;
+    let first401 = true;
+    const stale401Page = fixture('overview', '', async (input) => {
+      if (first401) {
+        first401 = false;
+        return new Promise<Response>((resolve) => {
+          resolveStale401 = resolve;
+        });
+      }
+      return mockResponse(requestUrl(input));
+    });
+    stale401Page.fields.get('period')!.value = 'year';
+    dispatch(stale401Page.fields.get('filters')!, 'submit');
+    await settle();
+    resolveStale401(Response.json({ error: 'unauthenticated' }, { status: 401 }));
+    await settle();
+    expect(stale401Page.location.assign).not.toHaveBeenCalled();
+    expect(stale401Page.fields.get('status')!.dataset.error).toBe('false');
+
+    let resolveLateSuccess!: (value: Response) => void;
+    const concurrent403Page = fixture('overview', '?date=2026-10-08', async (input) => {
+      const url = requestUrl(input);
+      if (url.includes('/status') && url.includes('state=checked')) {
+        return Response.json({ error: 'report_permission_denied' }, { status: 403 });
+      }
+      if (url.includes('/status') && url.includes('state=pending')) {
+        return new Promise<Response>((resolve) => {
+          resolveLateSuccess = resolve;
+        });
+      }
+      return mockResponse(url);
+    });
+    await settle();
+    expect(concurrent403Page.fields.get('status')!.dataset.error).toBe('true');
+    expect(concurrent403Page.fields.get('report')!.children).toHaveLength(0);
+    resolveLateSuccess(Response.json({ ...paginated, page: 1 }));
+    await settle();
+    expect(concurrent403Page.fields.get('status')!.dataset.error).toBe('true');
+    expect(concurrent403Page.fields.get('report')!.children).toHaveLength(0);
+
+    const snapshotPage = fixture('overview', '');
+    await settle();
+    const initialStatusCalls = snapshotPage.fetchMock.mock.calls
+      .slice(1, 3)
+      .map((call) => new URL(requestUrl(call[0]), 'https://checkin.baiyinqigong.org'));
+    expect(initialStatusCalls.map((u) => u.searchParams.get('date'))).toEqual([
+      overview.range.today,
+      overview.range.today
+    ]);
+    // Mutate form inputs WITHOUT submitting, then paginate checked list.
+    snapshotPage.fields.get('q')!.value = 'UnsubmittedQuery';
+    snapshotPage.fields.get('period')!.value = 'year';
+    snapshotPage.fields.get('date')!.value = '2026-01-01';
+    const nextBtn = descendants(snapshotPage.fields.get('report')!).find(
+      (el) => el.tag === 'button' && el.textContent === '下一頁'
+    )!;
+    dispatch(nextBtn, 'click');
+    await settle();
+    const pagedUrl = new URL(
+      requestUrl(snapshotPage.fetchMock.mock.calls.at(-1)![0]),
+      'https://checkin.baiyinqigong.org'
+    );
+    expect(pagedUrl.searchParams.get('q')).toBeNull();
+    expect(pagedUrl.searchParams.get('period')).toBe('week');
+    expect(pagedUrl.searchParams.get('date')).toBe(overview.range.today);
   });
 });

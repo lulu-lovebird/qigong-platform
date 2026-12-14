@@ -326,12 +326,13 @@ ${page === 'leaderboard' ? `<label>${text.periodRanking}<select id="top"><option
   let regionWanted=params.get('region') || '';
   let selectedPerson=params.get('personId');
   let currentPage=1,checkedPage=1,pendingPage=1,historyPage=1,generation=0;
-  let mainController=null;
+  let mainController=null,appliedQuery=null,appliedDate='';
   const panelControllers={checked:null,pending:null,leaderboard:null,search:null,person:null};
   const panelGens={checked:0,pending:0,leaderboard:0,search:0,person:0};
   const abortSlot=(holder,key)=>{if(holder[key]){try{holder[key].abort();}catch{}} holder[key]=typeof AbortController==='function'?new AbortController():null;return holder[key]?.signal;};
   const abortMain=()=>{if(mainController){try{mainController.abort();}catch{}} mainController=typeof AbortController==='function'?new AbortController():null;for(const key of Object.keys(panelControllers)){if(panelControllers[key]){try{panelControllers[key].abort();}catch{}} panelControllers[key]=null;}return mainController?.signal;};
   const isAbortError=error=>Boolean(error&&typeof error==='object'&&error.name==='AbortError');
+  const abortedError=()=>{const e=new Error('Aborted');e.name='AbortError';return e;};
   const node=(tag,text,cls) => { const el=document.createElement(tag); if(text!==undefined) el.textContent=String(text ?? '—'); if(cls) el.className=cls; return el; };
   const card=title => { const el=node('section',undefined,'card'); el.append(node('h2',title)); return el; };
   const personLink=row => { const a=node('a',row.display_name || t.unnamedLearner); a.href='/admin/method-analysis?lang='+locale+'&personId='+encodeURIComponent(row.id); return a; };
@@ -348,13 +349,16 @@ ${page === 'leaderboard' ? `<label>${text.periodRanking}<select id="top"><option
     previous.addEventListener('click',()=>change(data.page-1)); next.addEventListener('click',()=>change(data.page+1));
     controls.append(previous,node('span',message('pager',{page:data.page,pages:data.totalPages,total:data.total})),next); target.append(controls);
   }
-  async function api(view,query,signal) {
+  async function api(view,query,signal,isCurrent) {
     const opts={credentials:'same-origin',cache:'no-store'};
     if(signal) opts.signal=signal;
-    const response=await fetch('/admin/api/reports/'+view+'?'+query.toString(),opts).catch(error=>{if(isAbortError(error)) throw error; throw new Error(t.loadFailed);});
+    const response=await fetch('/admin/api/reports/'+view+'?'+query.toString(),opts).catch(error=>{if(isAbortError(error)) throw error; if(signal?.aborted||(isCurrent&&!isCurrent())) throw abortedError(); throw new Error(t.loadFailed);});
+    if(signal?.aborted||(isCurrent&&!isCurrent())) throw abortedError();
     if(response.status===401) { location.assign('/admin/auth/login'); throw new Error(t.loginExpired); }
-    if(!response.ok) throw new Error(response.status===403 ? t.permissionDenied : response.status===404 ? t.learnerNotFound : response.status===400 ? t.invalidFilter : t.loadFailed);
-    return response.json().catch(error=>{if(isAbortError(error)) throw error; throw new Error(t.loadFailed);});
+    if(!response.ok) { const err=new Error(response.status===403 ? t.permissionDenied : response.status===404 ? t.learnerNotFound : response.status===400 ? t.invalidFilter : t.loadFailed); err.status=response.status; throw err; }
+    const data=await response.json().catch(error=>{if(isAbortError(error)) throw error; if(signal?.aborted||(isCurrent&&!isCurrent())) throw abortedError(); throw new Error(t.loadFailed);});
+    if(signal?.aborted||(isCurrent&&!isCurrent())) throw abortedError();
+    return data;
   }
   function query() {
     const value=new URLSearchParams({lang:locale});
@@ -362,6 +366,13 @@ ${page === 'leaderboard' ? `<label>${text.periodRanking}<select id="top"><option
     return value;
   }
   const withValues=(query,values) => { const copy=new URLSearchParams(query); for(const [key,value] of Object.entries(values)) if(value) copy.set(key,String(value)); return copy; };
+  function failPage(error) {
+    ++generation;
+    abortMain();
+    $('report').replaceChildren();
+    $('status').textContent=localizedFailure(error,t.loadFailed);
+    $('status').dataset.error='true';
+  }
   function chart(rows) {
     const ns='http://www.w3.org/2000/svg'; const svg=document.createElementNS(ns,'svg'); svg.setAttribute('viewBox','0 0 900 210'); svg.setAttribute('class','chart'); svg.setAttribute('role','img'); svg.setAttribute('aria-label',t.trendAccessible);
     const actualMax=Math.max(0,...rows.map(row=>row.count)),max=Math.max(1,actualMax),width=880/Math.max(1,rows.length);
@@ -389,15 +400,18 @@ ${page === 'leaderboard' ? `<label>${text.periodRanking}<select id="top"><option
     pager(panel,data,page=>{ if(state==='checked') checkedPage=page; else pendingPage=page; void reloadStatus(panel,state); });
   }
   async function reloadStatus(panel,state) {
-    const ownGen=generation,ownPanel=++panelGens[state],signal=abortSlot(panelControllers,state),q=query(),date=$('date').value;
+    const ownGen=generation,ownPanel=++panelGens[state],signal=abortSlot(panelControllers,state),q=appliedQuery||query(),date=appliedDate;
+    const isCurrent=()=>ownGen===generation&&ownPanel===panelGens[state];
     $('status').textContent=t.loading; $('status').dataset.error='false';
     try {
-      const data=await api('status',withValues(q,{date,state,page:state==='checked'?checkedPage:pendingPage}),signal);
-      if(ownGen!==generation || ownPanel!==panelGens[state]) return;
+      const data=await api('status',withValues(q,{date,state,page:state==='checked'?checkedPage:pendingPage}),signal,isCurrent);
+      if(!isCurrent()) return;
       renderStatusPanel(panel,data,state);
       $('status').textContent=t.loaded;
     } catch(error) {
-      if(isAbortError(error) || ownGen!==generation || ownPanel!==panelGens[state]) return;
+      if(isAbortError(error) || !isCurrent()) return;
+      if(error?.status===403) { failPage(error); return; }
+      panel.replaceChildren();
       $('status').textContent=localizedFailure(error,t.loadFailed); $('status').dataset.error='true';
     }
   }
@@ -406,15 +420,18 @@ ${page === 'leaderboard' ? `<label>${text.periodRanking}<select id="top"><option
     pager(panel,data,page=>{currentPage=page; void reloadLeaderboard(panel);});
   }
   async function reloadLeaderboard(panel) {
-    const ownGen=generation,ownPanel=++panelGens.leaderboard,signal=abortSlot(panelControllers,'leaderboard'),q=query();
+    const ownGen=generation,ownPanel=++panelGens.leaderboard,signal=abortSlot(panelControllers,'leaderboard'),q=appliedQuery||query();
+    const isCurrent=()=>ownGen===generation&&ownPanel===panelGens.leaderboard;
     $('status').textContent=t.loading; $('status').dataset.error='false';
     try {
-      const data=await api('leaderboard',withValues(q,{page:currentPage}),signal);
-      if(ownGen!==generation || ownPanel!==panelGens.leaderboard) return;
+      const data=await api('leaderboard',withValues(q,{page:currentPage}),signal,isCurrent);
+      if(!isCurrent()) return;
       renderLeaderboardAll(panel,data);
       $('status').textContent=t.loaded;
     } catch(error) {
-      if(isAbortError(error) || ownGen!==generation || ownPanel!==panelGens.leaderboard) return;
+      if(isAbortError(error) || !isCurrent()) return;
+      if(error?.status===403) { failPage(error); return; }
+      panel.replaceChildren();
       $('status').textContent=localizedFailure(error,t.loadFailed); $('status').dataset.error='true';
     }
   }
@@ -424,15 +441,18 @@ ${page === 'leaderboard' ? `<label>${text.periodRanking}<select id="top"><option
     pager(panel,people,page=>{currentPage=page; void reloadSearch(panel,personContainer);});
   }
   async function reloadSearch(panel,personContainer) {
-    const ownGen=generation,ownPanel=++panelGens.search,signal=abortSlot(panelControllers,'search'),q=query();
+    const ownGen=generation,ownPanel=++panelGens.search,signal=abortSlot(panelControllers,'search'),q=appliedQuery||query();
+    const isCurrent=()=>ownGen===generation&&ownPanel===panelGens.search;
     $('status').textContent=t.loading; $('status').dataset.error='false';
     try {
-      const people=await api('search',withValues(q,{page:currentPage}),signal);
-      if(ownGen!==generation || ownPanel!==panelGens.search) return;
+      const people=await api('search',withValues(q,{page:currentPage}),signal,isCurrent);
+      if(!isCurrent()) return;
       renderSearchPanel(panel,people,personContainer);
       $('status').textContent=t.loaded;
     } catch(error) {
-      if(isAbortError(error) || ownGen!==generation || ownPanel!==panelGens.search) return;
+      if(isAbortError(error) || !isCurrent()) return;
+      if(error?.status===403) { failPage(error); return; }
+      panel.replaceChildren();
       $('status').textContent=localizedFailure(error,t.loadFailed); $('status').dataset.error='true';
     }
   }
@@ -445,36 +465,52 @@ ${page === 'leaderboard' ? `<label>${text.periodRanking}<select id="top"><option
   }
   async function reloadPerson(container) {
     if(!selectedPerson) { container.replaceChildren(); return; }
-    const ownGen=generation,ownPanel=++panelGens.person,signal=abortSlot(panelControllers,'person'),q=query();
+    const ownGen=generation,ownPanel=++panelGens.person,signal=abortSlot(panelControllers,'person'),q=appliedQuery||query();
+    const isCurrent=()=>ownGen===generation&&ownPanel===panelGens.person;
     $('status').textContent=t.loading; $('status').dataset.error='false';
     try {
-      const data=await api('person',withValues(q,{personId:selectedPerson,page:historyPage}),signal);
-      if(ownGen!==generation || ownPanel!==panelGens.person) return;
+      const data=await api('person',withValues(q,{personId:selectedPerson,page:historyPage}),signal,isCurrent);
+      if(!isCurrent()) return;
       renderPersonContainer(container,data);
       $('status').textContent=t.loaded;
     } catch(error) {
-      if(isAbortError(error) || ownGen!==generation || ownPanel!==panelGens.person) return;
+      if(isAbortError(error) || !isCurrent()) return;
+      if(error?.status===403) { failPage(error); return; }
       container.replaceChildren();
       $('status').textContent=localizedFailure(error,t.loadFailed); $('status').dataset.error='true';
     }
   }
   async function load() {
-    const own=++generation,signal=abortMain(),q=query(); $('status').textContent=t.loading; $('status').dataset.error='false';
+    const own=++generation,signal=abortMain(),q=query(),requestedDate=$('date')?.value||'';
+    appliedQuery=q; appliedDate=requestedDate;
+    const isCurrent=()=>own===generation;
+    $('report').replaceChildren();
+    $('status').textContent=t.loading; $('status').dataset.error='false';
     const root=node('div');
     try {
       if(mode==='overview') {
-        const requestedDate=$('date').value;
-        const [overview,checked,pending]=await Promise.all([
-          api('overview',q,signal),
-          api('status',withValues(q,{date:requestedDate,state:'checked',page:checkedPage}),signal),
-          api('status',withValues(q,{date:requestedDate,state:'pending',page:pendingPage}),signal)
-        ]);
-        if(own!==generation) return;
+        let overview,checked,pending;
+        if(requestedDate) {
+          [overview,checked,pending]=await Promise.all([
+            api('overview',q,signal,isCurrent),
+            api('status',withValues(q,{date:requestedDate,state:'checked',page:checkedPage}),signal,isCurrent),
+            api('status',withValues(q,{date:requestedDate,state:'pending',page:pendingPage}),signal,isCurrent)
+          ]);
+        } else {
+          overview=await api('overview',q,signal,isCurrent);
+          if(!isCurrent()) return;
+          appliedDate=overview.range.today;
+          [checked,pending]=await Promise.all([
+            api('status',withValues(q,{date:appliedDate,state:'checked',page:checkedPage}),signal,isCurrent),
+            api('status',withValues(q,{date:appliedDate,state:'pending',page:pendingPage}),signal,isCurrent)
+          ]);
+        }
+        if(!isCurrent()) return;
         applyMeta(overview);
         const kpis=node('div',undefined,'kpis');
         for(const [label,value] of [[t.checkinPersonDays,overview.kpis.total_checkins],[t.practicingLearners,overview.kpis.active_users],[t.averageDaily,overview.kpis.average_daily],[t.activeLearners,overview.kpis.learners]]) { const item=node('section',undefined,'card kpi'); item.append(node('span',label),node('strong',value)); kpis.append(item); } root.append(kpis);
         const trend=card(t.dailyTrend),details=node('details'); details.append(node('summary',t.dailyValues),table([t.date,t.checkinCount],overview.trend.map(row=>[row.date,row.count]))); trend.append(chart(overview.trend),details); root.append(trend);
-        const date=requestedDate || overview.range.today; $('date').value=date; $('date').max=overview.range.today;
+        const date=requestedDate || overview.range.today; appliedDate=date; $('date').value=date; $('date').max=overview.range.today;
         const grid=node('div',undefined,'grid');
         const checkedPanel=node('section',undefined,'card'),pendingPanel=node('section',undefined,'card');
         renderStatusPanel(checkedPanel,checked,'checked');
@@ -482,10 +518,10 @@ ${page === 'leaderboard' ? `<label>${text.periodRanking}<select id="top"><option
         grid.append(checkedPanel,pendingPanel); root.append(grid);
       } else if(mode==='leaderboard') {
         const [meta,data]=await Promise.all([
-          api('filters',q,signal),
-          api('leaderboard',withValues(q,{page:currentPage}),signal)
+          api('filters',q,signal,isCurrent),
+          api('leaderboard',withValues(q,{page:currentPage}),signal,isCurrent)
         ]);
-        if(own!==generation) return;
+        if(!isCurrent()) return;
         applyMeta(meta);
         const grid=node('div',undefined,'grid');
         for(const [title,rows,field] of [[t.periodTotals,data.top,'period_days'],[t.periodStreaks,data.streaks,'max_streak']]) { const panel=card(title); panel.append(table([t.rank,t.learner,t.days],rows.map((row,index)=>[index+1,personLink(row),row[field]]))); grid.append(panel); } root.append(grid);
@@ -494,12 +530,12 @@ ${page === 'leaderboard' ? `<label>${text.periodRanking}<select id="top"><option
         root.append(all);
       } else {
         const [meta,data,people,personData]=await Promise.all([
-          api('filters',q,signal),
-          api('methods',q,signal),
-          api('search',withValues(q,{page:currentPage}),signal),
-          selectedPerson ? api('person',withValues(q,{personId:selectedPerson,page:historyPage}),signal) : Promise.resolve(null)
+          api('filters',q,signal,isCurrent),
+          api('methods',q,signal,isCurrent),
+          api('search',withValues(q,{page:currentPage}),signal,isCurrent),
+          selectedPerson ? api('person',withValues(q,{personId:selectedPerson,page:historyPage}),signal,isCurrent) : Promise.resolve(null)
         ]);
-        if(own!==generation) return;
+        if(!isCurrent()) return;
         applyMeta(meta);
         const summary=card(t.methodDistribution); summary.append(node('p',t.selectionExplanation,'muted'),methodTable(data.methods)); root.append(summary);
         const search=node('section',undefined,'card');
@@ -508,9 +544,9 @@ ${page === 'leaderboard' ? `<label>${text.periodRanking}<select id="top"><option
         root.append(search,personContainer);
         if(personData) renderPersonContainer(personContainer,personData);
       }
-      if(own!==generation) return;
+      if(!isCurrent()) return;
       $('report').replaceChildren(root); $('status').textContent=t.loaded;
-    } catch(error) { if(isAbortError(error) || own!==generation) return; $('report').replaceChildren(); $('status').textContent=localizedFailure(error,t.loadFailed); $('status').dataset.error='true'; }
+    } catch(error) { if(isAbortError(error) || !isCurrent()) return; failPage(error); }
   }
   $('filters').addEventListener('submit',event=>{event.preventDefault(); currentPage=checkedPage=pendingPage=historyPage=1; selectedPerson=null; const url=new URL(location.href); url.search=query().toString(); if($('date')?.value) url.searchParams.set('date',$('date').value); history.replaceState(null,'',url.pathname+url.search); void load();});
   // Preserve a requested region for the initial fetch, before options arrive.

@@ -1030,9 +1030,10 @@ describe('admin learner roster page client behavior', () => {
     for (let i = 0; i < 6; i++) await setImmediate();
   };
 
-  it('starts capabilities and roster list in parallel, aborts stale reads, discards out-of-order responses, and handles errors without cancelling imports', async () => {
+  it('waits for capabilities before reading roster, blocks writes on capabilities failure, locks filters during writes, and aborts stale reads without cancelling writes', async () => {
     let resolveCap!: (r: Response) => void;
     let resolveFirstList!: (r: Response) => void;
+    let resolveImport!: (r: Response) => void;
     const signals: Array<{ url: string; signal: AbortSignal | null | undefined }> = [];
     let listCalls = 0;
     const page = runPage(async (input, init) => {
@@ -1044,7 +1045,9 @@ describe('admin learner roster page client behavior', () => {
         });
       }
       if (url.includes('/import')) {
-        return Response.json({ batchId: 'b1', importedCount: 1, totalRows: 1, errors: [] });
+        return new Promise<Response>((r) => {
+          resolveImport = r;
+        });
       }
       listCalls++;
       if (listCalls === 1) {
@@ -1070,12 +1073,14 @@ describe('admin learner roster page client behavior', () => {
       return Response.json({ error: 'roster_access_denied' }, { status: 403 });
     });
 
-    // Both capabilities and list started in parallel before capabilities resolved.
+    // List does NOT start until capabilities succeeds.
+    expect(signals.map((s) => s.url)).toEqual(['/admin/api/learner-roster/capabilities']);
+    resolveCap(Response.json({ canImportRoster: true, hasGlobalScope: true, regions: [] }));
+    await settle();
     expect(signals.map((s) => s.url)).toEqual([
       '/admin/api/learner-roster/capabilities',
       '/admin/api/learner-roster?page=1&q='
     ]);
-    resolveCap(Response.json({ canImportRoster: true, hasGlobalScope: true, regions: [] }));
 
     // Triggering a reload while first list is in-flight aborts the first read signal.
     const reload = page.fields.get('roster-reload')!.onclick as () => void;
@@ -1105,22 +1110,54 @@ describe('admin learner roster page client behavior', () => {
     expect(page.fields.get('roster-entries')!.textContent).toContain('New Learner');
     expect(page.fields.get('roster-entries')!.textContent).not.toContain('Stale Learner');
 
-    // Error / unauthorized clears entries and marks status error.
-    reload();
-    await settle();
-    expect((page.fields.get('status')!.dataset as Record<string, string>).error).toBe('true');
-    expect(page.fields.get('roster-entries')!.children).toHaveLength(0);
-
-    // Import (write) does not attach the read AbortController and is not cancelled by read aborts.
+    // Import (write) locks filters & duplicate submits and does not attach the read AbortController.
     page.fields.get('roster-file')!.files = [
       { text: async () => 'name,phone,email,class\nA,0912345678,,C' }
     ];
     const submit = page.fields.get('roster-upload-form')!.onsubmit as (e: {
       preventDefault: () => void;
     }) => Promise<void>;
-    await submit({ preventDefault: () => {} });
+    const importPromise = submit({ preventDefault: () => {} });
+    await settle();
+    expect(page.fields.get('roster-search-btn')!.disabled).toBe(true);
+    expect(page.fields.get('roster-import-btn')!.disabled).toBe(true);
+    const filterSubmit = page.fields.get('roster-filter')!.onsubmit as (e: {
+      preventDefault: () => void;
+    }) => void;
+    const callsBeforeBlockedFilter = signals.length;
+    filterSubmit({ preventDefault: () => {} });
+    expect(signals).toHaveLength(callsBeforeBlockedFilter);
+    resolveImport(Response.json({ batchId: 'b1', importedCount: 1, totalRows: 1, errors: [] }));
+    await importPromise;
+    await settle();
     const importCall = signals.find((s) => s.url.includes('/import'));
     expect(importCall).toBeDefined();
     expect(importCall!.signal?.aborted).toBe(false);
+
+    // 403 on list clears entries and marks status error + locks controls.
+    expect((page.fields.get('status')!.dataset as Record<string, string>).error).toBe('true');
+    expect(page.fields.get('roster-entries')!.children).toHaveLength(0);
+
+    // Capabilities failure never calls list and blocks writes with default region/country code.
+    const capFailCalls: string[] = [];
+    const capFailPage = runPage(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      capFailCalls.push(url);
+      return Response.json({ error: 'roster_access_denied' }, { status: 403 });
+    });
+    await settle();
+    expect(capFailCalls).toEqual(['/admin/api/learner-roster/capabilities']);
+    expect((capFailPage.fields.get('status')!.dataset as Record<string, string>).error).toBe(
+      'true'
+    );
+    expect(capFailPage.fields.get('roster-import-btn')!.disabled).toBe(true);
+    capFailPage.fields.get('roster-file')!.files = [
+      { text: async () => 'name,phone,email,class\nA,0912345678,,C' }
+    ];
+    const capFailSubmit = capFailPage.fields.get('roster-upload-form')!.onsubmit as (e: {
+      preventDefault: () => void;
+    }) => Promise<void>;
+    await capFailSubmit({ preventDefault: () => {} });
+    expect(capFailCalls).toEqual(['/admin/api/learner-roster/capabilities']);
   });
 });
