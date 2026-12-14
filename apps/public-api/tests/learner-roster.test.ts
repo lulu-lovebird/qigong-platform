@@ -1,6 +1,8 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import vm from 'node:vm';
 import Fastify from 'fastify';
 import pg from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -11,6 +13,7 @@ import {
   resolveRosterDefaultCountryCode
 } from '../src/learner-roster-csv.js';
 import { registerAdminRosterRoutes } from '../src/admin-roster-routes.js';
+import { renderAdminRosterPage } from '../src/admin-roster-page.js';
 import { renderApplicationPage } from '../src/application-page.js';
 import { registerTelegramOnboarding } from '../src/telegram-onboarding.js';
 import { registerWhatsAppOnboarding } from '../src/whatsapp-onboarding.js';
@@ -847,5 +850,277 @@ rosterPgSuite('SG/MY/HK roster partial name matching (PostgreSQL)', () => {
       { name: 'roster_names_cross_script', allowed: false },
       { name: 'try_auto_approve_from_roster', allowed: false }
     ]);
+  });
+
+  it('emits de-identified admin_roster_timing and post-auth coarse Server-Timing without leaking query or principalId', async () => {
+    const app = Fastify({ genReqId: () => randomUUID() });
+    const unauthorizedId = (
+      await db.pool.query<{ id: string }>(
+        `INSERT INTO admin.principals(oidc_issuer, oidc_subject, display_name)
+         VALUES('https://test.example', 'roster-unauthz', 'No Roster Perm') RETURNING id`
+      )
+    ).rows[0]!.id;
+    await db.pool.query(
+      `INSERT INTO admin.role_grants(principal_id, role_id, scope_type, region_id, valid_from, reason)
+       SELECT $1, id, 'region', (SELECT id FROM core.regions WHERE code = 'tw-general'), clock_timestamp() - INTERVAL '1 day', 'test no roster perm'
+       FROM admin.roles WHERE code = 'regional_viewer'`,
+      [unauthorizedId]
+    );
+    registerAdminRosterRoutes(
+      app,
+      runtimePool,
+      async (req) => {
+        const header = req.headers['x-test-principal'];
+        if (header === 'admin') return adminPrincipalId;
+        if (header === 'unauthz') return unauthorizedId;
+        return null;
+      },
+      () => true
+    );
+    const logs: string[] = [];
+    const infoSpy = vi.spyOn(console, 'info').mockImplementation((...args: unknown[]) => {
+      if (typeof args[0] === 'string') logs.push(args[0]);
+    });
+    try {
+      const unauth = await app.inject({
+        method: 'GET',
+        url: '/admin/api/learner-roster?q=SecretName'
+      });
+      expect(unauth.statusCode).toBe(401);
+      expect(unauth.headers['server-timing']).toBeUndefined();
+
+      const forbidden = await app.inject({
+        method: 'GET',
+        url: '/admin/api/learner-roster?q=SecretName',
+        headers: { 'x-test-principal': 'unauthz' }
+      });
+      expect(forbidden.statusCode).toBe(403);
+      expect(forbidden.headers['server-timing']).toBeUndefined();
+
+      const okCap = await app.inject({
+        method: 'GET',
+        url: '/admin/api/learner-roster/capabilities',
+        headers: { 'x-test-principal': 'admin' }
+      });
+      expect(okCap.statusCode).toBe(200);
+      expect(okCap.headers['server-timing']).toMatch(/^total;dur=\d+\.\d$/);
+      expect(okCap.headers['server-timing']).not.toContain('auth');
+
+      const okList = await app.inject({
+        method: 'GET',
+        url: '/admin/api/learner-roster?page=2&q=SecretName',
+        headers: { 'x-test-principal': 'admin' }
+      });
+      expect(okList.statusCode).toBe(200);
+      expect(okList.headers['server-timing']).toMatch(/^total;dur=\d+\.\d$/);
+
+      const events = logs
+        .map((line) => {
+          try {
+            return JSON.parse(line) as Record<string, unknown>;
+          } catch {
+            return null;
+          }
+        })
+        .filter((e): e is Record<string, unknown> => e?.event === 'admin_roster_timing');
+      expect(events.length).toBeGreaterThanOrEqual(4);
+      for (const entry of events) {
+        expect(Object.keys(entry).sort()).toEqual([
+          'authMs',
+          'durationMs',
+          'endpoint',
+          'event',
+          'hasQuery',
+          'outcome',
+          'pageBucket',
+          'queryMs',
+          'statusCode'
+        ]);
+        const serialized = JSON.stringify(entry);
+        expect(serialized).not.toContain('SecretName');
+        expect(serialized).not.toContain(adminPrincipalId);
+        expect(serialized).not.toContain(unauthorizedId);
+      }
+      expect(
+        events.some(
+          (e) =>
+            e.endpoint === 'list' &&
+            e.statusCode === 200 &&
+            e.hasQuery === true &&
+            e.pageBucket === '2-10'
+        )
+      ).toBe(true);
+      expect(
+        events.some(
+          (e) => e.endpoint === 'list' && e.statusCode === 403 && e.outcome === 'forbidden'
+        )
+      ).toBe(true);
+    } finally {
+      infoSpy.mockRestore();
+      await app.close();
+    }
+  });
+});
+
+describe('admin learner roster page client behavior', () => {
+  const runPage = (fetchImpl: typeof fetch) => {
+    const html = renderAdminRosterPage('zh_TW', false);
+    const fields = new Map<string, Record<string, unknown>>();
+    const makeEl = (tag = 'div'): Record<string, unknown> => {
+      let text = '';
+      const children: Array<Record<string, unknown>> = [];
+      return {
+        tag,
+        children,
+        options: children,
+        dataset: {},
+        style: {},
+        disabled: false,
+        hidden: false,
+        value: '',
+        files: [],
+        get textContent(): string {
+          return (
+            text +
+            children.map((c) => (typeof c.textContent === 'string' ? c.textContent : '')).join(' ')
+          );
+        },
+        set textContent(v: string) {
+          text = v;
+          children.length = 0;
+        },
+        append(...els: Array<Record<string, unknown>>) {
+          children.push(...els);
+        },
+        replaceChildren(...els: Array<Record<string, unknown>>) {
+          text = '';
+          children.length = 0;
+          children.push(...els);
+        },
+        addEventListener: () => {}
+      };
+    };
+    for (const m of html.matchAll(/\bid="([^"]+)"/g)) fields.set(m[1]!, makeEl());
+    const document = {
+      cookie: '__Host-qigong-admin-csrf=mock-csrf',
+      getElementById: (id: string) => fields.get(id),
+      createElement: (tag: string) => makeEl(tag)
+    };
+    const fetchMock = vi.fn<typeof fetch>(fetchImpl);
+    const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+    if (!script) throw new Error('Missing script');
+    vm.runInNewContext(
+      script,
+      {
+        document,
+        fetch: fetchMock,
+        URLSearchParams,
+        AbortController,
+        AbortSignal,
+        Blob,
+        URL,
+        location: { href: 'https://checkin.baiyinqigong.org/admin/learner-roster', search: '' },
+        confirm: () => true
+      },
+      { timeout: 1000 }
+    );
+    return { fields, fetchMock };
+  };
+  const settle = async () => {
+    for (let i = 0; i < 6; i++) await setImmediate();
+  };
+
+  it('starts capabilities and roster list in parallel, aborts stale reads, discards out-of-order responses, and handles errors without cancelling imports', async () => {
+    let resolveCap!: (r: Response) => void;
+    let resolveFirstList!: (r: Response) => void;
+    const signals: Array<{ url: string; signal: AbortSignal | null | undefined }> = [];
+    let listCalls = 0;
+    const page = runPage(async (input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      signals.push({ url, signal: init?.signal });
+      if (url.includes('/capabilities')) {
+        return new Promise<Response>((r) => {
+          resolveCap = r;
+        });
+      }
+      if (url.includes('/import')) {
+        return Response.json({ batchId: 'b1', importedCount: 1, totalRows: 1, errors: [] });
+      }
+      listCalls++;
+      if (listCalls === 1) {
+        return new Promise<Response>((r) => {
+          resolveFirstList = r;
+        });
+      }
+      if (listCalls === 2) {
+        return Response.json({
+          total: 1,
+          entries: [
+            {
+              id: 'e2',
+              name: 'New Learner',
+              phone: null,
+              email: null,
+              className: 'C1',
+              regionCode: null
+            }
+          ]
+        });
+      }
+      return Response.json({ error: 'roster_access_denied' }, { status: 403 });
+    });
+
+    // Both capabilities and list started in parallel before capabilities resolved.
+    expect(signals.map((s) => s.url)).toEqual([
+      '/admin/api/learner-roster/capabilities',
+      '/admin/api/learner-roster?page=1&q='
+    ]);
+    resolveCap(Response.json({ canImportRoster: true, hasGlobalScope: true, regions: [] }));
+
+    // Triggering a reload while first list is in-flight aborts the first read signal.
+    const reload = page.fields.get('roster-reload')!.onclick as () => void;
+    reload();
+    await settle();
+    expect(signals[1]!.signal?.aborted).toBe(true);
+    expect((page.fields.get('status')!.dataset as Record<string, string>).error).toBe('false');
+    expect(page.fields.get('roster-entries')!.textContent).toContain('New Learner');
+
+    // Out-of-order resolution of first list does not overwrite New Learner.
+    resolveFirstList(
+      Response.json({
+        total: 1,
+        entries: [
+          {
+            id: 'e1',
+            name: 'Stale Learner',
+            phone: null,
+            email: null,
+            className: 'C1',
+            regionCode: null
+          }
+        ]
+      })
+    );
+    await settle();
+    expect(page.fields.get('roster-entries')!.textContent).toContain('New Learner');
+    expect(page.fields.get('roster-entries')!.textContent).not.toContain('Stale Learner');
+
+    // Error / unauthorized clears entries and marks status error.
+    reload();
+    await settle();
+    expect((page.fields.get('status')!.dataset as Record<string, string>).error).toBe('true');
+    expect(page.fields.get('roster-entries')!.children).toHaveLength(0);
+
+    // Import (write) does not attach the read AbortController and is not cancelled by read aborts.
+    page.fields.get('roster-file')!.files = [
+      { text: async () => 'name,phone,email,class\nA,0912345678,,C' }
+    ];
+    const submit = page.fields.get('roster-upload-form')!.onsubmit as (e: {
+      preventDefault: () => void;
+    }) => Promise<void>;
+    await submit({ preventDefault: () => {} });
+    const importCall = signals.find((s) => s.url.includes('/import'));
+    expect(importCall).toBeDefined();
+    expect(importCall!.signal?.aborted).toBe(false);
   });
 });

@@ -225,8 +225,9 @@ export const renderAdminRosterPage = (locale: AdminLocale, canManageAdmins: bool
 export const adminRosterScript = String.raw`
 (()=>{
   const $=id=>document.getElementById(id),c=rosterConfig,t=rosterUI;
-  let page=1,total=0,q='',busy=false,generation=0;
+  let page=1,total=0,q='',busy=false,generation=0,readController=null;
   const node=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
+  const isAbortError=err=>Boolean(err&&typeof err==='object'&&err.name==='AbortError');
   const status=(text,error=false)=>{$('status').textContent=text;$('status').dataset.error=String(error);};
   const csrf=()=>document.cookie.split('; ').find(x=>x.startsWith('__Host-qigong-admin-csrf='))?.split('=')[1]||'';
   const regionToCode=code=>{
@@ -249,7 +250,9 @@ export const adminRosterScript = String.raw`
   };
   const api=async(path,opts={})=>{
     const headers={...(opts.body?{'content-type':'application/json','x-csrf-token':csrf()}:opts.method==='DELETE'?{'x-csrf-token':csrf()}:{})};
-    const r=await fetch(path,{method:opts.method||'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(30000),headers,body:opts.body?JSON.stringify(opts.body):undefined});
+    const timeout=typeof AbortSignal!=='undefined'&&typeof AbortSignal.timeout==='function'?AbortSignal.timeout(30000):undefined;
+    const signal=opts.signal&&timeout&&typeof AbortSignal.any==='function'?AbortSignal.any([timeout,opts.signal]):opts.signal||timeout;
+    const r=await fetch(path,{method:opts.method||'GET',credentials:'same-origin',cache:'no-store',...(signal?{signal}:{}),headers,body:opts.body?JSON.stringify(opts.body):undefined});
     const data=await r.json().catch(()=>({}));
     if(!r.ok){const e=new Error(data.error||'roster_error');e.status=r.status;e.data=data;throw e;}
     return data;
@@ -317,15 +320,19 @@ export const adminRosterScript = String.raw`
   };
   const load=async()=>{
     const own=++generation;
+    if(readController){try{readController.abort();}catch{}}
+    readController=typeof AbortController==='function'?new AbortController():null;
     lock(true);
     status(t.loading);
     try{
-      const data=await api('/admin/api/learner-roster?'+new URLSearchParams({page:String(page),q}));
+      const data=await api('/admin/api/learner-roster?'+new URLSearchParams({page:String(page),q}),{signal:readController?.signal});
       if(own!==generation)return;
       render(data);
       status('');
-    }catch{
-      if(own===generation)status(t.failed,true);
+    }catch(err){
+      if(isAbortError(err)||own!==generation)return;
+      $('roster-entries').replaceChildren();
+      status(t.failed,true);
     }finally{
       if(own===generation)lock(false);
     }
@@ -391,6 +398,6 @@ export const adminRosterScript = String.raw`
   $('roster-prev').onclick=()=>{if(page>1){page--;load();}};
   $('roster-next').onclick=()=>{page++;load();};
   $('roster-filter').onsubmit=e=>{e.preventDefault();q=$('roster-query').value.trim();page=1;load();};
-  loadCapabilities().then(load);
+  void Promise.all([loadCapabilities(),load()]);
 })();
 `;
