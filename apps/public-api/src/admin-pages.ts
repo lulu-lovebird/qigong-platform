@@ -6,11 +6,21 @@ export const renderReviewPage = (locale: AdminLocale = 'zh_TW', canManageAdmins 
   return renderAdminShell(
     'review',
     `  <p id="status" role="status" aria-live="polite">${text.loading}</p>
-  <div class="batch">
+  <div class="actions">
+    <button type="button" id="show-pending" aria-pressed="true">${text.reviewPending}</button>
+    <button type="button" id="show-rejected" aria-pressed="false">${text.reviewRejected}</button>
+  </div>
+  <form id="review-search" class="actions" autocomplete="off">
+    <input id="review-query" type="search" maxlength="254" placeholder="${text.reviewQuery}" aria-label="${text.reviewQuery}">
+    <button type="submit">${text.reviewSearch}</button>
+  </form>
+  <div id="review-batch"><div class="batch">
     <label><input id="select-all" type="checkbox"> ${text.selectAll}</label>
     <button id="approve-selected" type="button" disabled>${text.approveSelected.replace('{count}', '0')}</button>
-  </div>
+  </div></div>
   <main id="applications"></main>
+  <div class="actions"><button type="button" id="review-prev">${text.previous}</button>
+  <span id="review-page"></span><button type="button" id="review-next">${text.next}</button></div>
 `,
     `
     ${adminLocaleScript(locale)}
@@ -18,7 +28,19 @@ export const renderReviewPage = (locale: AdminLocale = 'zh_TW', canManageAdmins 
     const status = document.getElementById('status');
     const selectAll = document.getElementById('select-all');
     const approveSelected = document.getElementById('approve-selected');
-    const selections = new Map();
+    const selections = new Map(), revisions = new Map();
+    let rejected=false,page=1,query='',loading=false,writing=false;
+    const el=id=>document.getElementById(id);
+    function navigate(showRejected,number,search){
+      if(loading||writing)return;
+      rejected=showRejected;page=number;query=search;
+      return load().catch(error=>{status.textContent=localizedFailure(error,t.applicationsFailed);});
+    }
+    el('show-pending').addEventListener('click',()=>navigate(false,1,query));
+    el('show-rejected').addEventListener('click',()=>navigate(true,1,query));
+    el('review-search').addEventListener('submit',event=>{event.preventDefault();return navigate(rejected,1,el('review-query').value.trim());});
+    el('review-prev').addEventListener('click',()=>navigate(rejected,Math.max(1,page-1),query));
+    el('review-next').addEventListener('click',()=>navigate(rejected,page+1,query));
     const csrf = () => document.cookie.split('; ').find(part => part.startsWith('__Host-qigong-admin-csrf='))?.split('=')[1];
     function updateSelection() {
       const checked = [...selections.values()].filter(box => box.checked).length;
@@ -34,13 +56,13 @@ export const renderReviewPage = (locale: AdminLocale = 'zh_TW', canManageAdmins 
     });
     approveSelected.addEventListener('click', async () => {
       const ids = [...selections].filter(([, box]) => box.checked).map(([id]) => id);
-      if (!ids.length || !confirm(message('batchConfirm',{count:ids.length}))) return;
-      approveSelected.disabled = true;
+      if (loading||writing||rejected||!ids.length || !confirm(message('batchConfirm',{count:ids.length}))) return;
+      writing=true; approveSelected.disabled = true;
       status.textContent = t.batchProcessing;
       try {
         const response = await fetch('/admin/api/applications/batch-approve', {
           method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-csrf-token': csrf() || '' },
-          body: JSON.stringify({ ids })
+          body: JSON.stringify({ ids, revisions:Object.fromEntries(ids.map(id=>[id,revisions.get(id)])) })
         }).catch(()=>{throw new Error(t.batchFailed);});
         if (response.status === 401) { if (!globalThis.__qigongLoginRedirect) { globalThis.__qigongLoginRedirect = true; location.assign('/admin/auth/login'); } return; }
         if (!response.ok) throw new Error(t.batchFailed);
@@ -50,16 +72,25 @@ export const renderReviewPage = (locale: AdminLocale = 'zh_TW', canManageAdmins 
         const failed = results.filter(item => item.status !== 'approved');
         status.textContent = message('batchResult',{approved,failed:failed.length}) +
           (failed.length ? t.failedIds + failed.map(item => item.id + (locale === 'en' ? ' (' : '（') + (item.status === 'conflict' ? t.reviewConflict : t.unavailable) + (locale === 'en' ? ')' : '）')).join(t.listSeparator) : '');
-      } catch (error) { status.textContent = localizedFailure(error,t.batchFailed); updateSelection(); }
+      } catch (error) { status.textContent = localizedFailure(error,t.batchFailed); updateSelection(); } finally { writing=false; }
     });
     async function load() {
-      const response = await fetch('/admin/api/applications?lang='+locale, { credentials: 'same-origin', cache: 'no-store' }).catch(()=>{throw new Error(t.applicationsFailed);});
+      loading=true;
+      try {
+      list.replaceChildren(); selections.clear(); revisions.clear();updateSelection();
+      el('review-batch').hidden=rejected;
+      for(const [id,active] of [['show-pending',!rejected],['show-rejected',rejected]]){
+        el(id).setAttribute('aria-pressed',String(active));el(id).disabled=active;
+      }
+      el('review-prev').disabled=page===1;el('review-next').disabled=true;
+      el('review-page').textContent=message('reviewPage',{page});status.textContent=t.loading;
+      const path='/admin/api/applications?lang='+locale+'&status='+(rejected?'rejected':'pending')+'&page='+page;
+      const response = await fetch(path, { credentials: 'same-origin', cache: 'no-store',...(query?{method:'POST',headers:{'content-type':'application/json','x-csrf-token':csrf()||''},body:JSON.stringify({query})}:{}) }).catch(()=>{throw new Error(t.applicationsFailed);});
       if (response.status === 401) { if (!globalThis.__qigongLoginRedirect) { globalThis.__qigongLoginRedirect = true; location.assign('/admin/auth/login'); } return; }
       if (!response.ok) throw new Error(t.applicationsFailed);
-      const { applications } = await response.json().catch(()=>{throw new Error(t.applicationsFailed);});
-      list.replaceChildren();
-      selections.clear();
-      status.textContent = applications.length ? message('pendingCount',{count:applications.length}) : t.noApplications;
+      const { applications,hasNext } = await response.json().catch(()=>{throw new Error(t.applicationsFailed);});
+      el('review-next').disabled=!hasNext;
+      status.textContent = applications.length ? message(rejected?'rejectedCount':'pendingCount',{count:applications.length}) : (rejected?t.noRejected:t.noApplications);
       for (const application of applications) {
         const card = document.createElement('article');
         const select = document.createElement('input');
@@ -67,7 +98,7 @@ export const renderReviewPage = (locale: AdminLocale = 'zh_TW', canManageAdmins 
         select.className = 'select-application';
         select.setAttribute('aria-label', message('selectApplication',{name:application.learner_name || application.display_name || t.application}));
         select.addEventListener('change', updateSelection);
-        selections.set(application.id, select);
+        if(!rejected){selections.set(application.id, select);revisions.set(application.id,application.revision);}
         const title = document.createElement('h2');
         title.textContent = application.display_name || t.noName;
         const meta = document.createElement('p');
@@ -88,26 +119,39 @@ export const renderReviewPage = (locale: AdminLocale = 'zh_TW', canManageAdmins 
         reject.type = 'button';
         reject.className = 'reject';
         reject.textContent = t.reject;
+        if(rejected){
+          const details=document.createElement('p');
+          details.textContent=message('rejectedDetails',{date:new Date(application.decided_at).toLocaleString(locale.replace('_','-')),reason:application.rejection_reason||t.notProvided});
+          approve.textContent=t.approveNow;reject.textContent=t.reopen;reject.className='';
+          reason.placeholder=t.changeReason;reason.setAttribute('aria-label',t.changeReason);
+          card.append(title,meta,identity,details,actions);
+        }else card.append(select,title,meta,identity,actions);
         async function decide(decision) {
+          if(loading||writing||(rejected?application.status!=='rejected':!selections.has(application.id)))return;
+          if(rejected){
+            if(!reason.value.trim()){status.textContent=t.changeRequired;reason.focus();return;}
+            if(!confirm(message(decision==='pending'?'confirmReopen':'confirmDirect',{name:application.learner_name||application.display_name||t.noName})))return;
+          }
           if (decision === 'rejected' && !reason.value.trim()) { status.textContent = t.reasonRequired; reason.focus(); return; }
-          approve.disabled = reject.disabled = true;
+          writing=true;approve.disabled = reject.disabled = true;
           try {
-            const response = await fetch('/admin/api/applications/' + encodeURIComponent(application.id) + '/decision', {
+            const response = await fetch('/admin/api/applications/' + encodeURIComponent(application.id) + (rejected?'/reconsider':'/decision'), {
               method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-csrf-token': csrf() || '' },
-              body: JSON.stringify({ decision, ...(decision === 'rejected' ? { reason: reason.value.trim() } : {}) })
+              body: JSON.stringify({ decision,revision:application.revision, ...(rejected||decision === 'rejected' ? { reason: reason.value.trim() } : {}) })
             }).catch(()=>{throw new Error(t.decisionFailed);});
             if (response.status === 401) { if (!globalThis.__qigongLoginRedirect) { globalThis.__qigongLoginRedirect = true; location.assign('/admin/auth/login'); } return; }
-            if (!response.ok) throw new Error(response.status === 409 ? t.decisionConflict : t.decisionFailed);
+            if (!response.ok) throw new Error(response.status === 409 ? (rejected?t.reconsiderConflict:t.decisionConflict) : t.decisionFailed);
             await load();
-          } catch (error) { status.textContent = localizedFailure(error,t.decisionFailed); approve.disabled = reject.disabled = false; }
+            if(rejected)status.textContent=t.changed+' '+status.textContent;
+          } catch (error) { status.textContent = localizedFailure(error,t.decisionFailed); approve.disabled = reject.disabled = false; } finally {writing=false;}
         }
         approve.addEventListener('click', () => decide('approved'));
-        reject.addEventListener('click', () => decide('rejected'));
-        actions.append(approve, reason, reject);
-        card.append(select, title, meta, identity, actions);
+        reject.addEventListener('click', () => decide(rejected?'pending':'rejected'));
+        if(rejected)actions.append(reason,reject,approve);else actions.append(approve, reason, reject);
         list.append(card);
       }
       updateSelection();
+      } finally {loading=false;}
     }
     load().catch(error => { status.textContent = localizedFailure(error,t.applicationsFailed); });
 `,

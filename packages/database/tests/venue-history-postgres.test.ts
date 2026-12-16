@@ -159,10 +159,10 @@ suite('isolated PG16/17 history: full migration chain + real nonowner RLS', () =
     ).toBe(0);
     const migrations = resolve(repo, 'migrations');
     const files = (await readdir(migrations)).filter((name) => /^\d{4}_.*\.sql$/.test(name)).sort();
-    expect(files).toHaveLength(96);
+    expect(files).toHaveLength(97);
     const result = await runMigrations(owner, migrations, 'synthetic-history-only');
     expect(result.applied).toEqual(files);
-    expect(result.currentVersion).toBe('0096_guishou_all_learners.sql');
+    expect(result.currentVersion).toBe('0097_reconsider_learner_applications.sql');
     expect((await runMigrations(owner, migrations)).applied).toEqual([]);
     expect((await owner.query('SELECT 1 FROM core.field_attendance')).rowCount).toBe(0);
     expect((await owner.query('SELECT 1 FROM platform.venue_history_context')).rowCount).toBe(0);

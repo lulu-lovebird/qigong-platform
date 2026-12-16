@@ -55,7 +55,7 @@ describeWithDatabase('repository migrations', () => {
     const status = await getMigrationStatus(
       pool,
       '0001_platform_baseline.sql',
-      '0096_guishou_all_learners.sql'
+      '0097_reconsider_learner_applications.sql'
     );
 
     expect(first.applied).toEqual([
@@ -154,13 +154,14 @@ describeWithDatabase('repository migrations', () => {
       '0093_sg_my_hk_roster_partial_match.sql',
       '0094_sg_my_hk_cross_script_email_phone_match.sql',
       '0095_guishou_daily_digest.sql',
-      '0096_guishou_all_learners.sql'
+      '0096_guishou_all_learners.sql',
+      '0097_reconsider_learner_applications.sql'
     ]);
     expect(second.applied).toEqual([]);
     expect(status).toEqual({
-      currentVersion: '0096_guishou_all_learners.sql',
+      currentVersion: '0097_reconsider_learner_applications.sql',
       minimumVersion: '0001_platform_baseline.sql',
-      maximumVersion: '0096_guishou_all_learners.sql',
+      maximumVersion: '0097_reconsider_learner_applications.sql',
       ready: true
     });
     const optionalLocaleContract = await pool.query<{
@@ -276,7 +277,8 @@ describeWithDatabase('repository migrations', () => {
         '0093_sg_my_hk_roster_partial_match.sql',
         '0094_sg_my_hk_cross_script_email_phone_match.sql',
         '0095_guishou_daily_digest.sql',
-        '0096_guishou_all_learners.sql'
+        '0096_guishou_all_learners.sql',
+        '0097_reconsider_learner_applications.sql'
       ]);
       expect((await runMigrations(pool, currentMigrationsDirectory)).applied).toEqual([]);
       expect((await pool.query('SELECT * FROM identity.people ORDER BY id')).rows).toEqual(
@@ -306,7 +308,7 @@ describeWithDatabase('repository migrations', () => {
         await getMigrationStatus(
           pool,
           '0001_platform_baseline.sql',
-          '0096_guishou_all_learners.sql'
+          '0097_reconsider_learner_applications.sql'
         )
       ).toMatchObject({ ready: true });
       expect(

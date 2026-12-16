@@ -13,7 +13,7 @@ const venueFiles = [
 describe('unpublished venue renumber integration (static, not deployment evidence)', () => {
   it('keeps one artifact per number, including the published invitation migration', () => {
     const files = readdirSync(directory).filter((file) => /^\d{4}_[a-z0-9_]+\.sql$/.test(file));
-    expect(files).toHaveLength(96);
+    expect(files).toHaveLength(97);
     expect(new Set(files.map((file) => file.slice(0, 4))).size).toBe(files.length);
     expect(files.sort().slice(46, 51)).toEqual(['0047_channel_invitations.sql', ...venueFiles]);
     expect(files.slice(51)).toEqual([
@@ -61,7 +61,8 @@ describe('unpublished venue renumber integration (static, not deployment evidenc
       '0093_sg_my_hk_roster_partial_match.sql',
       '0094_sg_my_hk_cross_script_email_phone_match.sql',
       '0095_guishou_daily_digest.sql',
-      '0096_guishou_all_learners.sql'
+      '0096_guishou_all_learners.sql',
+      '0097_reconsider_learner_applications.sql'
     ]);
   });
 

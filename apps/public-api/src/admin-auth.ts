@@ -518,13 +518,36 @@ export const registerAdminRoutes = (
     }
   });
 
-  app.get('/admin/api/applications', async (request, reply) => {
+  const reviewFilter = z
+    .object({
+      lang: localeSchema.optional(),
+      status: z.enum(['pending', 'rejected']).default('pending'),
+      page: z.coerce.number().int().min(1).max(100000).default(1)
+    })
+    .strict();
+  const reviewCsrf = (request: FastifyRequest) => {
+    const csrf = request.headers['x-csrf-token'];
+    const expected = cookies(request)[csrfCookie];
+    return (
+      typeof csrf === 'string' && !!expected && timingSafeEqual(sha256(csrf), sha256(expected))
+    );
+  };
+  // Keep names, email addresses and phone numbers out of request URLs and access logs.
+  const listApplications = async (request: FastifyRequest, reply: FastifyReply) => {
     const principalId = await principalFor(request);
     if (!principalId) return reply.code(401).send({ error: 'unauthenticated' });
     void reply.header('cache-control', 'no-store');
-    const language = z.object({ lang: localeSchema.optional() }).strict().safeParse(request.query);
-    if (!language.success) return reply.code(400).send({ error: 'invalid_language' });
-    const locale = language.data.lang ?? resolveAdminLocale({}, request.headers.cookie);
+    if (request.method === 'POST' && !reviewCsrf(request))
+      return reply.code(403).send({ error: 'invalid_csrf' });
+    const filter = reviewFilter.safeParse(request.query);
+    const search = z
+      .object({ query: z.string().trim().max(254) })
+      .strict()
+      .safeParse(request.method === 'POST' ? request.body : { query: '' });
+    if (!filter.success || !search.success)
+      return reply.code(400).send({ error: 'invalid_filter' });
+    const { status, page, lang } = filter.data;
+    const locale = lang ?? resolveAdminLocale({}, request.headers.cookie);
     const result = await withRequestContext(
       pool,
       'qigong_api_runtime',
@@ -532,30 +555,85 @@ export const registerAdminRoutes = (
       (client) =>
         client.query(
           `SELECT application.id, application.platform, application.display_name, application.learner_name,
-                  application.website_email, application.phone_e164, application.requested_region_id,
-                  region.${adminNameColumn(locale)} AS region_name, application.status, application.created_at
-           FROM identity.onboarding_applications application
-           LEFT JOIN core.regions region ON region.id = application.requested_region_id
-           WHERE application.status = 'pending' AND application.learner_name IS NOT NULL
-             AND application.website_email IS NOT NULL AND application.phone_e164 IS NOT NULL
-           ORDER BY application.created_at, application.id LIMIT 100`
+             application.website_email, application.phone_e164, application.requested_region_id,
+             region.${adminNameColumn(locale)} AS region_name, application.status, application.created_at,
+             application.decided_at, application.rejection_reason, extract(epoch from application.updated_at)::text AS revision
+        FROM identity.onboarding_applications application
+        LEFT JOIN core.regions region ON region.id=application.requested_region_id
+       WHERE application.status=$1 AND ($1='rejected' OR (application.learner_name IS NOT NULL
+         AND application.website_email IS NOT NULL AND application.phone_e164 IS NOT NULL))
+         AND ($2='' OR strpos(lower(application.learner_name),lower($2))>0
+           OR strpos(lower(application.display_name),lower($2))>0
+           OR strpos(lower(application.website_email),lower($2))>0 OR strpos(application.phone_e164,$2)>0)
+       ORDER BY application.decided_at DESC,application.created_at,application.id LIMIT 101 OFFSET $3`,
+          [status, search.data.query, (page - 1) * 100]
         )
     );
-    return { applications: result.rows };
+    return { applications: result.rows.slice(0, 100), hasNext: result.rows.length > 100 };
+  };
+  app.get('/admin/api/applications', listApplications);
+  app.post('/admin/api/applications', listApplications);
+
+  const revision = z.string().regex(/^\d{1,15}\.\d{6}$/);
+  app.post('/admin/api/applications/:id/reconsider', async (request, reply) => {
+    void reply.header('cache-control', 'no-store');
+    const principalId = await principalFor(request);
+    if (!principalId) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!reviewCsrf(request)) return reply.code(403).send({ error: 'invalid_csrf' });
+    const params = z.object({ id: z.uuid() }).safeParse(request.params);
+    const body = z
+      .object({
+        decision: z.enum(['approved', 'pending']),
+        reason: z.string().trim().min(1).max(1000),
+        revision
+      })
+      .strict()
+      .safeParse(request.body);
+    if (!params.success || !body.success)
+      return reply.code(400).send({ error: 'invalid_decision' });
+    try {
+      await withRequestContext(
+        pool,
+        'qigong_api_runtime',
+        { requestId: request.id, principalId },
+        (client) =>
+          client.query('SELECT identity.reconsider_application($1,$2,$3,$4)', [
+            params.data.id,
+            body.data.revision,
+            body.data.decision,
+            body.data.reason
+          ])
+      );
+      return { status: body.data.decision };
+    } catch (error) {
+      if (
+        validReviewConflict(error) ||
+        (error instanceof Error &&
+          'code' in error &&
+          ['42501', '23505', '40001'].includes(String(error.code)))
+      )
+        return reply.code(409).send({ error: 'application_review_rejected' });
+      app.log.warn({ requestId: request.id }, 'application reconsideration unavailable');
+      return reply.code(503).send({ error: 'application_review_unavailable' });
+    }
   });
 
   const decisionSchema = z.object({
     decision: z.enum(['approved', 'rejected']),
+    revision: revision.optional(),
     reason: z.string().trim().min(1).max(1000).optional()
   });
   const validReviewConflict = (error: unknown) =>
     error instanceof Error &&
-    /^(application is not pending|onboarding review permission denied|rejection reason required|region and display name required for approval|invalid review decision|application identity details required before approval)$/.test(
+    /^(application reconsideration conflict|application is not pending|onboarding review permission denied|rejection reason required|region and display name required for approval|invalid review decision|application identity details required before approval)$/.test(
       error.message
     );
 
   const batchSchema = z
-    .object({ ids: z.array(z.uuid()).min(1).max(100) })
+    .object({
+      ids: z.array(z.uuid()).min(1).max(100),
+      revisions: z.record(z.uuid(), revision).optional()
+    })
     .refine(({ ids }) => new Set(ids).size === ids.length, 'duplicate application IDs');
   app.post('/admin/api/applications/batch-approve', async (request, reply) => {
     const principalId = await principalFor(request);
@@ -580,11 +658,16 @@ export const registerAdminRoutes = (
           'qigong_api_runtime',
           { requestId: request.id, principalId },
           (client) =>
-            client.query('SELECT identity.decide_application($1, $2, $3)', [id, 'approved', null])
+            client.query('SELECT identity.review_pending_application($1,$2,$3,$4)', [
+              id,
+              parsed.data.revisions?.[id] ?? null,
+              'approved',
+              null
+            ])
         );
         results.push({ id, status: 'approved' });
       } catch (error) {
-        app.log.warn({ err: error, applicationId: id }, 'batch application review rejected');
+        app.log.warn({ requestId: request.id }, 'batch application review rejected');
         results.push({ id, status: validReviewConflict(error) ? 'conflict' : 'unavailable' });
       }
     }
@@ -619,13 +702,18 @@ export const registerAdminRoutes = (
         { requestId: request.id, principalId },
         (client) =>
           client.query<{ person_id: string | null }>(
-            'SELECT identity.decide_application($1, $2, $3) AS person_id',
-            [params.data.id, parsed.data.decision, parsed.data.reason ?? null]
+            'SELECT identity.review_pending_application($1,$2,$3,$4) AS person_id',
+            [
+              params.data.id,
+              parsed.data.revision ?? null,
+              parsed.data.decision,
+              parsed.data.reason ?? null
+            ]
           )
       );
       return { status: parsed.data.decision, personId: result.rows[0]?.person_id ?? null };
     } catch (error) {
-      app.log.warn({ err: error }, 'application review rejected');
+      app.log.warn({ requestId: request.id }, 'application review rejected');
       if (validReviewConflict(error)) {
         return reply.code(409).send({ error: 'application_review_rejected' });
       }

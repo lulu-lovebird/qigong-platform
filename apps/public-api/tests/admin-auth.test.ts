@@ -126,7 +126,7 @@ describeWithDatabase('Authgear administrator HTTP boundary', () => {
     const page = await app.inject({ method: 'GET', url: '/admin/', headers: { cookie: values } });
     expect(page.statusCode).toBe(200);
     expect(page.headers['cache-control']).toBe('no-store');
-    expect(page.body).toContain('待審核學員');
+    expect(page.body).toContain('學員申請管理');
     const list = await app.inject({
       method: 'GET',
       url: '/admin/api/applications',
@@ -283,6 +283,123 @@ describeWithDatabase('Authgear administrator HTTP boundary', () => {
     ).toEqual(
       [firstId, secondId].sort().map((application_id) => ({ application_id, status: 'pending' }))
     );
+    await app.close();
+  });
+  it('scopes rejected searches and safely reopens, re-rejects or approves one decision round', async () => {
+    const app = buildApp({ pool: runtimePool, adminAuth: provider, logger: false });
+    const login = await app.inject({ method: 'GET', url: '/admin/auth/login' });
+    const state = new URL(login.headers.location!).searchParams.get('state')!;
+    const callback = await app.inject({
+      method: 'GET',
+      url: `/admin/auth/callback?state=${state}&code=fake-code`,
+      headers: { cookie: `__Host-qigong-admin-state=${state}` }
+    });
+    const values = (callback.headers['set-cookie'] as string[])
+      .map((header) => header.split(';')[0]!)
+      .join('; ');
+    const csrf = values.match(/__Host-qigong-admin-csrf=([^;]+)/)![1]!;
+
+    const headers = { cookie: values, 'x-csrf-token': csrf };
+    const created = await pool.query<{
+      id: string;
+      code: string;
+    }>(`INSERT INTO identity.onboarding_applications AS a
+      (platform,external_subject_id,display_name,requested_region_id,learner_name,website_email,phone_e164,status,decided_by_principal_id,decided_at,rejection_reason)
+      SELECT 'telegram',x.subject,'Test',r.id,'Recheck','recheck@example.com','+886912345670','rejected',p.id,now(),'original rejection'
+      FROM (VALUES ('81000001','http-a'),('81000002','http-b')) x(subject,region) JOIN core.regions r ON r.code=x.region
+      CROSS JOIN admin.principals p WHERE p.oidc_subject='regional-admin' RETURNING a.id,external_subject_id AS code`);
+    const id = created.rows.find((x) => x.code === '81000001')!.id;
+    const other = created.rows.find((x) => x.code === '81000002')!.id;
+    const url = '/admin/api/applications/' + id;
+    const search = async (status: string, query: string) => {
+      const response = await app.inject({
+        method: 'POST',
+        url: '/admin/api/applications?status=' + status,
+        headers,
+        payload: { query }
+      });
+      expect(response.statusCode).toBe(200);
+      return response.json().applications as {
+        id: string;
+        revision: string;
+        rejection_reason: string;
+      }[];
+    };
+    const rejected = await search('rejected', 'RECHECK@');
+    expect(rejected).toEqual([
+      expect.objectContaining({ id, rejection_reason: 'original rejection' })
+    ]);
+    expect(await search('rejected', '912345670')).toHaveLength(1);
+    const reason = 'Verified by reviewer';
+    const payload = { decision: 'pending', reason, revision: rejected[0]!.revision };
+    const post = (path: string, data: object) =>
+      app.inject({ method: 'POST', url: path, headers, payload: data });
+    expect(
+      (
+        await app.inject({
+          method: 'POST',
+          url: url + '/reconsider',
+          headers: { cookie: values },
+          payload
+        })
+      ).statusCode
+    ).toBe(403);
+    expect(
+      (await post('/admin/api/applications/' + other + '/reconsider', payload)).statusCode
+    ).toBe(409);
+    expect((await post(url + '/reconsider', { ...payload, reason: ' ' })).statusCode).toBe(400);
+    await pool.query(
+      `INSERT INTO ops.onboarding_notifications(application_id,platform,external_subject_id,decision,status,lease_id,leased_until) VALUES($1,'telegram','81000001','rejected','sending',gen_random_uuid(),now()+interval '1 minute')`,
+      [id]
+    );
+    expect((await post(url + '/reconsider', payload)).statusCode).toBe(409);
+    await pool.query(
+      `UPDATE ops.onboarding_notifications SET status='delivered',lease_id=null,leased_until=null,delivered_at=now() WHERE application_id=$1`,
+      [id]
+    );
+    expect((await post(url + '/reconsider', payload)).statusCode).toBe(200);
+    expect((await post(url + '/reconsider', payload)).statusCode).toBe(409);
+    const pending = (await search('pending', 'Recheck'))[0]!;
+    expect(pending).toMatchObject({ id, rejection_reason: null });
+    expect(
+      (await post(url + '/decision', { decision: 'approved', revision: payload.revision }))
+        .statusCode
+    ).toBe(409);
+    expect(
+      (
+        await post(url + '/decision', {
+          decision: 'rejected',
+          reason: 'second',
+          revision: pending.revision
+        })
+      ).statusCode
+    ).toBe(200);
+    expect((await post(url + '/reconsider', payload)).statusCode).toBe(409);
+    const current = (await search('rejected', 'Recheck'))[0]!;
+    const approve = { ...payload, decision: 'approved', revision: current.revision };
+    const attempts = await Promise.all([
+      post(url + '/reconsider', approve),
+      post(url + '/reconsider', approve)
+    ]);
+    expect(attempts.map((x) => x.statusCode).sort()).toEqual([200, 409]);
+    const result = await pool.query(
+      `SELECT a.status,a.person_id IS NOT NULL AS linked,n.decision,n.status AS queued,
+        (SELECT count(*)::int FROM audit.events WHERE target_id=a.id::text AND action='onboarding.reopened' AND before_data->'notification'->>'decision'='rejected') AS archived,
+        (SELECT count(*)::int FROM ops.review_notification_events WHERE target_id=a.id AND region_id IS NOT NULL) AS routes
+        FROM identity.onboarding_applications a JOIN ops.onboarding_notifications n ON a.id=n.application_id WHERE a.id=$1`,
+      [id]
+    );
+    expect(result.rows).toEqual([
+      {
+        status: 'approved',
+        linked: true,
+        decision: 'approved',
+        queued: 'pending',
+        archived: 2,
+        routes: 1
+      }
+    ]);
+    expect(await search('rejected', 'Recheck')).toEqual([]);
     await app.close();
   });
 });
