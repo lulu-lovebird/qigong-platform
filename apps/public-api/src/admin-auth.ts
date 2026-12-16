@@ -2,7 +2,7 @@ import { htmlLocale, localeSchema } from './ui-localization.js';
 import { adminBrandStyles, adminContentSecurityPolicy, renderAdminLogo } from './admin-branding.js';
 import { adminLayoutStyles } from './admin-layout-styles.js';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { runVenueAttendanceAdminOperation, withRequestContext, type Pool } from '@qigong/database';
 import { createVenueAdminService, type VenueAdminService } from './venue-admin-service.js';
 import { registerVenueQrAdminRoutes } from './venue-qr-admin.js';
@@ -131,7 +131,7 @@ const callbackUrl = (provider: AdminAuthProvider, request: FastifyRequest) => {
 
 const sendCallbackError = (
   request: FastifyRequest,
-  reply: import('fastify').FastifyReply,
+  reply: FastifyReply,
   errorCode: 'invalid_login_callback' | 'expired_login_callback'
 ) => {
   reply.header('set-cookie', clearCookie(stateCookie)).header('cache-control', 'no-store');
