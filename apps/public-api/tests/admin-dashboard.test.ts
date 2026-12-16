@@ -463,11 +463,28 @@ describe('ported administrator interface generated scripts', () => {
     const reject = descendants(page.fields.get('applications')!).find(
       (node) => node.tag === 'button' && node.textContent === 'Reject'
     )!;
-    await dispatch(reject, 'click');
-    expect(page.fields.get('status')!.textContent).toBe('Enter a rejection reason.');
     const reason = descendants(page.fields.get('applications')!).find(
       (node) => node.tag === 'input' && node.attributes['aria-label'] === 'Rejection reason'
     )!;
+    const list = page.fields.get('applications')!;
+    const title = descendants(list).find((node) => node.tag === 'h2')!;
+    expect(descendants(title).some((node) => node.className === 'select-application')).toBe(true);
+    expect(list.textContent.split(unsafeName)).toHaveLength(2);
+    expect(reason.hidden).toBe(true);
+    await dispatch(reject, 'click');
+    expect(reason.hidden).toBe(false);
+    expect(reject.textContent).toBe('Confirm rejection');
+    expect(reject.attributes['aria-expanded']).toBe('true');
+    await dispatch(reject, 'click');
+    expect(page.fields.get('status')!.textContent).toBe('Enter a rejection reason.');
+    reason.value = 'draft';
+    await dispatch(
+      descendants(list).find((node) => node.tag === 'button' && node.textContent === 'Cancel')!,
+      'click'
+    );
+    expect(reason.hidden).toBe(true);
+    expect(reason.value).toBe('');
+    await dispatch(reject, 'click');
     reason.value = '未送出的理由';
     page.fields.get('admin-language')!.value = 'zh_TW';
     dispatch(page.fields.get('admin-language')!, 'change');
@@ -513,10 +530,11 @@ describe('ported administrator interface generated scripts', () => {
     const reason = descendants(page.fields.get('applications')!).find(
       (node) => node.tag === 'input' && node.attributes['aria-label'] === 'Rejection reason'
     )!;
-    reason.value = '管理員原文 <script> {name}';
     const reject = descendants(page.fields.get('applications')!).find(
       (node) => node.tag === 'button' && node.textContent === 'Reject'
     )!;
+    await dispatch(reject, 'click');
+    reason.value = '管理員原文 <script> {name}';
     await dispatch(reject, 'click');
     const request = page.fetchMock.mock.calls.find((call) =>
       requestUrl(call[0]).endsWith('/decision')

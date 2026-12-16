@@ -5,7 +5,7 @@ export const renderReviewPage = (locale: AdminLocale = 'zh_TW', canManageAdmins 
   const text = adminTexts(locale);
   return renderAdminShell(
     'review',
-    `  <p id="status" role="status" aria-live="polite">${text.loading}</p>
+    `  <div class="review-tools">
   <div class="actions">
     <button type="button" id="show-pending" aria-pressed="true">${text.reviewPending}</button>
     <button type="button" id="show-rejected" aria-pressed="false">${text.reviewRejected}</button>
@@ -13,11 +13,13 @@ export const renderReviewPage = (locale: AdminLocale = 'zh_TW', canManageAdmins 
   <form id="review-search" class="actions" autocomplete="off">
     <input id="review-query" type="search" maxlength="254" placeholder="${text.reviewQuery}" aria-label="${text.reviewQuery}">
     <button type="submit">${text.reviewSearch}</button>
-  </form>
+  </form></div>
+  <div class="review-summary">
+  <p id="status" role="status" aria-live="polite">${text.loading}</p>
   <div id="review-batch"><div class="batch">
     <label><input id="select-all" type="checkbox"> ${text.selectAll}</label>
     <button id="approve-selected" type="button" disabled>${text.approveSelected.replace('{count}', '0')}</button>
-  </div></div>
+  </div></div></div>
   <main id="applications"></main>
   <div class="actions"><button type="button" id="review-prev">${text.previous}</button>
   <span id="review-page"></span><button type="button" id="review-next">${text.next}</button></div>
@@ -100,12 +102,36 @@ export const renderReviewPage = (locale: AdminLocale = 'zh_TW', canManageAdmins 
         select.addEventListener('change', updateSelection);
         if(!rejected){selections.set(application.id, select);revisions.set(application.id,application.revision);}
         const title = document.createElement('h2');
-        title.textContent = application.display_name || t.noName;
-        const meta = document.createElement('p');
+        const name = document.createElement(rejected?'span':'label');
+        name.className = 'review-name';
+        if(!rejected)name.append(select);
+        const fullName = document.createElement('span');
+        fullName.textContent = application.learner_name || application.display_name || t.noName;
+        name.append(fullName);
+        title.append(name);
+        if(application.display_name && application.display_name !== fullName.textContent){
+          const alias=document.createElement('small');
+          alias.textContent='('+application.display_name+')';
+          title.append(alias);
+        }
+        const meta = document.createElement('span');
         meta.className = 'meta';
-        meta.textContent = message('applicationMeta',{platform:application.platform,region:application.region_name || t.unassigned,date:new Date(application.created_at).toLocaleString(locale === 'en' ? 'en' : locale === 'zh_CN' ? 'zh-CN' : 'zh-TW')});
-        const identity = document.createElement('p');
-        identity.textContent = message('identityDetails',{name:application.learner_name || t.notProvided,email:application.website_email || t.notProvided,phone:application.phone_e164 || t.notProvided});
+        const platform = {line:'LINE',telegram:'Telegram',whatsapp:'WhatsApp'}[application.platform] || application.platform;
+        const region=application.region_name || t.unassigned;
+        meta.textContent=platform+' · '+region;
+        title.append(meta);
+        const applied=document.createElement('time');
+        const date=new Date(application.created_at);
+        applied.dateTime=application.created_at;
+        applied.textContent=date.toLocaleString(locale.replace('_','-'),{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+        applied.title=message('applicationMeta',{platform,region,date:date.toLocaleString(locale.replace('_','-'))});
+        const identity = document.createElement('div');
+        identity.className='review-contact';
+        for(const value of [application.website_email,application.phone_e164]){
+          const contact=document.createElement('span');
+          contact.textContent=value||t.notProvided;identity.append(contact);
+        }
+        card.append(title,identity,applied);
         const actions = document.createElement('div');
         actions.className = 'actions';
         const approve = document.createElement('button');
@@ -124,8 +150,10 @@ export const renderReviewPage = (locale: AdminLocale = 'zh_TW', canManageAdmins 
           details.textContent=message('rejectedDetails',{date:new Date(application.decided_at).toLocaleString(locale.replace('_','-')),reason:application.rejection_reason||t.notProvided});
           approve.textContent=t.approveNow;reject.textContent=t.reopen;reject.className='';
           reason.placeholder=t.changeReason;reason.setAttribute('aria-label',t.changeReason);
-          card.append(title,meta,identity,details,actions);
-        }else card.append(select,title,meta,identity,actions);
+          card.className='review-rejected';
+          card.append(details);
+        }
+        card.append(actions);
         async function decide(decision) {
           if(loading||writing||(rejected?application.status!=='rejected':!selections.has(application.id)))return;
           if(rejected){
@@ -146,8 +174,29 @@ export const renderReviewPage = (locale: AdminLocale = 'zh_TW', canManageAdmins 
           } catch (error) { status.textContent = localizedFailure(error,t.decisionFailed); approve.disabled = reject.disabled = false; } finally {writing=false;}
         }
         approve.addEventListener('click', () => decide('approved'));
-        reject.addEventListener('click', () => decide(rejected?'pending':'rejected'));
-        if(rejected)actions.append(reason,reject,approve);else actions.append(approve, reason, reject);
+        if(rejected){
+          reject.addEventListener('click',()=>decide('pending'));
+          actions.append(reason,reject,approve);
+        }else{
+          const cancel=document.createElement('button');
+          cancel.type='button';cancel.className='secondary';cancel.textContent=t.cancelReject;
+          const toggleReason=open=>{
+            reason.hidden=cancel.hidden=!open;
+            approve.hidden=open;
+            reject.textContent=open?t.confirmReject:t.reject;
+            reject.setAttribute('aria-expanded',String(open));
+          };
+          toggleReason(false);
+          reject.addEventListener('click',()=>{
+            if(reason.hidden){toggleReason(true);reason.focus();return;}
+            return decide('rejected');
+          });
+          cancel.addEventListener('click',()=>{
+            if(writing)return;
+            reason.value='';toggleReason(false);reject.focus();
+          });
+          actions.append(approve,reason,cancel,reject);
+        }
         list.append(card);
       }
       updateSelection();
