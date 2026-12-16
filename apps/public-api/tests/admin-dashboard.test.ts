@@ -295,7 +295,7 @@ describe('administrator language navigation placement', () => {
   });
   it.each([
     ['methods', 'Methods and learner analysis'],
-    ['review', 'Pending applications'],
+    ['review', 'Learner applications'],
     ['learners', 'Learner eligibility'],
     ['learnerRoster', 'Learner roster import'],
     ['guidance', 'Practice Guidance Management'],
@@ -403,6 +403,55 @@ describe('ported administrator interface generated scripts', () => {
     expect(page.fields.get('admin-language')!.value).toBe('zh_TW');
     expect(page.cookieWrites).toEqual([]);
     expect(page.location.assign).not.toHaveBeenCalled();
+  });
+  it('separates rejected applications from batch actions and requires a confirmed reason', async () => {
+    const page = fixture(
+      'review',
+      '?lang=en',
+      async (input) => {
+        const url = requestUrl(input);
+        if (url.includes('status=rejected'))
+          return Response.json({
+            applications: [
+              {
+                id: personId,
+                learner_name: 'Synthetic',
+                status: 'rejected',
+                revision: '123.000000',
+                decided_at: '2026-10-09T00:00:00Z',
+                created_at: '2026-10-08T00:00:00Z',
+                rejection_reason: '<script>reason</script>'
+              }
+            ]
+          });
+        if (url.endsWith('/reconsider')) return Response.json({ status: 'pending' });
+        return mockResponse(url);
+      },
+      'en'
+    );
+    await settle();
+    await dispatch(page.fields.get('show-rejected')!, 'click');
+    await settle();
+    const list = page.fields.get('applications')!;
+    expect(list.textContent).toContain('<script>reason</script>');
+    expect(page.fields.get('review-batch')!.hidden).toBe(true);
+    const nodes = descendants(list);
+    const reopen = nodes.find((x) => x.tag === 'button' && x.textContent === 'Return to pending')!;
+    await dispatch(reopen, 'click');
+    expect(page.fields.get('status')!.textContent).toContain('Enter a reason');
+    nodes.find((x) => x.tag === 'input')!.value = 'Confirmed';
+    await dispatch(reopen, 'click');
+    expect(page.confirmMock).toHaveBeenCalledWith(expect.stringContaining('Synthetic'));
+    const request = page.fetchMock.mock.calls.find((call) =>
+      requestUrl(call[0]).endsWith('/reconsider')
+    );
+    const payload = request?.[1]?.body;
+    if (typeof payload !== 'string') throw new Error('Expected JSON body');
+    expect(JSON.parse(payload)).toEqual({
+      decision: 'pending',
+      reason: 'Confirmed',
+      revision: '123.000000'
+    });
   });
   it('confirms English review language changes without auto-submitting selections or rejection reasons', async () => {
     const page = fixture('review', '?lang=en', undefined, 'en');

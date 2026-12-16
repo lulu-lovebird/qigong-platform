@@ -240,21 +240,21 @@ describe('Compact grouped admin navigation', () => {
   const sidebarCopy: Record<AdminLocale, string> = {
     en: `Bai Yin Qigong | Student Portal
       Reports | Overview | Leaderboard | Achievements | Practice Analysis | Group Practice Attendance · Reports
-      Student Management | Pending Applications | Access Rights | Import Students | LINE invitations | Telegram / WhatsApp invitations | Practice Guides
+      Student Management | Learner Applications | Access Rights | Import Students | LINE invitations | Telegram / WhatsApp invitations | Practice Guides
       Insights & Tags | Practice Feed | Check-in History | Edit feeling tags
       Settings | Admin access | Privacy policy management | Notifications | Activity and achievement management | Group Practice Attendance · Venues | MCP Operation Approvals
       GP Attendance | Venues | Weekend Attendance | Attendance History | Personnel / CSV
       Log Out`,
     zh_TW: `白雁氣功 | 學員與練功管理平台
       報表與分析 | 總覽 | 排行榜 | 成就榜 | 功法分析 | 團練場出席管理 · 出席報表
-      學員管理 | 待審核學員 | 學員使用資格 | 學員名單匯入 | LINE 學員邀請 | Telegram／WhatsApp邀請 | 練功指引管理
+      學員管理 | 學員申請管理 | 學員使用資格 | 學員名單匯入 | LINE 學員邀請 | Telegram／WhatsApp邀請 | 練功指引管理
       心得與標籤 | 練功心得流 | 共享打卡歷史 | 編輯快速標籤
       系統與個人設定 | 管理員權限 | 隱私權政策管理 | 我的通知設定 | 活動與成就管理 | 團練場出席管理 · 場地設定 | MCP 操作核准
       團練場出席管理 | 場地設定 | 週末出席報表 | 學員出席歷程 | 人員／CSV
       登出`,
     zh_CN: `白雁气功 | 学员与练功管理平台
       报表与分析 | 总览 | 排行榜 | 成就榜 | 功法分析 | 团练场出席管理 · 出席报表
-      学员管理 | 待审核学员 | 学员使用资格 | 學員名單匯入 | LINE 学员邀请 | Telegram／WhatsApp邀请 | 练功指引管理
+      学员管理 | 学员申请管理 | 学员使用资格 | 學員名單匯入 | LINE 学员邀请 | Telegram／WhatsApp邀请 | 练功指引管理
       心得与标签 | 练功心得流 | 共享打卡历史 | 编辑快速标签
       系统与个人设定 | 管理员权限 | 隐私权政策管理 | 我的通知设定 | 活动与成就管理 | 团练场出席管理 · 场地设置 | MCP 操作核准
       团练场出席管理 | 场地设置 | 周末出席报表 | 学员出席历程 | 人员／CSV
