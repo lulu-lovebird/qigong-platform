@@ -42,7 +42,7 @@ export const renderReviewPage = (locale: AdminLocale = 'zh_TW', canManageAdmins 
           method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-csrf-token': csrf() || '' },
           body: JSON.stringify({ ids })
         }).catch(()=>{throw new Error(t.batchFailed);});
-        if (response.status === 401) { location.assign('/admin/auth/login'); return; }
+        if (response.status === 401) { if (!globalThis.__qigongLoginRedirect) { globalThis.__qigongLoginRedirect = true; location.assign('/admin/auth/login'); } return; }
         if (!response.ok) throw new Error(t.batchFailed);
         const { results } = await response.json().catch(()=>{throw new Error(t.batchFailed);});
         await load();
@@ -54,7 +54,7 @@ export const renderReviewPage = (locale: AdminLocale = 'zh_TW', canManageAdmins 
     });
     async function load() {
       const response = await fetch('/admin/api/applications?lang='+locale, { credentials: 'same-origin', cache: 'no-store' }).catch(()=>{throw new Error(t.applicationsFailed);});
-      if (response.status === 401) { location.assign('/admin/auth/login'); return; }
+      if (response.status === 401) { if (!globalThis.__qigongLoginRedirect) { globalThis.__qigongLoginRedirect = true; location.assign('/admin/auth/login'); } return; }
       if (!response.ok) throw new Error(t.applicationsFailed);
       const { applications } = await response.json().catch(()=>{throw new Error(t.applicationsFailed);});
       list.replaceChildren();
@@ -96,7 +96,7 @@ export const renderReviewPage = (locale: AdminLocale = 'zh_TW', canManageAdmins 
               method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-csrf-token': csrf() || '' },
               body: JSON.stringify({ decision, ...(decision === 'rejected' ? { reason: reason.value.trim() } : {}) })
             }).catch(()=>{throw new Error(t.decisionFailed);});
-            if (response.status === 401) { location.assign('/admin/auth/login'); return; }
+            if (response.status === 401) { if (!globalThis.__qigongLoginRedirect) { globalThis.__qigongLoginRedirect = true; location.assign('/admin/auth/login'); } return; }
             if (!response.ok) throw new Error(response.status === 409 ? t.decisionConflict : t.decisionFailed);
             await load();
           } catch (error) { status.textContent = localizedFailure(error,t.decisionFailed); approve.disabled = reject.disabled = false; }

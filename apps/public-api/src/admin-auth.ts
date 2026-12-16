@@ -1,7 +1,8 @@
-import { localeSchema } from './ui-localization.js';
-import { adminContentSecurityPolicy } from './admin-branding.js';
+import { htmlLocale, localeSchema } from './ui-localization.js';
+import { adminBrandStyles, adminContentSecurityPolicy, renderAdminLogo } from './admin-branding.js';
+import { adminLayoutStyles } from './admin-layout-styles.js';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import type { FastifyInstance, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { runVenueAttendanceAdminOperation, withRequestContext, type Pool } from '@qigong/database';
 import { createVenueAdminService, type VenueAdminService } from './venue-admin-service.js';
 import { registerVenueQrAdminRoutes } from './venue-qr-admin.js';
@@ -128,6 +129,50 @@ const callbackUrl = (provider: AdminAuthProvider, request: FastifyRequest) => {
   return url;
 };
 
+const sendCallbackError = (
+  request: FastifyRequest,
+  reply: FastifyReply,
+  errorCode: 'invalid_login_callback' | 'expired_login_callback'
+) => {
+  reply.header('set-cookie', clearCookie(stateCookie)).header('cache-control', 'no-store');
+  if (!(request.headers.accept ?? '').includes('text/html')) {
+    return reply.code(400).send({ error: errorCode });
+  }
+  const locale = resolveAdminLocale(request.query, request.headers.cookie);
+  const copy =
+    locale === 'en'
+      ? {
+          title: 'Sign-in session expired',
+          heading: 'Sign-in session expired or changed',
+          body: 'Your sign-in window may have timed out (5 minutes) or been replaced by another tab. Please sign in again.',
+          login: 'Sign in again',
+          home: 'Back to admin'
+        }
+      : locale === 'zh_CN'
+        ? {
+            title: '登录会话已超时或失效',
+            heading: '登录会话已超时或失效',
+            body: '可能因为登录页面停留超过 5 分钟，或同时开启了多个登录窗口导致状态被覆盖。请点击下方按钮重新登录。',
+            login: '重新登录',
+            home: '返回后台首页'
+          }
+        : {
+            title: '登入工作階段已逾時或失效',
+            heading: '登入工作階段已逾時或失效',
+            body: '可能因為登入頁面停留超過 5 分鐘，或同時開啟了多個登入視窗導致狀態被覆寫。請點擊下方按鈕重新登入。',
+            login: '重新登入',
+            home: '回後台首頁'
+          };
+  return reply
+    .code(400)
+    .header('content-security-policy', adminContentSecurityPolicy)
+    .header('x-content-type-options', 'nosniff')
+    .type('text/html; charset=utf-8')
+    .send(
+      `<!doctype html><html lang="${htmlLocale(locale)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${copy.title}</title><style>${adminBrandStyles}${adminLayoutStyles}.callback-card{max-width:520px;margin:2rem auto;padding:1.25rem;background:var(--surface,#fff);border:1px solid var(--border);border-radius:.65rem}.callback-actions{display:flex;flex-wrap:wrap;gap:.75rem;margin-top:1rem}.callback-actions a{display:inline-flex;align-items:center;min-height:var(--admin-control-height,40px);padding:.45rem .9rem;border-radius:.4rem;text-decoration:none;font-weight:600}.callback-actions a.primary{background:var(--brand-primary,#1d4ed8);color:#fff}.callback-actions a.secondary{border:1px solid var(--border);color:inherit}</style></head><body>${renderAdminLogo(locale)}<main class="callback-card"><h1>${copy.heading}</h1><p>${copy.body}</p><div class="callback-actions"><a class="primary" href="/admin/auth/login">${copy.login}</a><a class="secondary" href="/admin/">${copy.home}</a></div></main></body></html>`
+    );
+};
+
 export const registerAdminRoutes = (
   app: FastifyInstance,
   pool: Pool,
@@ -154,7 +199,7 @@ export const registerAdminRoutes = (
     const params = callbackUrl(provider, request);
     const state = params.searchParams.get('state');
     if (!state || !params.searchParams.get('code') || cookies(request)[stateCookie] !== state) {
-      return reply.code(400).send({ error: 'invalid_login_callback' });
+      return sendCallbackError(request, reply, 'invalid_login_callback');
     }
     const attempt = await withRequestContext(
       pool,
@@ -165,7 +210,8 @@ export const registerAdminRoutes = (
           state
         ])
     );
-    if (attempt.rows.length !== 1) return reply.code(400).send({ error: 'expired_login_callback' });
+    if (attempt.rows.length !== 1)
+      return sendCallbackError(request, reply, 'expired_login_callback');
     try {
       const claims = await provider.complete(
         params,
@@ -247,7 +293,7 @@ export const registerAdminRoutes = (
         .redirect('/admin/');
     } catch {
       app.log.warn({ requestId: request.id }, 'admin OIDC callback rejected');
-      return reply.code(400).send({ error: 'invalid_login_callback' });
+      return sendCallbackError(request, reply, 'invalid_login_callback');
     }
   });
 

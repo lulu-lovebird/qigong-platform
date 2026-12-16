@@ -364,7 +364,7 @@ ${page === 'leaderboard' ? `<label>${text.periodRanking}<select id="top"><option
     if(signal) opts.signal=signal;
     const response=await fetch('/admin/api/reports/'+view+'?'+query.toString(),opts).catch(error=>{if(isAbortError(error)) throw error; if(signal?.aborted||(isCurrent&&!isCurrent())) throw abortedError(); throw new Error(t.loadFailed);});
     if(signal?.aborted||(isCurrent&&!isCurrent())) throw abortedError();
-    if(response.status===401) { location.assign('/admin/auth/login'); throw new Error(t.loginExpired); }
+    if(response.status===401) { if(!globalThis.__qigongLoginRedirect){globalThis.__qigongLoginRedirect=true;location.assign('/admin/auth/login');} throw new Error(t.loginExpired); }
     if(!response.ok) { const err=new Error(response.status===403 ? t.permissionDenied : response.status===404 ? t.learnerNotFound : response.status===400 ? t.invalidFilter : t.loadFailed); err.status=response.status; throw err; }
     const data=await response.json().catch(error=>{if(isAbortError(error)) throw error; if(signal?.aborted||(isCurrent&&!isCurrent())) throw abortedError(); throw new Error(t.loadFailed);});
     if(signal?.aborted||(isCurrent&&!isCurrent())) throw abortedError();
