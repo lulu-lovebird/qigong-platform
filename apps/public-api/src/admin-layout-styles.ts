@@ -42,6 +42,43 @@ fieldset { min-width:0; } .filters { display:flex; flex-wrap:wrap; align-items:e
 .chart { width:100%; height:210px; } .chart text { fill:var(--brand-primary); } .bar { background:var(--brand-accent); height:.5rem; border-radius:.25rem; } .bar span { display:block; height:100%; background:var(--brand-secondary); border-radius:inherit; }
 .actions,.batch { display:flex; flex-wrap:wrap; align-items:center; gap:.4rem; } .batch { margin-bottom:.65rem; } .batch label { display:flex; align-items:center; gap:.4rem; } .select-application { margin-right:.4rem; } .actions input { width:min(22rem,100%); }
 footer { font-size:.75rem; color:var(--muted); margin-top:1.25rem; } details summary { cursor:pointer; } .skip { position:absolute; left:-9999px; } .skip:focus { left:1rem; top:1rem; background:white; padding:.75rem; z-index:2; }
+.review-tools,.review-summary { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.4rem .8rem; margin-bottom:.45rem; }
+.review-tools button[aria-pressed="false"] { background:white; color:var(--brand-primary); }
+.review-tools button[aria-pressed="true"] { opacity:1; }
+#review-search { flex:1 1 18rem; max-width:29rem; }
+#review-query { flex:1 1 0; }
+.review-summary #status,.review-summary .batch { margin:0; }
+#applications article { display:grid; grid-template-columns:minmax(0,1fr) auto auto; grid-template-areas:"name time actions" "contact time actions"; align-items:center; gap:.1rem .8rem; padding:.45rem .75rem; margin:0 0 .35rem; overflow-wrap:anywhere; }
+#applications h2,.review-name,.review-contact { display:flex; align-items:center; gap:.35rem .75rem; flex-wrap:wrap; margin:0; }
+#applications h2 { grid-area:name; font-size:1rem; }
+#applications .review-name { flex-wrap:nowrap; gap:.45rem; font:inherit; }
+#applications label.review-name { cursor:pointer; }
+#applications .meta,#applications small,#applications time { font-size:.8125rem; font-weight:400; color:var(--muted); }
+#applications time { grid-area:time; }
+#applications .review-contact { grid-area:contact; gap:.1rem 1rem; font-size:.875rem; }
+#applications .actions { grid-area:actions; justify-content:flex-end; }
+#applications .actions input { width:clamp(9rem,17vw,18rem); }
+#applications .actions [hidden] { display:none; }
+#applications .review-rejected { grid-template-areas:"name time" "contact contact" "detail detail" "actions actions"; grid-template-columns:minmax(0,1fr) auto; }
+#applications .review-rejected p { grid-area:detail; margin:.12rem 0; }
+#applications .review-rejected input { flex:1 1 12rem; }
+@media(max-width:1100px) {
+ #applications article { grid-template-columns:minmax(0,1fr) auto; grid-template-areas:"name name" "contact contact" "time actions"; gap:.25rem; }
+ #applications .actions { max-width:54vw; }
+ #applications .review-rejected .actions { max-width:none; }
+}
+@media(max-width:760px) {
+ #applications article,#applications .review-rejected { padding:.35rem .6rem; grid-template-columns:minmax(0,1fr) auto; }
+ #applications .review-rejected { grid-template-areas:"name name" "contact contact" "time time" "detail detail" "actions actions"; }
+ #applications label.review-name { min-height:44px; }
+ #applications h2 { justify-content:space-between; gap:.1rem .5rem; }
+ #applications .actions { gap:.5rem; }
+ #applications .actions input { flex-basis:100%; }
+ #applications .review-contact { flex-direction:column; align-items:flex-start; }
+ #applications .review-contact span { max-width:100%; }
+ #applications article:has(.actions input:not([hidden])):not(.review-rejected) { grid-template-areas:"name name" "contact contact" "time time" "actions actions"; }
+ #applications .actions:has(input:not([hidden])) { max-width:none; }
+}
 .access-account { overflow-wrap:anywhere; } .access-account [hidden] { display:none !important; }
 .access-account-header,.access-grant-header { display:flex; justify-content:space-between; align-items:start; flex-wrap:wrap; gap:.5rem; } .access-email { margin:.2rem 0; }
 .access-statuses { display:flex; flex-wrap:wrap; gap:.3rem; } .access-badge { font-size:.75rem; padding:.15rem .45rem; border-radius:1rem; background:var(--surface-muted); border:1px solid var(--border); }
