@@ -149,6 +149,11 @@ const english = {
   unavailable: 'Service temporarily unavailable',
   applicationsFailed: 'Unable to load pending applications. Please try again.',
   pendingCount: 'Pending: {count} on this page',
+  rosterMatch: 'Roster details match',
+  rosterDifferent: 'Email and phone match; check name',
+  rosterUsed: 'Roster entry used',
+  rosterNone: 'No match in visible roster',
+  rosterAmbiguous: 'Multiple matches; review manually',
   reviewPending: 'Pending',
   reviewRejected: 'Rejected',
   reviewQuery: 'Name, email or phone',
@@ -316,6 +321,11 @@ const chinese: Record<AdminTextKey, string> = {
   unavailable: '服務暫時不可用',
   applicationsFailed: '無法載入待審名單，請稍後重試。',
   pendingCount: '待審核：{count} 筆（本頁）',
+  rosterMatch: '名單資料相符',
+  rosterDifferent: 'Email、電話相符，請核對姓名',
+  rosterUsed: '名單資格已使用',
+  rosterNone: '可見名單無相符資料',
+  rosterAmbiguous: '多筆符合，請人工核對',
   reviewPending: '待審核',
   reviewRejected: '已拒絕',
   reviewQuery: '姓名、Email 或電話',
@@ -351,7 +361,20 @@ const chinese: Record<AdminTextKey, string> = {
   reviewSwitchConfirm: '切換語言將清除未送出的勾選與拒絕理由。確定切換？不會送出任何審核決定。'
 };
 export const adminTexts = (locale: AdminLocale): Readonly<Record<AdminTextKey, string>> =>
-  locale === 'en' ? english : uiDictionary(locale, chinese);
+  locale === 'en'
+    ? english
+    : {
+        ...uiDictionary(locale, chinese),
+        ...(locale === 'zh_CN'
+          ? {
+              rosterMatch: '名单资料相符',
+              rosterDifferent: 'Email、电话相符，请核对姓名',
+              rosterUsed: '名单资格已使用',
+              rosterNone: '可见名单无相符资料',
+              rosterAmbiguous: '多笔符合，请人工核对'
+            }
+          : {})
+      };
 // SQL identifiers are selected from this fixed allowlist, never from raw request values.
 export const adminNameColumn = (locale: AdminLocale): 'name_en' | 'name_zh_tw' =>
   locale === 'en' ? 'name_en' : 'name_zh_tw';

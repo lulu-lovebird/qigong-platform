@@ -184,6 +184,7 @@ describe('admin learner roster routes', () => {
             data: {
               batchId: 'batch-1',
               importedCount: 1,
+              autoApprovedCount: 1,
               regionCode: 'my-general'
             }
           }
@@ -204,6 +205,7 @@ describe('admin learner roster routes', () => {
     expect(res.json()).toMatchObject({
       batchId: 'batch-1',
       importedCount: 1,
+      autoApprovedCount: 1,
       totalRows: 1,
       regionCode: 'my-general',
       errors: []
@@ -338,6 +340,16 @@ describe('onboarding apply auto-approval response', () => {
   it('includes applicationApproved handling in rendered application page', () => {
     const html = renderApplicationPage({ platform: 'telegram', locale: 'zh_TW' });
     expect(html).toContain('applicationApproved');
+    expect(html).toContain('請填寫報名課程時使用的姓名');
+    expect(renderApplicationPage({ platform: 'line', liffId: 'test', locale: 'zh_TW' })).toContain(
+      'aria-describedby="applicationNameHint"'
+    );
+    expect(renderApplicationPage({ platform: 'whatsapp', locale: 'zh_CN' })).toContain(
+      '请填写报名课程时使用的姓名'
+    );
+    expect(renderApplicationPage({ platform: 'telegram', locale: 'en' })).toContain(
+      'Use the name you registered'
+    );
     expect(html).toContain("result.status === 'approved'");
   });
 });
@@ -359,7 +371,7 @@ rosterPgSuite('SG/MY/HK roster partial name matching (PostgreSQL)', () => {
   beforeAll(async () => {
     db = await createIsolatedTestDatabase(rosterPgBase!);
     const first = await runMigrations(db.pool, rosterMigrationsDir, 'vitest-roster-0094');
-    expect(first.applied.at(-1)).toBe('0097_reconsider_learner_applications.sql');
+    expect(first.applied.at(-1)).toBe('0098_roster_pending_recheck.sql');
     expect((await runMigrations(db.pool, rosterMigrationsDir)).applied).toEqual([]);
 
     loginRole = `qigong_roster_${randomUUID().replaceAll('-', '')}`;
@@ -825,6 +837,260 @@ rosterPgSuite('SG/MY/HK roster partial name matching (PostgreSQL)', () => {
     }
   });
 
+  const rosterQuery = async (sql: string, params: unknown[], principalId = adminPrincipalId) =>
+    withRequestContext(
+      runtimePool,
+      'qigong_api_runtime',
+      { requestId: randomUUID(), principalId },
+      (client) => client.query(sql, params)
+    );
+  const entry = (name: string, key: string) => ({
+    name,
+    email: key + '@example.org',
+    phone: '+60125550123',
+    className: 'Synthetic class'
+  });
+  const upload = async (
+    rows: ReturnType<typeof entry>[],
+    region: string | null = 'my-general',
+    principalId = adminPrincipalId
+  ) => {
+    const result = await rosterQuery(
+      'SELECT admin.import_learner_roster($1,$2::jsonb) AS data',
+      [region, JSON.stringify(rows)],
+      principalId
+    );
+    return (result.rows[0] as { data: { autoApprovedCount: number } }).data.autoApprovedCount;
+  };
+  const telegram = async (name: string, key: string, region = 'my-general') => {
+    const subject = String(9700000 + ++seq),
+      token = randomBytes(32).toString('base64url');
+    await withRequestContext(
+      runtimePool,
+      'qigong_api_runtime',
+      { requestId: randomUUID() },
+      async (client) => {
+        await client.query('SELECT platform.begin_telegram_application($1,$2,$3)', [
+          Number(subject),
+          subject,
+          token
+        ]);
+        await client.query('SELECT platform.submit_telegram_application_v2($1,$2,$3,$4,$5,$6)', [
+          token,
+          name,
+          key + '@example.org',
+          '+60125550123',
+          region,
+          'telegram-learner-review-v1'
+        ]);
+      }
+    );
+    return (
+      await db.pool.query<{ id: string; status: string }>(
+        "SELECT id,status FROM identity.onboarding_applications WHERE platform='telegram' AND external_subject_id=$1",
+        [subject]
+      )
+    ).rows[0]!;
+  };
+  const hint = async (id: string, actor = adminPrincipalId) =>
+    (await rosterQuery('SELECT admin.pending_roster_hint($1) AS hint', [id], actor)).rows[0] as {
+      hint: string | null;
+    };
+
+  it.each(['line', 'whatsapp'])(
+    'checks both orders with verified %s application links',
+    async (channel) => {
+      for (const rosterFirst of [true, false]) {
+        const key = channel + (rosterFirst ? '-before' : '-after');
+        const token = randomBytes(32).toString('base64url');
+        const subject =
+          channel === 'line'
+            ? 'U' + (++seq).toString(16).padStart(32, '0')
+            : String(60129000000 + ++seq);
+        const row = entry('Chan Mei Ling', key);
+        if (rosterFirst) expect(await upload([row], 'hk-general')).toBe(0);
+        if (channel === 'whatsapp')
+          await db.pool.query(
+            "INSERT INTO platform.whatsapp_links(subject,purpose,token_hash,expires_at) VALUES($1,'apply',public.digest($2,'sha256'),now()+interval '10 minutes')",
+            [subject, token]
+          );
+        const result = await withRequestContext(
+          runtimePool,
+          'qigong_api_runtime',
+          { requestId: randomUUID() },
+          async (client) => {
+            const values = [token, '陳美玲', row.email, row.phone, 'hk-general'];
+            if (channel === 'line') {
+              await client.query('SELECT platform.begin_line_link($1,$2)', [subject, token]);
+              return client.query(
+                'SELECT platform.submit_line_application($1,$2,$3,$4,$5,$6) AS status',
+                [subject, ...values]
+              );
+            }
+            return client.query(
+              "SELECT platform.submit_whatsapp_application($1,$2,$3,$4,$5,'en',true) AS status",
+              values
+            );
+          }
+        );
+        expect(result.rows).toEqual([{ status: rosterFirst ? 'approved' : 'pending' }]);
+        if (!rosterFirst) expect(await upload([row], 'hk-general')).toBe(1);
+        expect(
+          (
+            await db.pool.query(
+              'SELECT status FROM identity.onboarding_applications WHERE platform=$1 AND external_subject_id=$2',
+              [channel, subject]
+            )
+          ).rows
+        ).toEqual([{ status: 'approved' }]);
+      }
+    }
+  );
+
+  it('checks both submission orders for Malaysia and consumes once with an ordinary decision notification', async () => {
+    const exact = entry('Synthetic Mei', 'order-one');
+    expect(await upload([exact])).toBe(0);
+    expect((await telegram(exact.name, 'order-one')).status).toBe('approved');
+    const consumed = await telegram(exact.name, 'order-one');
+    expect(await hint(consumed.id)).toEqual({ hint: 'used' });
+    expect(await upload([exact])).toBe(0);
+    const pending = await telegram('Synthetic Jane', 'order-two');
+    expect(pending.status).toBe('pending');
+    expect(await hint(pending.id)).toEqual({ hint: 'none' });
+    const bilingual = await telegram('陳美玲', 'order-zh');
+    const english = await telegram('Tan Bee Ling', 'order-en', 'sg-general');
+    const rows = [entry('Synthetic Jane', 'order-two'), entry('陳美玲 Mei Ling', 'order-zh')];
+    expect(await upload(rows)).toBe(2);
+    expect(await upload(rows)).toBe(0);
+    expect(await upload([entry('Tan Bee Ling Amy', 'order-en')], 'sg-general')).toBe(1);
+    const result = await db.pool.query(
+      `SELECT a.id FROM identity.onboarding_applications a
+      JOIN identity.learner_roster_entries r ON r.consumed_by_application_id=a.id
+      JOIN ops.onboarding_notifications n ON n.application_id=a.id AND n.decision='approved'
+      JOIN audit.events log ON log.target_id=a.id::text AND log.action='onboarding.roster_auto_approved'
+      WHERE a.id=ANY($1::uuid[]) AND a.status='approved' AND a.person_id IS NOT NULL`,
+      [[pending.id, bilingual.id, english.id]]
+    );
+    expect(result.rowCount).toBe(3);
+    expect(await hint(pending.id)).toEqual({ hint: null });
+  });
+
+  it('keeps mismatches, ambiguous candidates in either direction, and manually reopened cases pending', async () => {
+    const mismatch = await telegram('林志明', 'different');
+    expect(await upload([entry('王大明', 'different')])).toBe(0);
+    expect(await hint(mismatch.id)).toEqual({ hint: 'name_differs' });
+    expect(await hint(mismatch.id, randomUUID())).toEqual({ hint: null });
+    const ambiguous = await telegram('張美華', 'multiple');
+    const duplicates = [entry('張美華 Ann', 'multiple'), entry('張美華 Lee', 'multiple')];
+    expect(await upload(duplicates)).toBe(0);
+    expect(await hint(ambiguous.id)).toEqual({ hint: 'ambiguous' });
+    expect((await telegram('張美華', 'multiple')).status).toBe('pending');
+    const first = await telegram('Shared Learner', 'shared');
+    await telegram('Shared Learner', 'shared');
+    expect(await upload([entry('Shared Learner', 'shared')])).toBe(0);
+    expect(await hint(first.id)).toEqual({ hint: 'ambiguous' });
+    const manual = await telegram('Manual Review', 'manual');
+    await rosterQuery("SELECT identity.decide_application($1,'rejected','manual test')", [
+      manual.id
+    ]);
+    const row = entry('Manual Review', 'manual');
+    expect(await upload([row])).toBe(0);
+    await rosterQuery(
+      `SELECT identity.reconsider_application(id,extract(epoch FROM updated_at)::text,'pending','manual test') FROM identity.onboarding_applications WHERE id=$1`,
+      [manual.id]
+    );
+    expect(await upload([row])).toBe(0);
+    expect(await hint(manual.id)).toEqual({ hint: 'matched' });
+  });
+
+  it('restricts import to this batch and region, with no access to private helpers', async () => {
+    const pending = await telegram('Other Region', 'other-region');
+    expect(await upload([entry('Other Region', 'other-region')], 'hk-general')).toBe(0);
+    expect(await hint(pending.id)).toEqual({ hint: 'none' });
+    const viewer = (
+      await db.pool.query<{ id: string }>(
+        `INSERT INTO admin.principals(oidc_issuer,oidc_subject,display_name) VALUES('https://roster-test.invalid','import-only','Import only') RETURNING id`
+      )
+    ).rows[0]!.id;
+    await db.pool.query(
+      `INSERT INTO admin.role_grants(principal_id,role_id,scope_type,valid_from,reason) SELECT $1,id,'global',now()-interval '1 day','test' FROM admin.roles WHERE code='global_viewer'`,
+      [viewer]
+    );
+    expect(await upload([entry('Other Region', 'other-region')], 'my-general', viewer)).toBe(0);
+    expect(await hint(pending.id, viewer)).toEqual({ hint: null });
+    expect(await upload([entry('Unrelated', 'not-the-batch')])).toBe(0);
+    expect(await hint(pending.id)).toEqual({ hint: 'matched' });
+    const acl = await db.pool
+      .query(`SELECT proname FROM pg_proc WHERE proname IN ('_import_roster_0070','_roster_approve_0094','approve_unique_roster_match','roster_pair_matches')
+      AND NOT has_function_privilege('public',oid,'execute') AND NOT has_function_privilege('qigong_api_runtime',oid,'execute') AND NOT has_function_privilege('qigong_worker_runtime',oid,'execute')`);
+    expect(acl.rowCount).toBe(4);
+  });
+
+  it('does not race a reviewer or bypass a new privacy requirement', async () => {
+    const app = await telegram('Locked Review', 'lock-review');
+    const rows = [entry('Locked Review', 'lock-review')];
+    const reviewer = await db.pool.connect();
+    try {
+      await reviewer.query('BEGIN');
+      await reviewer.query(
+        'SELECT id FROM identity.onboarding_applications WHERE id=$1 FOR UPDATE',
+        [app.id]
+      );
+      expect(await upload(rows)).toBe(0);
+    } finally {
+      await reviewer.query('ROLLBACK');
+      reviewer.release();
+    }
+    await db.pool.query("UPDATE platform.learner_privacy_policies SET state='active'");
+    try {
+      expect(await upload(rows)).toBe(0);
+      expect(await hint(app.id)).toEqual({ hint: 'matched' });
+      expect(
+        (
+          await db.pool.query(
+            'SELECT id FROM ops.onboarding_notifications WHERE application_id=$1',
+            [app.id]
+          )
+        ).rowCount
+      ).toBe(0);
+    } finally {
+      await db.pool.query("UPDATE platform.learner_privacy_policies SET state='draft'");
+    }
+    expect((await Promise.all([upload(rows), upload(rows)])).sort()).toEqual([0, 1]);
+    expect(
+      (
+        await db.pool.query('SELECT id FROM ops.onboarding_notifications WHERE application_id=$1', [
+          app.id
+        ])
+      ).rowCount
+    ).toBe(1);
+  });
+
+  it('does not disclose global matches or another region to a regional reviewer', async () => {
+    const local = await telegram('Regional Test', 'regional-my');
+    const remote = await telegram('Remote Test', 'regional-sg', 'sg-general');
+    const actor = (
+      await db.pool.query<{ id: string }>(
+        "INSERT INTO admin.principals(oidc_issuer,oidc_subject,display_name) VALUES('https://roster-test.invalid','my-only','Region only') RETURNING id"
+      )
+    ).rows[0]!.id;
+    await db.pool.query(
+      "INSERT INTO admin.role_grants(principal_id,role_id,scope_type,region_id,valid_from,reason) SELECT $1,r.id,'region',g.id,now()-interval '1 day','test' FROM admin.roles r CROSS JOIN core.regions g WHERE r.code='regional_admin' AND g.code='my-general'",
+      [actor]
+    );
+    expect(await hint(remote.id, actor)).toEqual({ hint: null });
+    const rows = [entry('Regional Test', 'regional-my')];
+    await db.pool.query(
+      "INSERT INTO identity.learner_roster_entries(learner_name,website_email,phone_e164,class_name,import_batch_id,uploaded_by_principal_id) VALUES('Regional Test','regional-my@example.org','+60125550123','Synthetic',gen_random_uuid(),$1)",
+      [adminPrincipalId]
+    );
+    expect(await hint(local.id, actor)).toEqual({ hint: 'none' });
+    expect(await hint(local.id)).toEqual({ hint: 'matched' });
+    expect(await upload(rows, 'my-general', actor)).toBe(0);
+    expect(await hint(local.id)).toEqual({ hint: 'ambiguous' });
+    await expect(upload(rows, 'sg-general', actor)).rejects.toThrow('roster import access denied');
+  });
+
   it('keeps helper functions locked down from runtime and public roles', async () => {
     const aclCheck = await db.pool.query<{ name: string; allowed: boolean }>(
       `SELECT p.proname AS name,
@@ -1038,6 +1304,25 @@ describe('admin learner roster page client behavior', () => {
   const settle = async () => {
     for (let i = 0; i < 6; i++) await setImmediate();
   };
+
+  it('retains the auto-approval count after refreshing a successful import', async () => {
+    const page = runPage(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith('/capabilities'))
+        return Response.json({ canImportRoster: true, hasGlobalScope: true, regions: [] });
+      if (url.endsWith('/import'))
+        return Response.json({ importedCount: 2, totalRows: 2, autoApprovedCount: 1, errors: [] });
+      return Response.json({ total: 0, entries: [] });
+    });
+    await settle();
+    page.fields.get('roster-file')!.files = [{ text: async () => 'synthetic' }];
+    const submit = page.fields.get('roster-upload-form')!.onsubmit as (e: {
+      preventDefault: () => void;
+    }) => Promise<void>;
+    await submit({ preventDefault: () => {} });
+    await settle();
+    expect(page.fields.get('status')!.textContent).toContain('已自動核准 1 筆待審核申請');
+  });
 
   it('waits for capabilities before reading roster, blocks writes on capabilities failure, locks filters during writes, and aborts stale reads without cancelling writes', async () => {
     let resolveCap!: (r: Response) => void;

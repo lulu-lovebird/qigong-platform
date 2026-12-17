@@ -274,6 +274,7 @@ export const registerAdminRosterRoutes = (
       const result = await execute<{
         batchId: string;
         importedCount: number;
+        autoApprovedCount?: number;
         regionCode: string | null;
       }>(principal, request.id, 'SELECT admin.import_learner_roster($1, $2::jsonb) AS data', [
         effectiveRegionCode,

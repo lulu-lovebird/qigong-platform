@@ -16,6 +16,8 @@ const english = {
   privateLink: 'Do not forward this link.',
   lineLink: 'Get your application link in a private LINE chat.',
   name: 'Learner name',
+  rosterNameHint:
+    'Use the name you registered for the course with, including both names if you registered in Chinese and English.',
   email: 'Website registration email',
   phone: 'Phone including country code (e.g. +886912345678)',
   region: 'Region',
@@ -103,6 +105,7 @@ const chinese: Record<LearnerTextKey, string> = {
   privateLink: '請勿將此連結轉傳他人。',
   lineLink: '請透過 LINE 私聊取得加入連結。',
   name: '學員姓名',
+  rosterNameHint: '請填寫報名課程時使用的姓名。若以中英文姓名報名，請一併填寫。',
   email: '白雁官網註冊 Email',
   phone: '電話（含國碼，例如 +886912345678）',
   region: '所在地區',
@@ -175,6 +178,7 @@ export const learnerTexts = (locale: LearnerLocale) =>
         ...uiDictionary(locale, chinese),
         ...(locale === 'zh_CN'
           ? {
+              rosterNameHint: '请填写报名课程时使用的姓名。若以中英文姓名报名，请一并填写。',
               languageSaved: '已切换简体中文。输入 /start 申请或 /checkin 打卡。',
               languagePrompt: '请选择界面语言：'
             }

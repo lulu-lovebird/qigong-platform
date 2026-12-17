@@ -117,7 +117,7 @@ const whatsappApplicationLanguageScript = (locale: LearnerLocale) => `
       applicationLocale=next;ui=applicationInterfaces[next];
       document.documentElement.lang=next==='en'?'en':next==='zh_CN'?'zh-Hans':'zh-Hant';
       document.title=ui.applicationTitle;
-      for(const [id,key]of Object.entries({applicationCodeLabel:'callingCodeLabel',applicationTitleText:'applicationTitle',applicationLanguageText:'languageLabel',applicationNameText:'name',applicationEmailText:'email',applicationPhoneText:'phone',applicationRegionText:'region',applicationRegionPlaceholder:'selectRegion',applicationRegionTw:'taiwan',applicationRegionMy:'malaysia',applicationRegionSg:'singapore',applicationRegionHk:'hongKong',applicationRegionOther:'other',applicationOtherCode:'other',applicationConsentText:'notificationConsentLabel',applicationSubmitButton:'applyButton',applicationReviewDisclosureText:'reviewTransferDisclosure',applicationProviderLabel:'providerLabel'}))document.getElementById(id).textContent=ui[key];
+      for(const [id,key]of Object.entries({applicationCodeLabel:'callingCodeLabel',applicationTitleText:'applicationTitle',applicationLanguageText:'languageLabel',applicationNameText:'name',applicationNameHint:'rosterNameHint',applicationEmailText:'email',applicationPhoneText:'phone',applicationRegionText:'region',applicationRegionPlaceholder:'selectRegion',applicationRegionTw:'taiwan',applicationRegionMy:'malaysia',applicationRegionSg:'singapore',applicationRegionHk:'hongKong',applicationRegionOther:'other',applicationOtherCode:'other',applicationConsentText:'notificationConsentLabel',applicationSubmitButton:'applyButton',applicationReviewDisclosureText:'reviewTransferDisclosure',applicationProviderLabel:'providerLabel'}))document.getElementById(id).textContent=ui[key];
       document.getElementById('applicationNotesLabel').textContent=next==='en'?'Notes':next==='zh_CN'?'备注':'備註';
       document.getElementById('applicationIntroText').textContent=ui.applicationIntro+' '+ui.privateLink;
       document.getElementById('languageSwitch').value=next;
@@ -216,7 +216,8 @@ ${channel.platform === 'line' ? '<script src="https://static.line-scdn.net/liff/
     <nav><label><span id="applicationLanguageText">${locale === 'en' ? 'Language' : uiText(locale, '介面語言')}</span> <select id="languageSwitch">${languageOptions(locale)}</select></label></nav>
     <p id="applicationReviewDisclosureText">${(channel.platform === 'whatsapp' ? whatsappDisclosure(locale) : telegramReviewTransferDisclosure(locale)).replaceAll('&', '&amp;')}</p>
     <form id="application">
-      <label><span id="applicationNameText">${t('name')}</span><input name="name" id="applicationNameInput" autocomplete="name" maxlength="150" required></label>
+      <label><span id="applicationNameText">${t('name')}</span><input name="name" id="applicationNameInput" autocomplete="name" maxlength="150" aria-describedby="applicationNameHint" required></label>
+      <small id="applicationNameHint">${t('rosterNameHint')}</small>
       <label><span id="applicationEmailText">${t('email')}</span><input name="email" id="applicationEmailInput" type="email" autocomplete="email" maxlength="254" required></label>
       <div class="field-group"><label for="applicationPhoneInput"><span id="applicationPhoneText">${t('phone')}</span></label>
         <div class="phone-row">

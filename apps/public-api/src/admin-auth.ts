@@ -552,9 +552,18 @@ export const registerAdminRoutes = (
       pool,
       'qigong_api_runtime',
       { requestId: request.id, principalId },
-      (client) =>
-        client.query(
+      async (client) => {
+        // During a rolling upgrade the previous schema still serves reviews without hints.
+        const hints =
+          status === 'pending' &&
+          (
+            await client.query<{ available: boolean }>(
+              "SELECT to_regprocedure('admin.pending_roster_hint(uuid)') IS NOT NULL AS available"
+            )
+          ).rows[0]?.available;
+        return client.query(
           `SELECT application.id, application.platform, application.display_name, application.learner_name,
+             ${hints ? 'admin.pending_roster_hint(application.id)' : 'NULL::text'} AS roster_hint,
              application.website_email, application.phone_e164, application.requested_region_id,
              region.${adminNameColumn(locale)} AS region_name, application.status, application.created_at,
              application.decided_at, application.rejection_reason, extract(epoch from application.updated_at)::text AS revision
@@ -567,7 +576,8 @@ export const registerAdminRoutes = (
            OR strpos(lower(application.website_email),lower($2))>0 OR strpos(application.phone_e164,$2)>0)
        ORDER BY application.decided_at DESC,application.created_at,application.id LIMIT 101 OFFSET $3`,
           [status, search.data.query, (page - 1) * 100]
-        )
+        );
+      }
     );
     return { applications: result.rows.slice(0, 100), hasNext: result.rows.length > 100 };
   };
