@@ -130,6 +130,7 @@ const mockResponse = (url: string): Response => {
           ...learner,
           learner_name: unsafeName,
           display_name: unsafeName,
+          roster_hint: 'name_differs',
           platform: 'telegram',
           created_at: '2026-10-08T00:00:00Z',
           website_email: 'mock@example.com',
@@ -458,6 +459,9 @@ describe('ported administrator interface generated scripts', () => {
     await settle();
     expect(page.fields.get('status')!.textContent).toContain('Pending: 1');
     expect(page.fields.get('applications')!.textContent).toContain('Region A');
+    expect(page.fields.get('applications')!.textContent).toContain(
+      'Email and phone match; check name'
+    );
     page.fields.get('select-all')!.checked = true;
     dispatch(page.fields.get('select-all')!, 'change');
     const reject = descendants(page.fields.get('applications')!).find(

@@ -11,6 +11,7 @@ export interface AdminRosterText {
   readonly downloadTemplate: string;
   readonly importButton: string;
   readonly importing: string;
+  readonly approvedOnImport: string;
   readonly importDone: string;
   readonly importPartial: string;
   readonly importFailed: string;
@@ -44,6 +45,7 @@ export const adminRosterTexts = (locale: AdminLocale): AdminRosterText => {
       downloadTemplate: 'Download CSV template',
       importButton: 'Upload & import CSV',
       importing: 'Importing…',
+      approvedOnImport: 'Pending applications automatically approved: {count}.',
       importDone: 'Import completed: {imported} of {total} rows imported.',
       importPartial: 'Imported {imported} rows; {errors} rows skipped due to validation errors.',
       importFailed: 'Import failed. Please check the CSV format and try again.',
@@ -84,6 +86,7 @@ export const adminRosterTexts = (locale: AdminLocale): AdminRosterText => {
       downloadTemplate: '下载范例 CSV',
       importButton: '上传并汇入名单',
       importing: '汇入中…',
+      approvedOnImport: '已自动核准 {count} 笔待审核申请。',
       importDone: '汇入完成：共处理 {total} 笔，成功汇入 {imported} 笔。',
       importPartial: '成功汇入 {imported} 笔，另有 {errors} 笔因格式错误略过。',
       importFailed: '汇入失败，请确认 CSV 格式后重试。',
@@ -124,6 +127,7 @@ export const adminRosterTexts = (locale: AdminLocale): AdminRosterText => {
     downloadTemplate: '下載範例 CSV',
     importButton: '上傳並匯入名單',
     importing: '匯入中…',
+    approvedOnImport: '已自動核准 {count} 筆待審核申請。',
     importDone: '匯入完成：共處理 {total} 筆，成功匯入 {imported} 筆。',
     importPartial: '成功匯入 {imported} 筆，另有 {errors} 筆因格式錯誤略過。',
     importFailed: '匯入失敗，請確認 CSV 格式後重試。',
@@ -386,7 +390,7 @@ export const adminRosterScript = String.raw`
     }
     pager();
   };
-  const load=async()=>{
+  const load=async(successMessage='')=>{
     if(!capReady)return;
     const own=++generation;
     if(readController){try{readController.abort();}catch{}}
@@ -398,7 +402,7 @@ export const adminRosterScript = String.raw`
       const data=await api('/admin/api/learner-roster?'+new URLSearchParams({page:String(page),q}),{signal:readController?.signal});
       if(own!==generation||!capReady)return;
       render(data);
-      status('');
+      status(successMessage);
     }catch(err){
       if(isAbortError(err)||own!==generation)return;
       if(err?.status===401||err?.status===403){revokeAccess(t.failed);return;}
@@ -434,8 +438,9 @@ export const adminRosterScript = String.raw`
       const defaultCountryCode=$('roster-country-code').value||'+886';
       const res=await api('/admin/api/learner-roster/import',{method:'POST',body:{csvText,regionCode,defaultCountryCode}});
       const errList=res.errors||[];
+      const summary=(errList.length?t.importPartial:t.importDone).replace('{imported}',String(res.importedCount)).replace('{total}',String(res.totalRows)).replace('{errors}',String(errList.length))
+        +(Number.isInteger(res.autoApprovedCount)?' '+t.approvedOnImport.replace('{count}',String(res.autoApprovedCount)):'');
       if(errList.length){
-        status(t.importPartial.replace('{imported}',String(res.importedCount)).replace('{errors}',String(errList.length)),errList.length>0&&res.importedCount===0);
         const heading=node('strong',t.rowErrorsHeading);
         const ul=node('ul');
         for(const item of errList.slice(0,50)){
@@ -444,12 +449,10 @@ export const adminRosterScript = String.raw`
         }
         $('roster-import-errors').append(heading,ul);
         $('roster-import-errors').hidden=false;
-      }else{
-        status(t.importDone.replace('{imported}',String(res.importedCount)).replace('{total}',String(res.totalRows)));
       }
       fileInput.value='';
       page=1;
-      await load();
+      await load(summary);
     }catch(err){
       if(err?.status===401||err?.status===403){revokeAccess(t.importFailed);return;}
       const errList=err?.data?.errors;

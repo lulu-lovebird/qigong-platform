@@ -120,6 +120,11 @@ export const renderReviewPage = (locale: AdminLocale = 'zh_TW', canManageAdmins 
         const region=application.region_name || t.unassigned;
         meta.textContent=platform+' · '+region;
         title.append(meta);
+        if(!rejected){
+          const hints=new Map([['matched',t.rosterMatch],['ambiguous',t.rosterAmbiguous],['name_differs',t.rosterDifferent],['used',t.rosterUsed],['none',t.rosterNone]]);
+          const hint=hints.get(application.roster_hint);
+          if(hint){const label=document.createElement('small');label.textContent=hint;title.append(label);}
+        }
         const applied=document.createElement('time');
         const date=new Date(application.created_at);
         applied.dateTime=application.created_at;
