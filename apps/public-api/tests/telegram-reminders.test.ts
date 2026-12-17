@@ -26,6 +26,10 @@ describe('Telegram command presentation', () => {
   });
   it.each([
     ['checkin', '✅', 'checkin'],
+    ['打卡', '✅', 'checkin'],
+    ['打咭', '✅', 'checkin'],
+    ['練功打卡', '✅', 'checkin'],
+    ['練功打咭', '✅', 'checkin'],
     ['leaderboard', '🏆', 'leaderboard'],
     ['methods', '📈', 'method-analysis'],
     ['methodanalysis', '📈', 'method-analysis'],

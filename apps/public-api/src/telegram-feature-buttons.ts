@@ -13,6 +13,10 @@ const features: ReadonlyArray<TelegramFeature> = [
 ];
 const aliases: Readonly<Record<string, TelegramFeature>> = {
   checkin: 'checkin',
+  打卡: 'checkin',
+  打咭: 'checkin',
+  練功打卡: 'checkin',
+  練功打咭: 'checkin',
   leaderboard: 'leaderboard',
   methods: 'methods',
   methodanalysis: 'methods',
