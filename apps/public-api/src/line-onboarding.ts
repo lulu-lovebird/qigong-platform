@@ -317,7 +317,9 @@ export const registerLineOnboarding = (
         const isCheckin =
           event.type === 'message' &&
           event.message?.type === 'text' &&
-          /^(打卡|練功打卡|练功打卡|checkin|\/checkin)$/i.test(event.message.text?.trim() ?? '');
+          /^(打卡|打咭|練功打卡|練功打咭|练功打卡|checkin|\/checkin)$/i.test(
+            event.message.text?.trim() ?? ''
+          );
         const isApply =
           event.type === 'follow' ||
           (event.type === 'message' &&

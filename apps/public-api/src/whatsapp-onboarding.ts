@@ -381,7 +381,9 @@ export const registerWhatsAppOnboarding = (
                   text
                 );
               const checkin =
-                venueCommand !== null || workspace || /^(?:\/?checkin|打卡)$/i.test(text);
+                venueCommand !== null ||
+                workspace ||
+                /^(?:\/?checkin|打卡|打咭|練功打卡|練功打咭)$/i.test(text);
               const isPrivacy = /^(?:\/?privacy|隱私|\/?terms|條款)$/i.test(text);
               if (!checkin && !isPrivacy && !/^(?:\/?start|join|加入|申請)$/i.test(text)) return;
               const privacyToken = createHmac('sha256', config.appSecret)

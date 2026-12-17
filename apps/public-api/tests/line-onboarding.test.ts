@@ -115,7 +115,16 @@ describeWithDatabase('LINE onboarding and checkin', () => {
       }
     });
     try {
-      const checkinCommands = ['打卡', '練功打卡', '练功打卡', 'checkin', '/checkin', ' CHECKIN '];
+      const checkinCommands = [
+        '打卡',
+        '打咭',
+        '練功打卡',
+        '練功打咭',
+        '练功打卡',
+        'checkin',
+        '/checkin',
+        ' CHECKIN '
+      ];
       for (const text of [...checkinCommands, '選單', 'menu', '/menu', '排行榜']) {
         const raw = JSON.stringify({
           events: [

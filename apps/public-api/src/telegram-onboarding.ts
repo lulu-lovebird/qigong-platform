@@ -381,7 +381,7 @@ export const registerTelegramOnboarding = (
       const workspaceCommand =
         /^\/(checkin|leaderboard|methods|methodanalysis|achievements|history|mystats|badges|journal|share)(?:@\w+)?(?:\s|$)/i.exec(
           message.text ?? ''
-        );
+        ) ?? /^(打卡|打咭|練功打卡|練功打咭)$/i.exec(message.text?.trim() ?? '');
       const reminderCommand = /^\/(reminder|remind|remindtest)(?:@\w+)?(?:\s|$)/i.test(
         message.text ?? ''
       );
