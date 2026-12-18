@@ -435,4 +435,121 @@ describe('POST /api/website/v1/learners/me/records', () => {
     });
     expect(overrideConfig?.clients[0]?.allowedScopes).toEqual(['reports:read']);
   });
+
+  it('verifies learner:self:read for an additional client bound to its own memberIssuer and key', async () => {
+    const enEd = generateKeyPairSync('ed25519');
+    const enPublicPem = enEd.publicKey.export({ format: 'pem', type: 'spki' }).toString();
+    const enClientId = '3718ea70e29df05c';
+    const enIssuer = 'https://baiyinqigong.e-qi.org';
+    const enKid = 'wp-baiyinqigong-eqi-01';
+
+    const consumeCalls: Array<{ clientId: string }> = [];
+    const queryMock = vi.fn(async (sql: string, params?: unknown[]) => {
+      if (
+        sql.startsWith('BEGIN') ||
+        sql.startsWith('SET LOCAL') ||
+        sql.includes('set_config') ||
+        sql === 'COMMIT' ||
+        sql === 'ROLLBACK'
+      ) {
+        return { rows: [], rowCount: 0 };
+      }
+      if (sql.includes('website_reporting.consume_jti')) {
+        consumeCalls.push({ clientId: typeof params?.[0] === 'string' ? params[0] : '' });
+        return { rows: [{ consumed: true }], rowCount: 1 };
+      }
+      if (sql.includes('website_reporting.read_learner_records')) {
+        return { rows: [{ report: matchedSampleReport }], rowCount: 1 };
+      }
+      throw new Error(`Unexpected SQL: ${sql}`);
+    });
+    const pool = {
+      connect: vi.fn(async () => ({ query: queryMock, release: vi.fn() }))
+    } as unknown as Pool;
+
+    const verifier = createWebsiteReportingAuthVerifier({
+      pool,
+      authgearIssuer,
+      audience,
+      jwksUri: `${authgearIssuer}/oauth2/jwks`,
+      memberIssuer,
+      clients: [
+        {
+          clientId,
+          enabled: true,
+          allowAllOperationalRegions: true,
+          allowedRegionIds: [],
+          allowedScopes: ['reports:read', 'learner:self:read'],
+          memberIssuer,
+          allowedMemberKeyIds: ['wp-member-2026-12']
+        },
+        {
+          clientId: enClientId,
+          enabled: true,
+          allowAllOperationalRegions: true,
+          allowedRegionIds: [],
+          allowedScopes: ['reports:read', 'learner:self:read'],
+          memberIssuer: enIssuer,
+          allowedMemberKeyIds: [enKid]
+        }
+      ],
+      memberPublicKeys: [
+        { kid: 'wp-member-2026-12', alg: 'EdDSA', publicKeyPem: edPublicPem },
+        { kid: enKid, alg: 'EdDSA', publicKeyPem: enPublicPem }
+      ],
+      fetchJson: async () => ({ keys: [rsaJwk] }),
+      now: () => 1_796_600_000
+    });
+
+    const app = buildApp({
+      pool,
+      logger: false,
+      websiteReporting: {
+        pool,
+        verifier,
+        minLearners: 5,
+        cursorSecret: 'c'.repeat(64),
+        nowMs: () => 1_796_600_000_000
+      } satisfies WebsiteReportingRouteOptions
+    });
+
+    const url = '/api/website/v1/learners/me/records';
+    const body = JSON.stringify({ from: '2026-10-01', until: '2026-12-01' });
+    const bodyBytes = Buffer.from(body, 'utf8');
+    const parsed = parseCanonicalRequestUrl(url);
+    const reqHash = computeWebsiteReportingRequestHash(
+      'POST',
+      parsed.path,
+      parsed.canonicalQuery,
+      bodyBytes
+    );
+    const hdr = { alg: 'EdDSA', kid: enKid, typ: 'JWT' };
+    const cls = {
+      iss: enIssuer,
+      aud: audience,
+      azp: enClientId,
+      iat: 1_796_600_000,
+      exp: 1_796_600_045,
+      jti: randomUUID(),
+      req_hash: reqHash,
+      email: 'english.learner@example.com',
+      email_verified: true
+    };
+    const input = `${b64url(JSON.stringify(hdr))}.${b64url(JSON.stringify(cls))}`;
+    const assertion = `${input}.${b64url(sign(null, Buffer.from(input, 'ascii'), enEd.privateKey))}`;
+
+    const res = await app.inject({
+      method: 'POST',
+      url,
+      headers: {
+        authorization: `Bearer ${signM2m({ client_id: enClientId })}`,
+        [websiteReportingMemberAssertionHeader]: assertion,
+        'content-type': 'application/json'
+      },
+      payload: body
+    });
+    expect(res.statusCode).toBe(200);
+    expect(consumeCalls[0]?.clientId).toBe(enClientId);
+    await app.close();
+  });
 });

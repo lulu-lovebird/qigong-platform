@@ -15,6 +15,7 @@ import {
 } from './website-reporting-contract.js';
 import {
   createWebsiteReportingAuthVerifier,
+  normalizeOriginUrl,
   websiteReportingDefaultAudience,
   websiteReportingMemberAssertionHeader,
   WebsiteReportingError,
@@ -54,13 +55,15 @@ export interface WebsiteReportingRouteOptions {
 
 const uuidSchema = z.uuid();
 
+const memberKeyIdSchema = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[A-Za-z0-9._:-]+$/);
+
 const memberKeyEntrySchema = z
   .object({
-    kid: z
-      .string()
-      .min(1)
-      .max(128)
-      .regex(/^[A-Za-z0-9._:-]+$/),
+    kid: memberKeyIdSchema,
     alg: z.enum(['EdDSA', 'ES256']),
     publicKeyPem: z.string().min(32).max(4096)
   })
@@ -77,6 +80,22 @@ const defaultWebsiteReportingScopes: readonly WebsiteReportingScope[] = [
   'reports:read',
   'learner:self:read'
 ];
+
+const additionalClientSchema = z
+  .object({
+    clientId: z
+      .string()
+      .min(1)
+      .max(128)
+      .regex(/^[A-Za-z0-9._-]+$/),
+    memberIssuer: z.url(),
+    enabled: z.boolean().default(true),
+    allowAllOperationalRegions: z.boolean().default(false),
+    allowedRegionIds: z.array(z.uuid()).default([]),
+    allowedScopes: z.array(allowedScopeSchema).min(1).max(4).optional(),
+    allowedMemberKeyIds: z.array(memberKeyIdSchema).min(1).max(16)
+  })
+  .strict();
 
 const parseAllowedScopes = (rawValue: string | undefined): readonly WebsiteReportingScope[] => {
   if (rawValue === undefined || rawValue.trim() === '') {
@@ -104,7 +123,10 @@ export const loadWebsiteReportingConfig = (
     .url()
     .default(websiteReportingDefaultAudience)
     .parse(source.WEBSITE_REPORTING_AUDIENCE);
-  const memberIssuer = z.url().parse(source.WEBSITE_REPORTING_MEMBER_ISSUER);
+  const memberIssuer = normalizeOriginUrl(
+    z.url().parse(source.WEBSITE_REPORTING_MEMBER_ISSUER),
+    'WEBSITE_REPORTING_MEMBER_ISSUER'
+  );
   const jwksUri = source.WEBSITE_REPORTING_JWKS_URI
     ? z.url().parse(source.WEBSITE_REPORTING_JWKS_URI)
     : undefined;
@@ -148,6 +170,76 @@ export const loadWebsiteReportingConfig = (
     .parse(source.WEBSITE_REPORTING_MIN_LEARNERS);
 
   const allowedScopes = parseAllowedScopes(source.WEBSITE_REPORTING_ALLOWED_SCOPES);
+  const memberKeyIds = new Set(memberPublicKeys.map((entry) => entry.kid));
+  const primaryKeyIds =
+    source.WEBSITE_REPORTING_MEMBER_KEY_IDS !== undefined
+      ? z
+          .array(memberKeyIdSchema)
+          .min(1)
+          .max(16)
+          .parse(source.WEBSITE_REPORTING_MEMBER_KEY_IDS.split(',').map((item) => item.trim()))
+      : undefined;
+  for (const kid of primaryKeyIds ?? []) {
+    if (!memberKeyIds.has(kid)) {
+      throw new Error(`Unknown WEBSITE_REPORTING_MEMBER_KEY_IDS entry: ${kid}`);
+    }
+  }
+
+  const clients: WebsiteReportingClientPolicy[] = [
+    {
+      clientId,
+      enabled: true,
+      allowAllOperationalRegions,
+      allowedRegionIds,
+      allowedScopes,
+      memberIssuer,
+      ...(primaryKeyIds ? { allowedMemberKeyIds: [...new Set(primaryKeyIds)] } : {})
+    }
+  ];
+
+  const seenClientIds = new Set<string>([clientId]);
+  const additionalRaw = source.WEBSITE_REPORTING_ADDITIONAL_CLIENTS_JSON?.trim();
+  if (additionalRaw) {
+    const additionalEntries = z
+      .array(additionalClientSchema)
+      .max(16)
+      .parse(JSON.parse(additionalRaw) as unknown);
+    if (additionalEntries.length > 0 && primaryKeyIds === undefined) {
+      throw new Error(
+        'WEBSITE_REPORTING_MEMBER_KEY_IDS is required when WEBSITE_REPORTING_ADDITIONAL_CLIENTS_JSON defines additional clients'
+      );
+    }
+    for (const entry of additionalEntries) {
+      if (seenClientIds.has(entry.clientId)) {
+        throw new Error(`Duplicate website reporting clientId: ${entry.clientId}`);
+      }
+      if (!entry.allowAllOperationalRegions && entry.allowedRegionIds.length === 0) {
+        throw new Error(
+          `Website reporting client ${entry.clientId} requires allowAllOperationalRegions=true or non-empty allowedRegionIds`
+        );
+      }
+      for (const kid of entry.allowedMemberKeyIds) {
+        if (!memberKeyIds.has(kid)) {
+          throw new Error(`Unknown allowedMemberKeyIds entry ${kid} for ${entry.clientId}`);
+        }
+      }
+      seenClientIds.add(entry.clientId);
+      clients.push({
+        clientId: entry.clientId,
+        enabled: entry.enabled,
+        allowAllOperationalRegions: entry.allowAllOperationalRegions,
+        allowedRegionIds: entry.allowedRegionIds,
+        allowedScopes: entry.allowedScopes
+          ? [...new Set(entry.allowedScopes)]
+          : defaultWebsiteReportingScopes,
+        memberIssuer: normalizeOriginUrl(
+          entry.memberIssuer,
+          `WEBSITE_REPORTING_ADDITIONAL_CLIENTS_JSON[${entry.clientId}].memberIssuer`
+        ),
+        allowedMemberKeyIds: [...new Set(entry.allowedMemberKeyIds)]
+      });
+    }
+  }
 
   return {
     enabled: true,
@@ -155,15 +247,7 @@ export const loadWebsiteReportingConfig = (
     audience,
     memberIssuer,
     ...(jwksUri ? { jwksUri } : {}),
-    clients: [
-      {
-        clientId,
-        enabled: true,
-        allowAllOperationalRegions,
-        allowedRegionIds,
-        allowedScopes
-      }
-    ],
+    clients,
     memberPublicKeys,
     minLearners
   };

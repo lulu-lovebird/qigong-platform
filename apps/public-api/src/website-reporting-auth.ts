@@ -48,6 +48,8 @@ export interface WebsiteReportingClientPolicy {
   readonly allowAllOperationalRegions: boolean;
   readonly allowedRegionIds: readonly string[];
   readonly allowedScopes: readonly WebsiteReportingScope[];
+  readonly memberIssuer?: string;
+  readonly allowedMemberKeyIds?: readonly string[];
 }
 
 export interface WebsiteReportingMemberPublicKey {
@@ -219,7 +221,7 @@ const discoverySchema = z.object({
   jwks_uri: tokenText
 });
 
-const normalizeOriginUrl = (value: string, label: string): string => {
+export const normalizeOriginUrl = (value: string, label: string): string => {
   const url = new URL(value);
   if (url.protocol !== 'https:' || url.username || url.password || url.hash || url.search) {
     throw new Error(`${label} must be a clean HTTPS URL`);
@@ -385,14 +387,6 @@ export const createWebsiteReportingAuthVerifier = (options: WebsiteReportingAuth
     throw new Error('maxClockSkewSeconds must be between 0 and 30');
   }
 
-  const clientMap = new Map<string, WebsiteReportingClientPolicy>();
-  for (const client of options.clients) {
-    if (clientMap.has(client.clientId)) {
-      throw new Error(`Duplicate website reporting clientId: ${client.clientId}`);
-    }
-    clientMap.set(client.clientId, client);
-  }
-
   const memberKeyMap = new Map<string, { alg: 'EdDSA' | 'ES256'; key: KeyObject }>();
   for (const item of options.memberPublicKeys) {
     if (memberKeyMap.has(item.kid)) {
@@ -406,6 +400,41 @@ export const createWebsiteReportingAuthVerifier = (options: WebsiteReportingAuth
       throw new Error(`Member key ${item.kid} must be an EC public key for ES256`);
     }
     memberKeyMap.set(item.kid, { alg: item.alg, key });
+  }
+
+  const requirePerClientKeyPinning = options.clients.length > 1;
+  const clientMap = new Map<string, WebsiteReportingClientPolicy>();
+  const clientMemberIssuerMap = new Map<string, string>();
+  const clientAllowedKeysMap = new Map<string, ReadonlySet<string>>();
+  for (const client of options.clients) {
+    if (clientMap.has(client.clientId)) {
+      throw new Error(`Duplicate website reporting clientId: ${client.clientId}`);
+    }
+    clientMap.set(client.clientId, client);
+    clientMemberIssuerMap.set(
+      client.clientId,
+      client.memberIssuer !== undefined
+        ? normalizeOriginUrl(client.memberIssuer, 'client.memberIssuer')
+        : memberIssuer
+    );
+    if (requirePerClientKeyPinning && client.allowedMemberKeyIds === undefined) {
+      throw new Error(
+        `allowedMemberKeyIds is required for clientId ${client.clientId} in multi-client configuration`
+      );
+    }
+    if (client.allowedMemberKeyIds !== undefined) {
+      if (client.allowedMemberKeyIds.length === 0) {
+        throw new Error(`Empty allowedMemberKeyIds for clientId: ${client.clientId}`);
+      }
+      for (const kid of client.allowedMemberKeyIds) {
+        if (!memberKeyMap.has(kid)) {
+          throw new Error(
+            `Unknown allowedMemberKeyIds entry ${kid} for clientId: ${client.clientId}`
+          );
+        }
+      }
+      clientAllowedKeysMap.set(client.clientId, new Set(client.allowedMemberKeyIds));
+    }
   }
 
   let cachedJwks: Map<string, KeyObject> | null = null;
@@ -560,6 +589,10 @@ export const createWebsiteReportingAuthVerifier = (options: WebsiteReportingAuth
     if (!registered || registered.alg !== header.data.alg) {
       throw new WebsiteReportingError(401, 'unauthenticated');
     }
+    const allowedKeys = clientAllowedKeysMap.get(expectedClientId);
+    if (allowedKeys && !allowedKeys.has(header.data.kid)) {
+      throw new WebsiteReportingError(401, 'unauthenticated');
+    }
 
     const rawClaimsPayload = parseJsonBuffer(decodeBase64Url(rawPayload));
     const claims =
@@ -570,8 +603,9 @@ export const createWebsiteReportingAuthVerifier = (options: WebsiteReportingAuth
       throw new WebsiteReportingError(401, 'unauthenticated');
     }
 
+    const expectedIssuer = clientMemberIssuerMap.get(expectedClientId) ?? memberIssuer;
     const assertionIssuer = claims.data.iss.replace(/\/$/, '');
-    if (assertionIssuer !== memberIssuer) {
+    if (assertionIssuer !== expectedIssuer) {
       throw new WebsiteReportingError(401, 'unauthenticated');
     }
     if (!singleAudienceMatches(claims.data.aud, audience)) {
