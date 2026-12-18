@@ -571,4 +571,369 @@ describe('Website reporting Phase A (Authgear M2M + Member JWS)', () => {
       ]
     });
   });
+
+  it('supports multiple website clients with isolated memberIssuer and allowedMemberKeyIds', async () => {
+    const englishEd = generateKeyPairSync('ed25519');
+    const englishPublicPem = englishEd.publicKey.export({ format: 'pem', type: 'spki' }).toString();
+    const englishClientId = '3718ea70e29df05c';
+    const englishIssuer = 'https://baiyinqigong.e-qi.org';
+    const englishKid = 'wp-baiyinqigong-eqi-01';
+
+    const cfg = loadWebsiteReportingConfig({
+      WEBSITE_REPORTING_ENABLED: 'true',
+      WEBSITE_REPORTING_AUTHGEAR_ISSUER: authgearIssuer,
+      WEBSITE_REPORTING_MEMBER_ISSUER: memberIssuer,
+      WEBSITE_REPORTING_CLIENT_ID: clientId,
+      WEBSITE_REPORTING_ALLOW_ALL_REGIONS: 'true',
+      WEBSITE_REPORTING_MEMBER_KEY_IDS: 'wp-member-2026-12',
+      WEBSITE_REPORTING_MEMBER_PUBLIC_KEYS_JSON: JSON.stringify([
+        { kid: 'wp-member-2026-12', alg: 'EdDSA', publicKeyPem: edPublicPem },
+        { kid: englishKid, alg: 'EdDSA', publicKeyPem: englishPublicPem }
+      ]),
+      WEBSITE_REPORTING_ADDITIONAL_CLIENTS_JSON: JSON.stringify([
+        {
+          clientId: englishClientId,
+          memberIssuer: englishIssuer,
+          allowAllOperationalRegions: true,
+          allowedMemberKeyIds: [englishKid]
+        }
+      ])
+    });
+    expect(cfg?.clients).toHaveLength(2);
+    expect(cfg?.clients[1]).toMatchObject({
+      clientId: englishClientId,
+      memberIssuer: englishIssuer,
+      allowedMemberKeyIds: [englishKid],
+      allowAllOperationalRegions: true,
+      allowedScopes: ['reports:read', 'learner:self:read']
+    });
+
+    expect(() =>
+      loadWebsiteReportingConfig({
+        WEBSITE_REPORTING_ENABLED: 'true',
+        WEBSITE_REPORTING_AUTHGEAR_ISSUER: authgearIssuer,
+        WEBSITE_REPORTING_MEMBER_ISSUER: memberIssuer,
+        WEBSITE_REPORTING_CLIENT_ID: clientId,
+        WEBSITE_REPORTING_ALLOW_ALL_REGIONS: 'true',
+        WEBSITE_REPORTING_MEMBER_KEY_IDS: 'wp-member-2026-12',
+        WEBSITE_REPORTING_MEMBER_PUBLIC_KEYS_JSON: JSON.stringify([
+          { kid: 'wp-member-2026-12', alg: 'EdDSA', publicKeyPem: edPublicPem }
+        ]),
+        WEBSITE_REPORTING_ADDITIONAL_CLIENTS_JSON: JSON.stringify([
+          {
+            clientId: englishClientId,
+            memberIssuer: englishIssuer,
+            allowAllOperationalRegions: true,
+            allowedMemberKeyIds: ['missing-kid']
+          }
+        ])
+      })
+    ).toThrow(/Unknown allowedMemberKeyIds/);
+
+    const verifier = createWebsiteReportingAuthVerifier({
+      pool: {
+        connect: vi.fn(async () => ({
+          query: vi.fn(async (sql: string) =>
+            sql.includes('website_reporting.consume_jti')
+              ? { rows: [{ consumed: true }] }
+              : { rows: [] }
+          ),
+          release: vi.fn()
+        }))
+      } as unknown as Pool,
+      authgearIssuer,
+      audience,
+      memberIssuer,
+      clients: cfg!.clients,
+      memberPublicKeys: cfg!.memberPublicKeys,
+      fetchJson: async (url: string) => {
+        if (url.endsWith('/.well-known/openid-configuration')) {
+          return { issuer: authgearIssuer, jwks_uri: `${authgearIssuer}/oauth2/jwks` };
+        }
+        if (url === `${authgearIssuer}/oauth2/jwks`) {
+          return { keys: [rsaJwk] };
+        }
+        throw new Error(`Unexpected URL ${url}`);
+      },
+      now: () => 1_796_600_000
+    });
+
+    const url = '/api/website/v1/reports/overview';
+    const parsed = parseCanonicalRequestUrl(url);
+    const reqHash = computeWebsiteReportingRequestHash('GET', parsed.path, parsed.canonicalQuery);
+    const signCustomAssertion = (
+      iss: string,
+      azp: string,
+      kid: string,
+      privateKey: typeof ed.privateKey
+    ) => {
+      const hdr = { alg: 'EdDSA', kid, typ: 'JWT' };
+      const cls = {
+        iss,
+        aud: audience,
+        azp,
+        iat: 1_796_600_000,
+        exp: 1_796_600_045,
+        jti: randomUUID(),
+        req_hash: reqHash
+      };
+      const input = `${b64url(JSON.stringify(hdr))}.${b64url(JSON.stringify(cls))}`;
+      return `${input}.${b64url(sign(null, Buffer.from(input, 'ascii'), privateKey))}`;
+    };
+
+    const enOk = await verifier.verifyPhaseARequest({
+      method: 'GET',
+      rawUrl: url,
+      authorizationHeader: `Bearer ${signM2m({ client_id: englishClientId })}`,
+      memberAssertionHeader: signCustomAssertion(
+        englishIssuer,
+        englishClientId,
+        englishKid,
+        englishEd.privateKey
+      ),
+      requiredScope: 'reports:read'
+    });
+    expect(enOk.auth.clientId).toBe(englishClientId);
+    expect(enOk.auth.memberKeyId).toBe(englishKid);
+
+    // Cross-issuer mismatch: English client using Chinese memberIssuer must be rejected.
+    await expect(
+      verifier.verifyPhaseARequest({
+        method: 'GET',
+        rawUrl: url,
+        authorizationHeader: `Bearer ${signM2m({ client_id: englishClientId })}`,
+        memberAssertionHeader: signCustomAssertion(
+          memberIssuer,
+          englishClientId,
+          englishKid,
+          englishEd.privateKey
+        ),
+        requiredScope: 'reports:read'
+      })
+    ).rejects.toMatchObject({ statusCode: 401 });
+
+    // Cross-key mismatch: Chinese client using English key must be rejected.
+    await expect(
+      verifier.verifyPhaseARequest({
+        method: 'GET',
+        rawUrl: url,
+        authorizationHeader: `Bearer ${signM2m({ client_id: clientId })}`,
+        memberAssertionHeader: signCustomAssertion(
+          memberIssuer,
+          clientId,
+          englishKid,
+          englishEd.privateKey
+        ),
+        requiredScope: 'reports:read'
+      })
+    ).rejects.toMatchObject({ statusCode: 401 });
+
+    // Reverse cross-key mismatch: English client using Chinese key must be rejected.
+    await expect(
+      verifier.verifyPhaseARequest({
+        method: 'GET',
+        rawUrl: url,
+        authorizationHeader: `Bearer ${signM2m({ client_id: englishClientId })}`,
+        memberAssertionHeader: signCustomAssertion(
+          englishIssuer,
+          englishClientId,
+          'wp-member-2026-12',
+          ed.privateKey
+        ),
+        requiredScope: 'reports:read'
+      })
+    ).rejects.toMatchObject({ statusCode: 401 });
+  });
+
+  it('fails closed on invalid multi-client configs and enforces disabled additional clients', async () => {
+    const englishEd = generateKeyPairSync('ed25519');
+    const englishPublicPem = englishEd.publicKey.export({ format: 'pem', type: 'spki' }).toString();
+    const englishClientId = '3718ea70e29df05c';
+    const englishIssuer = 'https://baiyinqigong.e-qi.org';
+    const englishKid = 'wp-baiyinqigong-eqi-01';
+
+    const baseEnv = {
+      WEBSITE_REPORTING_ENABLED: 'true',
+      WEBSITE_REPORTING_AUTHGEAR_ISSUER: authgearIssuer,
+      WEBSITE_REPORTING_MEMBER_ISSUER: memberIssuer,
+      WEBSITE_REPORTING_CLIENT_ID: clientId,
+      WEBSITE_REPORTING_ALLOW_ALL_REGIONS: 'true',
+      WEBSITE_REPORTING_MEMBER_PUBLIC_KEYS_JSON: JSON.stringify([
+        { kid: 'wp-member-2026-12', alg: 'EdDSA', publicKeyPem: edPublicPem },
+        { kid: englishKid, alg: 'EdDSA', publicKeyPem: englishPublicPem }
+      ])
+    };
+
+    // Additional clients require WEBSITE_REPORTING_MEMBER_KEY_IDS on the primary client.
+    expect(() =>
+      loadWebsiteReportingConfig({
+        ...baseEnv,
+        WEBSITE_REPORTING_ADDITIONAL_CLIENTS_JSON: JSON.stringify([
+          {
+            clientId: englishClientId,
+            memberIssuer: englishIssuer,
+            allowAllOperationalRegions: true,
+            allowedMemberKeyIds: [englishKid]
+          }
+        ])
+      })
+    ).toThrow(/WEBSITE_REPORTING_MEMBER_KEY_IDS is required/);
+
+    // Blank or empty-segment WEBSITE_REPORTING_MEMBER_KEY_IDS must fail closed.
+    expect(() =>
+      loadWebsiteReportingConfig({ ...baseEnv, WEBSITE_REPORTING_MEMBER_KEY_IDS: '' })
+    ).toThrow();
+    expect(() =>
+      loadWebsiteReportingConfig({
+        ...baseEnv,
+        WEBSITE_REPORTING_MEMBER_KEY_IDS: `wp-member-2026-12,,${englishKid}`
+      })
+    ).toThrow();
+
+    // Unknown primary key ID must fail closed.
+    expect(() =>
+      loadWebsiteReportingConfig({ ...baseEnv, WEBSITE_REPORTING_MEMBER_KEY_IDS: 'missing-kid' })
+    ).toThrow(/Unknown WEBSITE_REPORTING_MEMBER_KEY_IDS/);
+
+    // Duplicate clientId must fail closed.
+    expect(() =>
+      loadWebsiteReportingConfig({
+        ...baseEnv,
+        WEBSITE_REPORTING_MEMBER_KEY_IDS: 'wp-member-2026-12',
+        WEBSITE_REPORTING_ADDITIONAL_CLIENTS_JSON: JSON.stringify([
+          {
+            clientId,
+            memberIssuer: englishIssuer,
+            allowAllOperationalRegions: true,
+            allowedMemberKeyIds: [englishKid]
+          }
+        ])
+      })
+    ).toThrow(/Duplicate website reporting clientId/);
+
+    // Additional client without operational regions must fail closed.
+    expect(() =>
+      loadWebsiteReportingConfig({
+        ...baseEnv,
+        WEBSITE_REPORTING_MEMBER_KEY_IDS: 'wp-member-2026-12',
+        WEBSITE_REPORTING_ADDITIONAL_CLIENTS_JSON: JSON.stringify([
+          {
+            clientId: englishClientId,
+            memberIssuer: englishIssuer,
+            allowAllOperationalRegions: false,
+            allowedRegionIds: [],
+            allowedMemberKeyIds: [englishKid]
+          }
+        ])
+      })
+    ).toThrow(/requires allowAllOperationalRegions=true/);
+
+    const mockPool = {
+      connect: vi.fn(async () => ({
+        query: vi.fn(async () => ({ rows: [{ consumed: true }] })),
+        release: vi.fn()
+      }))
+    } as unknown as Pool;
+    const mockFetch = async () => ({ keys: [rsaJwk] });
+
+    // Verifier rejects multi-client configs missing allowedMemberKeyIds or referencing unknown kids.
+    expect(() =>
+      createWebsiteReportingAuthVerifier({
+        pool: mockPool,
+        authgearIssuer,
+        audience,
+        memberIssuer,
+        jwksUri: `${authgearIssuer}/oauth2/jwks`,
+        fetchJson: mockFetch,
+        clients: [
+          {
+            clientId,
+            enabled: true,
+            allowAllOperationalRegions: true,
+            allowedRegionIds: [],
+            allowedScopes: ['reports:read']
+          },
+          {
+            clientId: englishClientId,
+            enabled: true,
+            allowAllOperationalRegions: true,
+            allowedRegionIds: [],
+            allowedScopes: ['reports:read'],
+            memberIssuer: englishIssuer,
+            allowedMemberKeyIds: [englishKid]
+          }
+        ],
+        memberPublicKeys: [
+          { kid: 'wp-member-2026-12', alg: 'EdDSA', publicKeyPem: edPublicPem },
+          { kid: englishKid, alg: 'EdDSA', publicKeyPem: englishPublicPem }
+        ]
+      })
+    ).toThrow(/allowedMemberKeyIds is required/);
+
+    expect(() =>
+      createWebsiteReportingAuthVerifier({
+        pool: mockPool,
+        authgearIssuer,
+        audience,
+        memberIssuer,
+        jwksUri: `${authgearIssuer}/oauth2/jwks`,
+        fetchJson: mockFetch,
+        clients: [
+          {
+            clientId,
+            enabled: true,
+            allowAllOperationalRegions: true,
+            allowedRegionIds: [],
+            allowedScopes: ['reports:read'],
+            allowedMemberKeyIds: ['unknown-kid']
+          }
+        ],
+        memberPublicKeys: [{ kid: 'wp-member-2026-12', alg: 'EdDSA', publicKeyPem: edPublicPem }]
+      })
+    ).toThrow(/Unknown allowedMemberKeyIds/);
+
+    // Disabled additional client is rejected with 403 forbidden.
+    const disabledVerifier = createWebsiteReportingAuthVerifier({
+      pool: mockPool,
+      authgearIssuer,
+      audience,
+      memberIssuer,
+      jwksUri: `${authgearIssuer}/oauth2/jwks`,
+      fetchJson: mockFetch,
+      now: () => 1_796_600_000,
+      clients: [
+        {
+          clientId,
+          enabled: true,
+          allowAllOperationalRegions: true,
+          allowedRegionIds: [],
+          allowedScopes: ['reports:read'],
+          allowedMemberKeyIds: ['wp-member-2026-12']
+        },
+        {
+          clientId: englishClientId,
+          enabled: false,
+          allowAllOperationalRegions: true,
+          allowedRegionIds: [],
+          allowedScopes: ['reports:read'],
+          memberIssuer: englishIssuer,
+          allowedMemberKeyIds: [englishKid]
+        }
+      ],
+      memberPublicKeys: [
+        { kid: 'wp-member-2026-12', alg: 'EdDSA', publicKeyPem: edPublicPem },
+        { kid: englishKid, alg: 'EdDSA', publicKeyPem: englishPublicPem }
+      ]
+    });
+
+    await expect(
+      disabledVerifier.verifyPhaseARequest({
+        method: 'GET',
+        rawUrl: '/api/website/v1/reports/overview',
+        authorizationHeader: `Bearer ${signM2m({ client_id: englishClientId })}`,
+        memberAssertionHeader: 'unused',
+        requiredScope: 'reports:read'
+      })
+    ).rejects.toMatchObject({ statusCode: 403 });
+  });
 });
