@@ -90,7 +90,7 @@ export const renderReviewPage = (locale: AdminLocale = 'zh_TW', canManageAdmins 
       const response = await fetch(path, { credentials: 'same-origin', cache: 'no-store',...(query?{method:'POST',headers:{'content-type':'application/json','x-csrf-token':csrf()||''},body:JSON.stringify({query})}:{}) }).catch(()=>{throw new Error(t.applicationsFailed);});
       if (response.status === 401) { if (!globalThis.__qigongLoginRedirect) { globalThis.__qigongLoginRedirect = true; location.assign('/admin/auth/login'); } return; }
       if (!response.ok) throw new Error(t.applicationsFailed);
-      const { applications,hasNext } = await response.json().catch(()=>{throw new Error(t.applicationsFailed);});
+      const { applications,hasNext,regions=[] } = await response.json().catch(()=>{throw new Error(t.applicationsFailed);});
       el('review-next').disabled=!hasNext;
       status.textContent = applications.length ? message(rejected?'rejectedCount':'pendingCount',{count:applications.length}) : (rejected?t.noRejected:t.noApplications);
       for (const application of applications) {
@@ -185,13 +185,113 @@ export const renderReviewPage = (locale: AdminLocale = 'zh_TW', canManageAdmins 
         }else{
           const cancel=document.createElement('button');
           cancel.type='button';cancel.className='secondary';cancel.textContent=t.cancelReject;
+          const editBtn=document.createElement('button');
+          editBtn.type='button';editBtn.className='secondary';editBtn.textContent=t.editApplication;
+          editBtn.setAttribute('aria-expanded','false');
+          const editForm=document.createElement('div');
+          editForm.className='review-edit-form';
+          editForm.hidden=true;
+          const regionField=document.createElement('label');
+          regionField.textContent=t.editRegionLabel+' ';
+          const regionSelect=document.createElement('select');
+          regionSelect.setAttribute('aria-label',t.editRegionLabel);
+          for(const r of regions){
+            const opt=document.createElement('option');
+            opt.value=r.id;opt.textContent=r.name;
+            if(r.id===application.requested_region_id)opt.selected=true;
+            regionSelect.append(opt);
+          }
+          regionField.append(regionSelect);
+          const emailField=document.createElement('label');
+          emailField.textContent=t.editEmailLabel+' ';
+          const emailInput=document.createElement('input');
+          emailInput.type='email';emailInput.maxLength=254;
+          emailInput.value=application.website_email||'';
+          emailInput.setAttribute('aria-label',t.editEmailLabel);
+          emailField.append(emailInput);
+          const phoneField=document.createElement('label');
+          phoneField.textContent=t.editPhoneLabel+' ';
+          const phoneInput=document.createElement('input');
+          phoneInput.type='tel';phoneInput.maxLength=20;
+          phoneInput.value=application.phone_e164||'';
+          phoneInput.setAttribute('aria-label',t.editPhoneLabel);
+          phoneField.append(phoneInput);
+          const editReasonInput=document.createElement('input');
+          editReasonInput.type='text';editReasonInput.maxLength=500;
+          editReasonInput.placeholder=t.editReasonPlaceholder;
+          editReasonInput.setAttribute('aria-label',t.editReasonLabel);
+          const saveEditBtn=document.createElement('button');
+          saveEditBtn.type='button';saveEditBtn.textContent=t.saveEdit;
+          const cancelEditBtn=document.createElement('button');
+          cancelEditBtn.type='button';cancelEditBtn.className='secondary';cancelEditBtn.textContent=t.cancelEdit;
+          const editActions=document.createElement('div');
+          editActions.className='actions';
+          editActions.append(editReasonInput,cancelEditBtn,saveEditBtn);
+          editForm.append(regionField,emailField,phoneField,editActions);
           const toggleReason=open=>{
             reason.hidden=cancel.hidden=!open;
             approve.hidden=open;
+            editBtn.hidden=open;
+            if(open){editForm.hidden=true;editBtn.setAttribute('aria-expanded','false');}
             reject.textContent=open?t.confirmReject:t.reject;
             reject.setAttribute('aria-expanded',String(open));
           };
+          const toggleEdit=open=>{
+            editForm.hidden=!open;
+            editBtn.setAttribute('aria-expanded',String(open));
+            if(open){reason.hidden=cancel.hidden=true;approve.hidden=false;reject.textContent=t.reject;reject.setAttribute('aria-expanded','false');regionSelect.focus();}
+          };
           toggleReason(false);
+          editBtn.addEventListener('click',()=>{
+            if(loading||writing)return;
+            toggleEdit(editForm.hidden);
+          });
+          cancelEditBtn.addEventListener('click',()=>{
+            if(writing)return;
+            regionSelect.value=application.requested_region_id||'';
+            emailInput.value=application.website_email||'';
+            phoneInput.value=application.phone_e164||'';
+            editReasonInput.value='';
+            toggleEdit(false);
+            editBtn.focus();
+          });
+          saveEditBtn.addEventListener('click',async()=>{
+            if(loading||writing)return;
+            const nextRegionId=regionSelect.value;
+            const nextEmail=emailInput.value.trim();
+            const nextPhone=phoneInput.value.trim();
+            const nextReason=editReasonInput.value.trim();
+            if(!nextEmail||!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(nextEmail)){status.textContent=t.editInvalidEmail;emailInput.focus();return;}
+            if(!nextPhone||!/^\\+[1-9][0-9]{6,14}$/.test(nextPhone)){status.textContent=t.editInvalidPhone;phoneInput.focus();return;}
+            if(!nextReason){status.textContent=t.editReasonRequired;editReasonInput.focus();return;}
+            if(nextRegionId===application.requested_region_id && nextEmail.toLowerCase()===(application.website_email||'').toLowerCase() && nextPhone===(application.phone_e164||'')){
+              status.textContent=t.editNoChange;return;
+            }
+            if(nextRegionId!==application.requested_region_id){
+              const nextRegionName=(regions.find(r=>r.id===nextRegionId)||{}).name||nextRegionId;
+              if(!confirm(message('editConfirmTransfer',{name:application.learner_name||application.display_name||t.noName,region:nextRegionName})))return;
+            }
+            writing=true;saveEditBtn.disabled=cancelEditBtn.disabled=approve.disabled=reject.disabled=editBtn.disabled=true;
+            try{
+              const response=await fetch('/admin/api/applications/'+encodeURIComponent(application.id)+'/update',{
+                method:'POST',credentials:'same-origin',headers:{'content-type':'application/json','x-csrf-token':csrf()||''},
+                body:JSON.stringify({revision:application.revision,regionId:nextRegionId,email:nextEmail,phone:nextPhone,reason:nextReason})
+              }).catch(()=>{throw new Error(t.editFailed);});
+              if(response.status===401){if(!globalThis.__qigongLoginRedirect){globalThis.__qigongLoginRedirect=true;location.assign('/admin/auth/login');}return;}
+              if(!response.ok){
+                const err=await response.json().catch(()=>({}));
+                if(response.status===403)throw new Error(t.editDenied);
+                if(response.status===409)throw new Error(t.editConflict);
+                if(err.error==='no_application_changes')throw new Error(t.editNoChange);
+                throw new Error(t.editFailed);
+              }
+              await load();
+              status.textContent=t.editSaved+' '+status.textContent;
+            }catch(error){
+              status.textContent=localizedFailure(error,t.editFailed);
+              saveEditBtn.disabled=cancelEditBtn.disabled=approve.disabled=reject.disabled=editBtn.disabled=false;
+            }finally{writing=false;}
+          });
           reject.addEventListener('click',()=>{
             if(reason.hidden){toggleReason(true);reason.focus();return;}
             return decide('rejected');
@@ -200,7 +300,8 @@ export const renderReviewPage = (locale: AdminLocale = 'zh_TW', canManageAdmins 
             if(writing)return;
             reason.value='';toggleReason(false);reject.focus();
           });
-          actions.append(approve,reason,cancel,reject);
+          actions.append(approve,editBtn,reason,cancel,reject);
+          card.append(editForm);
         }
         list.append(card);
       }

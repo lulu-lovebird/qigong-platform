@@ -548,7 +548,7 @@ export const registerAdminRoutes = (
       return reply.code(400).send({ error: 'invalid_filter' });
     const { status, page, lang } = filter.data;
     const locale = lang ?? resolveAdminLocale({}, request.headers.cookie);
-    const result = await withRequestContext(
+    const { applications, hasNext, regions } = await withRequestContext(
       pool,
       'qigong_api_runtime',
       { requestId: request.id, principalId },
@@ -561,7 +561,7 @@ export const registerAdminRoutes = (
               "SELECT to_regprocedure('admin.pending_roster_hint(uuid)') IS NOT NULL AS available"
             )
           ).rows[0]?.available;
-        return client.query(
+        const rows = await client.query(
           `SELECT application.id, application.platform, application.display_name, application.learner_name,
              ${hints ? 'admin.pending_roster_hint(application.id)' : 'NULL::text'} AS roster_hint,
              application.website_email, application.phone_e164, application.requested_region_id,
@@ -577,9 +577,23 @@ export const registerAdminRoutes = (
        ORDER BY application.decided_at DESC,application.created_at,application.id LIMIT 101 OFFSET $3`,
           [status, search.data.query, (page - 1) * 100]
         );
+        const regionRows =
+          status === 'pending'
+            ? await client.query<{ id: string; name: string }>(
+                `SELECT id, ${adminNameColumn(locale)} AS name
+                   FROM core.regions
+                  WHERE active AND region_type='operational'
+                  ORDER BY code`
+              )
+            : { rows: [] as { id: string; name: string }[] };
+        return {
+          applications: rows.rows.slice(0, 100),
+          hasNext: rows.rows.length > 100,
+          regions: regionRows.rows
+        };
       }
     );
-    return { applications: result.rows.slice(0, 100), hasNext: result.rows.length > 100 };
+    return { applications, hasNext, regions };
   };
   app.get('/admin/api/applications', listApplications);
   app.post('/admin/api/applications', listApplications);
@@ -625,6 +639,92 @@ export const registerAdminRoutes = (
         return reply.code(409).send({ error: 'application_review_rejected' });
       app.log.warn({ requestId: request.id }, 'application reconsideration unavailable');
       return reply.code(503).send({ error: 'application_review_unavailable' });
+    }
+  });
+
+  app.post('/admin/api/applications/:id/update', { bodyLimit: 4096 }, async (request, reply) => {
+    void reply.header('cache-control', 'no-store');
+    const principalId = await principalFor(request);
+    if (!principalId) return reply.code(401).send({ error: 'unauthenticated' });
+    if (!reviewCsrf(request)) return reply.code(403).send({ error: 'invalid_csrf' });
+    const params = z.object({ id: z.uuid() }).safeParse(request.params);
+    const body = z
+      .object({
+        revision,
+        regionId: z.uuid(),
+        email: z
+          .string()
+          .trim()
+          .min(3)
+          .max(254)
+          .refine((value) => !value.includes('\0') && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)),
+        phone: z
+          .string()
+          .trim()
+          .regex(/^\+[1-9][0-9]{6,14}$/),
+        reason: z
+          .string()
+          .trim()
+          .refine(
+            (value) => [...value].length >= 1 && [...value].length <= 500 && !value.includes('\0')
+          )
+      })
+      .strict()
+      .safeParse(request.body);
+    if (!params.success || !body.success)
+      return reply.code(400).send({ error: 'invalid_application_update' });
+    try {
+      const updated = await withRequestContext(
+        pool,
+        'qigong_api_runtime',
+        { requestId: request.id, principalId },
+        (client) =>
+          client.query<{ data: unknown }>(
+            'SELECT identity.update_pending_application($1,$2,$3,$4,$5,$6) AS data',
+            [
+              params.data.id,
+              body.data.revision,
+              body.data.regionId,
+              body.data.email,
+              body.data.phone,
+              body.data.reason
+            ]
+          )
+      );
+      return updated.rows[0]?.data ?? { ok: true };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '';
+      if (
+        message === 'no application changes' ||
+        message === 'invalid application region' ||
+        message === 'invalid application email' ||
+        message === 'invalid application phone' ||
+        message === 'invalid application edit reason'
+      ) {
+        return reply.code(400).send({
+          error:
+            message === 'no application changes'
+              ? 'no_application_changes'
+              : 'invalid_application_update'
+        });
+      }
+      if (
+        message === 'onboarding review permission denied' ||
+        (error instanceof Error && 'code' in error && String(error.code) === '42501')
+      ) {
+        return reply.code(403).send({ error: 'application_edit_denied' });
+      }
+      if (
+        message === 'application is not pending' ||
+        message === 'application edit conflict' ||
+        (error instanceof Error &&
+          'code' in error &&
+          ['23505', '40001'].includes(String(error.code)))
+      ) {
+        return reply.code(409).send({ error: 'application_edit_conflict' });
+      }
+      app.log.warn({ requestId: request.id }, 'application update unavailable');
+      return reply.code(503).send({ error: 'application_edit_unavailable' });
     }
   });
 

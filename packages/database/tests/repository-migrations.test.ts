@@ -55,7 +55,7 @@ describeWithDatabase('repository migrations', () => {
     const status = await getMigrationStatus(
       pool,
       '0001_platform_baseline.sql',
-      '0099_roster_region_filter.sql'
+      '0100_admin_edit_pending_application.sql'
     );
 
     expect(first.applied).toEqual([
@@ -157,13 +157,14 @@ describeWithDatabase('repository migrations', () => {
       '0096_guishou_all_learners.sql',
       '0097_reconsider_learner_applications.sql',
       '0098_roster_pending_recheck.sql',
-      '0099_roster_region_filter.sql'
+      '0099_roster_region_filter.sql',
+      '0100_admin_edit_pending_application.sql'
     ]);
     expect(second.applied).toEqual([]);
     expect(status).toEqual({
-      currentVersion: '0099_roster_region_filter.sql',
+      currentVersion: '0100_admin_edit_pending_application.sql',
       minimumVersion: '0001_platform_baseline.sql',
-      maximumVersion: '0099_roster_region_filter.sql',
+      maximumVersion: '0100_admin_edit_pending_application.sql',
       ready: true
     });
     const optionalLocaleContract = await pool.query<{
@@ -282,7 +283,8 @@ describeWithDatabase('repository migrations', () => {
         '0096_guishou_all_learners.sql',
         '0097_reconsider_learner_applications.sql',
         '0098_roster_pending_recheck.sql',
-        '0099_roster_region_filter.sql'
+        '0099_roster_region_filter.sql',
+        '0100_admin_edit_pending_application.sql'
       ]);
       expect((await runMigrations(pool, currentMigrationsDirectory)).applied).toEqual([]);
       expect((await pool.query('SELECT * FROM identity.people ORDER BY id')).rows).toEqual(
@@ -312,7 +314,7 @@ describeWithDatabase('repository migrations', () => {
         await getMigrationStatus(
           pool,
           '0001_platform_baseline.sql',
-          '0099_roster_region_filter.sql'
+          '0100_admin_edit_pending_application.sql'
         )
       ).toMatchObject({ ready: true });
       expect(

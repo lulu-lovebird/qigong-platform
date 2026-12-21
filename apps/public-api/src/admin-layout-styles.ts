@@ -59,6 +59,10 @@ footer { font-size:.75rem; color:var(--muted); margin-top:1.25rem; } details sum
 #applications .actions { grid-area:actions; justify-content:flex-end; }
 #applications .actions input { width:clamp(9rem,17vw,18rem); }
 #applications .actions [hidden] { display:none; }
+#applications .review-edit-form { grid-column:1 / -1; display:flex; flex-wrap:wrap; align-items:center; gap:.5rem .8rem; margin-top:.4rem; padding-top:.45rem; border-top:1px solid var(--border); }
+#applications .review-edit-form[hidden] { display:none; }
+#applications .review-edit-form label { display:flex; align-items:center; gap:.35rem; font-size:.875rem; }
+#applications .review-edit-form .actions { width:100%; justify-content:flex-end; }
 #applications .review-rejected { grid-template-areas:"name time" "contact contact" "detail detail" "actions actions"; grid-template-columns:minmax(0,1fr) auto; }
 #applications .review-rejected p { grid-area:detail; margin:.12rem 0; }
 #applications .review-rejected input { flex:1 1 12rem; }
