@@ -10,6 +10,11 @@ import { supportedCountryPhoneRules } from './phone-e164.js';
 const rosterQuerySchema = z
   .object({
     page: z.coerce.number().int().min(1).max(1000).default(1),
+    region: z
+      .string()
+      .max(64)
+      .regex(/^[a-zA-Z0-9_-]+$/)
+      .optional(),
     q: z.string().trim().max(100).default('')
   })
   .strict();
@@ -56,7 +61,8 @@ export const registerAdminRosterRoutes = (
     }>(
       principalId,
       requestId,
-      `SELECT (admin.roster_import_capabilities() || jsonb_build_object('canManageAdmins', admin.can_manage_admin_access())) AS data`
+      `SELECT (admin.roster_import_capabilities() || jsonb_build_object('canManageAdmins', admin.can_manage_admin_access(),
+        'canFilterRegion',to_regprocedure('admin.list_learner_roster_region(integer,text,text)') IS NOT NULL)) AS data`
     );
 
   const mapError = (e: unknown) => {
@@ -203,8 +209,12 @@ export const registerAdminRosterRoutes = (
       const result = await execute(
         principal,
         request.id,
-        'SELECT admin.list_learner_roster($1, $2) AS data',
-        [parsed.data.page, parsed.data.q]
+        parsed.data.region
+          ? 'SELECT admin.list_learner_roster_region($1, $2, $3) AS data'
+          : 'SELECT admin.list_learner_roster($1, $2) AS data',
+        parsed.data.region
+          ? [parsed.data.page, parsed.data.q, parsed.data.region]
+          : [parsed.data.page, parsed.data.q]
       );
       const queryMs = roundMs(performance.now() - queryStartedAt);
       const durationMs = roundMs(performance.now() - startedAt);
