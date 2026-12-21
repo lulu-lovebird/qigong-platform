@@ -25,7 +25,7 @@ describe('admin pending application editing (#83 Phase 1)', () => {
 
   it('defines SECURITY DEFINER update_pending_application with auth, optimistic lock, notification detach, and audit log', () => {
     const sql = readFileSync(
-      new URL('../../../migrations/0099_admin_edit_pending_application.sql', import.meta.url),
+      new URL('../../../migrations/0100_admin_edit_pending_application.sql', import.meta.url),
       'utf8'
     );
     expect(sql).toContain('CREATE FUNCTION identity.update_pending_application(');
