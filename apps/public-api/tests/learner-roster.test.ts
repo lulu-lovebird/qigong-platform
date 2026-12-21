@@ -164,6 +164,19 @@ describe('admin learner roster routes', () => {
     return { app, executed };
   };
 
+  it('validates an optional region and binds it separately from search and pagination', async () => {
+    const { app, executed } = createApp([]);
+    expect((await app.inject('/admin/api/learner-roster?region=%20')).statusCode).toBe(400);
+    expect(
+      (await app.inject('/admin/api/learner-roster?region=my-general&page=2&q=Test')).statusCode
+    ).toBe(200);
+    expect(executed[0]).toEqual({
+      sql: 'SELECT admin.list_learner_roster_region($1, $2, $3) AS data',
+      values: [2, 'Test', 'my-general']
+    });
+    await app.close();
+  });
+
   it('normalizes regional admin CSV phone numbers using their region default country code', async () => {
     const { app, executed } = createApp([
       {
@@ -371,7 +384,7 @@ rosterPgSuite('SG/MY/HK roster partial name matching (PostgreSQL)', () => {
   beforeAll(async () => {
     db = await createIsolatedTestDatabase(rosterPgBase!);
     const first = await runMigrations(db.pool, rosterMigrationsDir, 'vitest-roster-0094');
-    expect(first.applied.at(-1)).toBe('0098_roster_pending_recheck.sql');
+    expect(first.applied.at(-1)).toBe('0099_roster_region_filter.sql');
     expect((await runMigrations(db.pool, rosterMigrationsDir)).applied).toEqual([]);
 
     loginRole = `qigong_roster_${randomUUID().replaceAll('-', '')}`;
@@ -1089,6 +1102,43 @@ rosterPgSuite('SG/MY/HK roster partial name matching (PostgreSQL)', () => {
     expect(await upload(rows, 'my-general', actor)).toBe(0);
     expect(await hint(local.id)).toEqual({ hint: 'ambiguous' });
     await expect(upload(rows, 'sg-general', actor)).rejects.toThrow('roster import access denied');
+    const list = async (region: string | null, page = 1, principal = actor) => {
+      const result = await rosterQuery(
+        'SELECT admin.list_learner_roster_region($1,$2,$3) AS data',
+        [page, 'scopefixture', region],
+        principal
+      );
+      return (
+        result.rows[0] as { data: { entries: { id: string; regionCode: string }[]; total: number } }
+      ).data;
+    };
+    const batch = Array.from({ length: 21 }, (_, i) =>
+      entry('ScopeFixture ' + i, 'scopefixture' + i)
+    );
+    await upload(batch, 'my-general');
+    await upload([batch[0]!], 'sg-general');
+    await upload([batch[0]!], null);
+    const first = await list('my-general'),
+      second = await list('my-general', 2);
+    expect(first.total).toBe(21);
+    expect(first.entries).toHaveLength(20);
+    expect(second.entries).toHaveLength(1);
+    const all = first.entries.concat(second.entries);
+    expect(new Set(all.map((x) => x.id)).size).toBe(21);
+    expect(all.every((x) => x.regionCode === 'my-general')).toBe(true);
+    expect((await list('sg-general', 1, adminPrincipalId)).total).toBe(1);
+    for (const code of [null, 'unknown', 'sg-general'])
+      expect(await list(code)).toEqual({ total: 0, entries: [] });
+    await expect(list('my-general', 1, randomUUID())).rejects.toThrow(
+      'roster import access denied'
+    );
+    expect(
+      (
+        await db.pool.query(
+          "SELECT has_function_privilege('public',oid,'execute') OR has_function_privilege('qigong_worker_runtime',oid,'execute') AS exposed FROM pg_proc WHERE proname='list_learner_roster_region'"
+        )
+      ).rows
+    ).toEqual([{ exposed: false }]);
   });
 
   it('keeps helper functions locked down from runtime and public roles', async () => {
@@ -1304,6 +1354,40 @@ describe('admin learner roster page client behavior', () => {
   const settle = async () => {
     for (let i = 0; i < 6; i++) await setImmediate();
   };
+
+  it('keeps list scope independent of import and resets pagination when filtering', async () => {
+    const urls: string[] = [];
+    const page = runPage(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      urls.push(url);
+      if (url.endsWith('/capabilities'))
+        return Response.json({
+          canImportRoster: true,
+          hasGlobalScope: true,
+          canFilterRegion: true,
+          regions: [{ code: 'my-general', nameZhTw: '馬來西亞' }]
+        });
+      return Response.json({
+        total: 21,
+        entries: [{ name: 'Example', className: 'ABC', email: 'mock@example.org' }]
+      });
+    });
+    await settle();
+    const field = (key: string) => page.fields.get('roster-' + key)!;
+    (field('next').onclick as () => void)();
+    await settle();
+    expect(field('range').textContent).toBe('21–21 / 21');
+    const scope = field('scope');
+    expect(scope.hidden).toBe(false);
+    scope.value = 'my-general';
+    field('query').value = 'ABC';
+    (scope.onchange as () => void)();
+    await settle();
+    expect(urls.at(-1)).toBe('/admin/api/learner-roster?page=1&q=ABC&region=my-general');
+    expect(field('region').value).toBe('');
+    expect(field('entries').textContent).toContain('mock@example.org');
+    expect(field('count').textContent).toBe('21');
+  });
 
   it('retains the auto-approval count after refreshing a successful import', async () => {
     const page = runPage(async (input) => {
