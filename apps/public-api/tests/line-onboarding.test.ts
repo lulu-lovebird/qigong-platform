@@ -97,7 +97,192 @@ describeWithDatabase('LINE onboarding and checkin', () => {
     await maintenance.end();
   });
 
+  it('routes only verified private users, and creates a form only on explicit verified friend entry', async () => {
+    const subject = 'U' + randomUUID().replaceAll('-', '');
+    const verifyFriendship = vi.fn(
+      async (access: string, uid: string) => access === 'friend' && uid === subject
+    );
+    const app = buildApp({
+      pool: runtimePool,
+      logger: false,
+      line: {
+        channelSecret: secret,
+        channelAccessToken: 'dummy',
+        loginChannelId: '123456',
+        liffId: '123456-test',
+        verifyFriendship,
+        verifyIdToken: async (value) => {
+          if (value !== 'valid') throw Error('unverified');
+          return subject;
+        }
+      }
+    });
+    const entry = (
+      body: Record<string, unknown> = {},
+      origin = 'https://checkin.baiyinqigong.org'
+    ) =>
+      app.inject({
+        method: 'POST',
+        url: '/line/onboarding/entry',
+        headers: { origin },
+        payload: { idToken: 'valid', locale: 'zh_TW', start: false, ...body }
+      });
+    const replies: unknown[] = [];
+    vi.stubGlobal('fetch', async (url: string, options: RequestInit) => {
+      expect(url).toBe('https://api.line.me/v2/bot/message/reply');
+      if (typeof options.body !== 'string') throw Error('Expected reply JSON');
+      replies.push(JSON.parse(options.body));
+      return new Response('{}');
+    });
+    const send = async (type = 'follow') => {
+      const raw = JSON.stringify({
+        events: [
+          {
+            type,
+            webhookEventId: randomUUID(),
+            replyToken: 'reply-token',
+            source: { type: 'user', userId: subject },
+            ...(type === 'message' ? { message: { type: 'text', text: '打卡' } } : {})
+          }
+        ]
+      });
+      const response = await app.inject({
+        method: 'POST',
+        url: '/line/webhook',
+        payload: raw,
+        headers: {
+          'content-type': 'application/json',
+          'x-line-signature': createHmac('sha256', secret).update(raw).digest('base64')
+        }
+      });
+      expect(response.statusCode).toBe(200);
+      return JSON.stringify(replies.at(-1));
+    };
+    try {
+      expect((await entry({}, 'https://other.invalid')).statusCode).toBe(403);
+      expect((await entry({ userId: lineUser })).statusCode).toBe(400);
+      expect((await entry({ idToken: 'bad' })).statusCode).toBe(401);
+      expect(await send()).toContain('歡迎加入白雁氣功');
+      expect(await send('message')).toContain('打卡前，請先填寫基本資料');
+      expect(replies).toHaveLength(2);
+      expect(JSON.stringify(replies)).toContain('接續專屬邀請');
+      for (const reply of replies) {
+        expect(reply).toMatchObject({
+          messages: [
+            {
+              type: 'flex',
+              contents: {
+                footer: {
+                  contents: [
+                    { action: { type: 'uri', uri: 'https://liff.line.me/123456-test/start' } },
+                    { action: { type: 'message', text: '接續專屬邀請' } }
+                  ]
+                }
+              }
+            }
+          ]
+        });
+        expect(JSON.stringify(reply)).not.toContain(subject);
+      }
+      expect((await entry()).json()).toMatchObject({ label: '填寫基本資料' });
+      expect((await entry({ start: true, accessToken: 'other' })).json()).toMatchObject({
+        label: '加入小幫手好友'
+      });
+      expect(
+        (await pool.query('select 1 from platform.line_links where line_user_id=$1', [subject]))
+          .rowCount
+      ).toBe(0);
+      const link = await entry({ start: true, accessToken: 'friend' });
+      expect(link.headers['cache-control']).toBe('no-store');
+      const { token } = link.json<{ token: string }>();
+      expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+      await send('message');
+      expect(
+        (
+          await pool.query(
+            "select 1 from platform.line_links where line_user_id=$1 and token_hash=public.digest($2,'sha256')",
+            [subject, token]
+          )
+        ).rowCount
+      ).toBe(1);
+      expect(
+        (
+          await app.inject({
+            method: 'POST',
+            url: '/line/onboarding/apply',
+            headers: { origin: 'https://checkin.baiyinqigong.org' },
+            payload: {
+              idToken: 'valid',
+              token,
+              name: 'Guide',
+              phone: '+886912340001',
+              email: 'guide@example.org',
+              region: 'tw-general'
+            }
+          })
+        ).json()
+      ).toEqual({ status: 'pending' });
+      expect(await send('message')).toContain('審核中');
+      expect((await entry({ start: true })).json()).toMatchObject({ title: '你的申請正在審核中' });
+      const id = (
+        await pool.query<{ id: string }>(
+          "SELECT id FROM identity.onboarding_applications WHERE platform='line' AND external_subject_id=$1",
+          [subject]
+        )
+      ).rows[0]!.id;
+      await withRequestContext(
+        runtimePool,
+        'qigong_api_runtime',
+        { requestId: randomUUID(), principalId },
+        (c) =>
+          c.query("SELECT identity.decide_application($1,'rejected','private synthetic reason')", [
+            id
+          ])
+      );
+      const rejection = await send();
+      expect(rejection).toContain('申請尚未通過');
+      expect(rejection).not.toContain('private synthetic reason');
+      expect((await entry()).json()).toMatchObject({ title: '申請尚未通過' });
+      const approved = await reviewApplication('line', 'entryverified');
+      const person = await approveApplication(approved.id);
+      const readState = async () =>
+        withRequestContext(
+          runtimePool,
+          'qigong_api_runtime',
+          { requestId: randomUUID() },
+          async (c) =>
+            (
+              await c.query<{ state: string }>('SELECT platform.line_entry_status($1) state', [
+                approved.subject
+              ])
+            ).rows[0]?.state
+        );
+      expect(await readState()).toBe('approved');
+      await pool.query(
+        'UPDATE identity.person_interaction_channels SET valid_to=clock_timestamp() WHERE person_id=$1 AND valid_to IS NULL',
+        [person]
+      );
+      expect(await readState()).toBe('unavailable');
+      expect(
+        (
+          await pool.query(
+            "SELECT has_function_privilege('public',oid,'execute') OR has_function_privilege('qigong_worker_runtime',oid,'execute') as exposed FROM pg_proc WHERE proname='line_entry_status'"
+          )
+        ).rows
+      ).toEqual([{ exposed: false }]);
+      for (const lang of ['zh_TW', 'zh_CN', 'en']) {
+        const html = (await app.inject('/line/start?lang=' + lang)).body;
+        expect(html).toContain('/line/onboarding/entry');
+        new Script(html.split('<script>')[1]!.split('</script>')[0]!);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+      await app.close();
+    }
+  });
   it('uses configured LIFF deep links for checkin and workspace commands without embedding credentials', async () => {
+    const approved = await reviewApplication('line', 'menu');
+    await approveApplication(approved.id);
     const reply = vi.fn(async (token: string, text: string) => {
       expect(token).toBe('menu-reply');
       expect(text).toBeTruthy();
@@ -132,7 +317,7 @@ describeWithDatabase('LINE onboarding and checkin', () => {
               type: 'message',
               webhookEventId: randomUUID(),
               replyToken: 'menu-reply',
-              source: { type: 'user', userId: lineUser },
+              source: { type: 'user', userId: approved.subject },
               message: { type: 'text', text }
             }
           ]
@@ -891,6 +1076,17 @@ describeWithDatabase('LINE onboarding and checkin', () => {
     };
     try {
       expect((await command()).statusCode).toBe(200);
+      const gated = await app.inject({
+        method: 'POST',
+        url: '/line/onboarding/entry',
+        headers: { origin: 'https://checkin.baiyinqigong.org' },
+        payload: { idToken: 'fresh-verified-id-token', start: true, locale: 'zh_TW' }
+      });
+      expect(gated.json()).toMatchObject({
+        label: '查看隱私告知',
+        uri: expect.stringContaining('/privacy?platform=line')
+      });
+      expect(gated.json()).not.toHaveProperty('token');
       const text = reply.mock.calls.at(-1)![1];
       expect(text).toContain('/privacy?platform=line');
       const token = text.match(/#([A-Za-z0-9_-]{43})/)![1]!;

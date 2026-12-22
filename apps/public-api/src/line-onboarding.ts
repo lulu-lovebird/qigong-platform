@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual, randomUUID } from 'node:crypto';
+import { randomBytes, createHmac, timingSafeEqual, randomUUID } from 'node:crypto';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { e164PhoneSchema } from './phone-e164.js';
 import { localeSchema, resolveLocale } from './ui-localization.js';
@@ -8,7 +8,8 @@ import { createHelpReplyGuard } from './help-reply-guard.js';
 import { learnerLocale, localeQuery, type LearnerLocale } from './learner-locale.js';
 import { withRequestContext, type Pool } from '@qigong/database';
 import { z } from 'zod';
-import { registerLineInvites } from './line-invites.js';
+import { registerLineInvites, verifyLineFriendship } from './line-invites.js';
+import { entryCard, flexReply, lineStartPage, type EntryCard } from './line-onboarding-cards.js';
 import { getLineInviteContinuation } from './line-invite-continuation.js';
 import {
   verifyLineIdentity,
@@ -140,20 +141,38 @@ export const registerLineOnboarding = (
     verifyIdToken: verify,
     ...(config.verifyFriendship ? { verifyFriendship: config.verifyFriendship } : {})
   });
-  const replyMessage =
-    config.reply ??
-    (async (replyToken: string, text: string) => {
-      const response = await fetch('https://api.line.me/v2/bot/message/reply', {
-        method: 'POST',
-        headers: {
-          authorization: `Bearer ${config.channelAccessToken}`,
-          'content-type': 'application/json'
-        },
-        body: JSON.stringify({ replyToken, messages: [{ type: 'text', text }] }),
-        signal: AbortSignal.timeout(5000)
-      });
-      if (!response.ok) throw new Error(`LINE reply failed: ${response.status}`);
+  const entryStatus = async (requestId: string, subject: string) => {
+    const status = await withRequestContext(
+      pool,
+      'qigong_api_runtime',
+      { requestId },
+      async (c) =>
+        (
+          await c.query<{ state: string }>('SELECT platform.line_entry_status($1) AS state', [
+            subject
+          ])
+        ).rows[0]?.state
+    );
+    return z
+      .enum(['form_required', 'approved', 'pending', 'rejected', 'unavailable'])
+      .parse(status);
+  };
+  const replyMessage = async (replyToken: string, text: string, card?: EntryCard) => {
+    if (config.reply) return config.reply(replyToken, text);
+    const response = await fetch('https://api.line.me/v2/bot/message/reply', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${config.channelAccessToken}`,
+        'content-type': 'application/json'
+      },
+      body: JSON.stringify({
+        replyToken,
+        messages: [card ? flexReply(card) : { type: 'text', text }]
+      }),
+      signal: AbortSignal.timeout(5000)
     });
+    if (!response.ok) throw new Error('LINE reply failed: ' + response.status);
+  };
   const page =
     (render: (locale: LearnerLocale) => string) =>
     (
@@ -279,6 +298,10 @@ export const registerLineOnboarding = (
     )(request, reply);
   });
   app.get(
+    '/line/start',
+    page((locale) => lineStartPage(config.liffId, locale))
+  );
+  app.get(
     '/line/apply',
     page((locale) => lineApplicationPage(config.liffId, locale))
   );
@@ -320,7 +343,12 @@ export const registerLineOnboarding = (
           /^(打卡|打咭|練功打卡|練功打咭|练功打卡|checkin|\/checkin)$/i.test(
             event.message.text?.trim() ?? ''
           );
+        const resumeInvite =
+          event.type === 'message' &&
+          event.message?.type === 'text' &&
+          /^(接續專屬邀請|接续专属邀请|Resume invitation)$/i.test(event.message.text?.trim() ?? '');
         const isApply =
+          resumeInvite ||
           event.type === 'follow' ||
           (event.type === 'message' &&
             event.message?.type === 'text' &&
@@ -351,8 +379,8 @@ export const registerLineOnboarding = (
           'qigong_api_runtime',
           { requestId: request.id },
           (client) =>
-            client.query<{ locale: string }>(
-              "SELECT platform.get_identity_locale('line',$1) locale",
+            client.query<{ locale: string; entry_ready: boolean }>(
+              "SELECT platform.get_identity_locale('line',$1) locale,to_regprocedure('platform.line_entry_status(text)') IS NOT NULL AS entry_ready",
               [event.source.userId]
             )
         );
@@ -384,16 +412,18 @@ export const registerLineOnboarding = (
             // This is a continuation, not consent or approval. The page rechecks all eligibility.
             await replyMessage(
               event.replyToken,
-              texts.continuation + '\n' + liffBase + '/invite' + language + '#' + continuation
+              texts.continuation + '\n' + liffBase + '/invite' + language + '#' + continuation,
+              entryCard(locale, 'invite', liffBase, continuation)
             );
             continue;
           }
-        }
-        if (event.type === 'follow') {
-          // LINE can emit follow during OAuth, before the invitation page has verified its subject.
-          // Do not divert that learner into a normal application before continuation is saved.
-          await replyMessage(event.replyToken, texts.follow);
-          continue;
+          if (resumeInvite) {
+            await replyMessage(
+              event.replyToken,
+              entryCard(locale, 'form_required', liffBase).invitationHint!
+            );
+            continue;
+          }
         }
         const privacyToken = createHmac('sha256', config.channelSecret)
           .update(
@@ -414,11 +444,62 @@ export const registerLineOnboarding = (
           isPrivacy
         );
         if (privacyMessage) {
-          await replyMessage(event.replyToken, privacyMessage);
+          await replyMessage(
+            event.replyToken,
+            privacyMessage,
+            privacyState.required && !privacyState.unavailable && !isPrivacy
+              ? entryCard(locale, 'privacy', liffBase, privacyToken)
+              : undefined
+          );
           continue;
         }
-        if (isCheckin) {
-          await replyMessage(event.replyToken, `${texts.checkin}: ${liffBase}/checkin${language}`);
+        if (isCheckin || isApply) {
+          const subject = event.source.userId;
+          // During the API-first cutover never infer an application state on schema 100.
+          const state = saved.rows[0]?.entry_ready
+            ? await entryStatus(request.id, subject)
+            : 'retry';
+          const card = entryCard(locale, state, liffBase, undefined, event.type === 'follow');
+          // Follow may precede the first authenticated invitation request. /start
+          // checks the verified subject and continuation again before issuing any form.
+          if (state === 'form_required' && isApply && event.type === 'message') {
+            const link = createHmac('sha256', config.channelSecret)
+              .update(event.webhookEventId ?? event.replyToken)
+              .digest('base64url');
+            const result = await withRequestContext(
+              pool,
+              'qigong_api_runtime',
+              { requestId: request.id },
+              (c) =>
+                c.query<{ status: string }>('SELECT platform.begin_line_link($1,$2) AS status', [
+                  subject,
+                  link
+                ])
+            );
+            if (result.rows[0]?.status === 'form_required') {
+              const uri = liffBase + '/apply' + language + '#' + link;
+              await replyMessage(event.replyToken, texts.application + uri, {
+                ...card,
+                description: card.description + ' ' + texts.application,
+                uri
+              });
+              continue;
+            }
+            const latest = entryCard(locale, await entryStatus(request.id, subject), liffBase);
+            await replyMessage(
+              event.replyToken,
+              latest.title + '\n' + latest.description + '\n' + latest.uri,
+              latest
+            );
+            continue;
+          }
+          await replyMessage(
+            event.replyToken,
+            state === 'approved'
+              ? texts.checkin + ': ' + card.uri
+              : card.title + '\n' + card.description + '\n' + card.uri,
+            card
+          );
         } else if (workspaceCommand) {
           await replyMessage(
             event.replyToken,
@@ -432,30 +513,6 @@ export const registerLineOnboarding = (
               `${helpLabel(locale)}: ${helpUrl('line', locale)}`
             ].join('\n')
           );
-        } else {
-          const link = createHmac('sha256', config.channelSecret)
-            .update(event.webhookEventId ?? event.replyToken)
-            .digest('base64url');
-          const result = await withRequestContext(
-            pool,
-            'qigong_api_runtime',
-            { requestId: request.id },
-            (client) =>
-              client.query<{ status: string }>('SELECT platform.begin_line_link($1,$2) AS status', [
-                event.source.userId,
-                link
-              ])
-          );
-          const state = result.rows[0]?.status;
-          const text =
-            state === 'form_required'
-              ? `${texts.application}${liffBase}/apply${language}#${link}`
-              : state === 'approved'
-                ? texts.approved
-                : state === 'rejected'
-                  ? texts.rejected
-                  : texts.pending;
-          await replyMessage(event.replyToken, text);
         }
       }
       return { ok: true };
@@ -476,6 +533,64 @@ export const registerLineOnboarding = (
       return null;
     }
   };
+  // A denied profile can inspect its own state, but only explicit form entry
+  // with verified friendship may rotate the single-use application link.
+  app.post('/line/onboarding/entry', { bodyLimit: 12288 }, async (request, reply) => {
+    reply.header('cache-control', 'no-store');
+    if (!validOrigin(request.headers.origin, request.headers['content-type']))
+      return reply.code(403).send({ error: 'invalid_origin' });
+    const input = z
+      .object({
+        idToken: z.string().min(1).max(4096),
+        locale: localeSchema,
+        start: z.boolean(),
+        accessToken: z.string().min(1).max(4096).optional()
+      })
+      .strict()
+      .safeParse(request.body);
+    if (!input.success) return reply.code(400).send({ error: 'invalid_entry_request' });
+    const subject = await authenticated(input.data);
+    if (!subject) return reply.code(401).send({ error: 'invalid_line_identity' });
+    const { locale, start, accessToken } = input.data;
+    const invite = () => getLineInviteContinuation(pool, request.id, subject, config.channelSecret);
+    try {
+      const continuation = await invite();
+      if (continuation) return entryCard(locale, 'invite', liffBase, continuation);
+      const privacyToken = randomBytes(32).toString('base64url');
+      const privacy = await withRequestContext(
+        pool,
+        'qigong_api_runtime',
+        { requestId: request.id },
+        (c) => beginLearnerPrivacy(c, 'line', subject, privacyToken)
+      );
+      if (privacy.unavailable) return entryCard(locale, 'unavailable', liffBase);
+      if (privacy.required) return entryCard(locale, 'privacy', liffBase, privacyToken);
+      const state = await entryStatus(request.id, subject);
+      if (state !== 'form_required' || !start) return entryCard(locale, state, liffBase);
+      const friend =
+        config.verifyFriendship ??
+        ((access: string, uid: string) => verifyLineFriendship(access, uid, config.loginChannelId));
+      if (!accessToken || !(await friend(accessToken, subject)))
+        return entryCard(locale, 'friend', liffBase);
+      const resumed = await invite();
+      if (resumed) return entryCard(locale, 'invite', liffBase, resumed);
+      const link = randomBytes(32).toString('base64url');
+      const result = await withRequestContext(
+        pool,
+        'qigong_api_runtime',
+        { requestId: request.id },
+        (c) =>
+          c.query<{ status: string }>('SELECT platform.begin_line_link($1,$2) AS status', [
+            subject,
+            link
+          ])
+      );
+      if (result.rows[0]?.status === 'form_required') return { token: link };
+      return entryCard(locale, await entryStatus(request.id, subject), liffBase);
+    } catch {
+      return reply.code(503).send({ error: 'entry_unavailable' });
+    }
+  });
   // Subject comes only from server-verified LINE ID token, never browser userId.
   app.post('/line/preferences/language', { bodyLimit: 4096 }, async (request, reply) => {
     reply.header('cache-control', 'no-store');

@@ -35,6 +35,14 @@ export const pageTexts = (channel: LearnerPageChannel) =>
   channel.platform === 'line'
     ? {
         ...learnerTexts(channel.locale ?? 'zh_TW'),
+        applicationIntro: {
+          zh_TW:
+            '請在 30 分鐘內填寫報名資料。符合名單及資格者可自動核准，其餘申請由地區管理員審核。',
+          zh_CN:
+            '请在 30 分钟内填写报名资料。符合名单及资格者可自动核准，其余申请由地区管理员审核。',
+          en: 'Complete your details within 30 minutes. Eligible roster matches may be approved automatically. Other applications go to regional review.'
+        }[channel.locale ?? 'zh_TW'],
+        lineLink: learnerTexts(channel.locale ?? 'zh_TW').privateLink,
         invalidApplication: lineUiText(
           channel.locale ?? 'zh_TW',
           '連結無效，請回 LINE 私聊輸入「加入」。'
@@ -241,6 +249,12 @@ ${channel.platform === 'line' ? '<script src="https://static.line-scdn.net/liff/
       <button type="submit" id="applicationSubmitButton">${t('applyButton')}</button>
     </form>
     <p id="status" role="status" aria-live="polite"></p>
+    ${
+      channel.platform === 'line'
+        ? `<a id="line-next" hidden style="display:block;text-align:center;background:#106753;color:white;border-radius:9px;padding:13px;text-decoration:none" href="/line/checkin?lang=${locale}">${locale === 'en' ? 'Check-in' : locale === 'zh_CN' ? '练功打卡' : '練功打卡'}</a>
+    <a id="line-chat" hidden href="https://line.me/R/oaMessage/%40556fjenc">${locale === 'en' ? 'Return to the assistant chat' : locale === 'zh_CN' ? '回小帮手聊天室' : '回小幫手聊天室'}</a>`
+        : ''
+    }
     <aside style="margin:24px 0 12px;border-top:1px solid #d1d5db;padding-top:12px;font-size:14px;color:#4b5563"><strong id="applicationNotesLabel">${locale === 'en' ? 'Notes' : locale === 'zh_CN' ? '备注' : '備註'}</strong>${intro}</aside>
   </main>
   <footer><span id="applicationProviderLabel">${providerLabel(locale)}</span>: Bean, Bird &amp; Badminton Tech Consulting</footer>
@@ -252,12 +266,13 @@ ${channel.platform === 'line' ? '<script src="https://static.line-scdn.net/liff/
     const status = document.getElementById('status');
     if (!/^[A-Za-z0-9_-]{43}$/.test(token)) {
       form.hidden = true; status.textContent = ui.invalidApplication;
+      ${channel.platform === 'line' ? "document.getElementById('line-chat').hidden=false;" : ''}
     }
     ${
       channel.platform === 'line'
         ? `
     form.querySelector('button').disabled = true;
-    lineReady.then(() => { form.querySelector('button').disabled = false; }).catch(error => { form.hidden = true; status.textContent = error.message; });`
+    lineReady.then(() => { form.querySelector('button').disabled = false; }).catch(error => { form.hidden = true; status.textContent = error.message;document.getElementById('line-chat').hidden=false; });`
         : ''
     }
     ${channel.platform === 'whatsapp' ? whatsappApplicationLanguageScript(locale) : languageSwitchScript(channel.platform, locale)}
@@ -329,6 +344,7 @@ ${channel.platform === 'line' ? '<script src="https://static.line-scdn.net/liff/
           ${
             channel.platform === 'line'
               ? `
+          if ([401,403,409].includes(response.status)) document.getElementById('line-chat').hidden=false;
           if (response.status === 409) {
             const conflict = await response.json();
             if (conflict.error === 'line_invite_continuation_required') {
@@ -355,6 +371,7 @@ ${channel.platform === 'line' ? '<script src="https://static.line-scdn.net/liff/
         const result = await response.json().catch(() => ({}));
         form.hidden = true;
         status.textContent = result && result.status === 'approved' ? ui.applicationApproved : ui.applicationSent;
+        ${channel.platform === 'line' ? "document.getElementById(result?.status==='approved'?'line-next':'line-chat').hidden=false;" : ''}
       } catch (error) { status.textContent = error.message; button.disabled = false; }
     });
   </script>
