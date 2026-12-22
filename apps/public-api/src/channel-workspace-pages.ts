@@ -1,3 +1,4 @@
+import { entryPanel, entryScript } from './line-onboarding-cards.js';
 import { lineUiText } from './line-ui-localization.js';
 import { linePracticeReceiptClient } from './line-practice-receipt-client.js';
 import { journalTexts } from './journal-locale.js';
@@ -131,6 +132,36 @@ export const renderChannelWorkspacePage = (
           "if($('return-chat')){const button=$('return-chat');button.hidden=true;lineReady.then(()=>{button.hidden=!canCloseLine();}).catch(()=>{button.hidden=true;});button.onclick=()=>{if(!lineDeliveryBusy&&mayLeave())closeMiniapp();};}"
         );
       if (page === 'checkin') {
+        // Only the initial profile failure can replace the editor. Never redirect
+        // a learner in the middle of a save or with a draft already on screen.
+        const reloadCatch =
+          '}catch(error){if(profile&&statusBefore===t.saved)status(t.savedRefresh,true);else showError(error);}';
+        const reloadStart = "const sequence=++loadSequence,statusBefore=$('status').textContent;";
+        if (!html.includes(reloadCatch) || !html.includes(reloadStart))
+          throw Error('LINE entry template changed');
+        html = html
+          .replace('<main>', '<main>' + entryPanel)
+          .replace(
+            '</style>',
+            'main:has(#line-entry:not([hidden])) > :not(#line-entry):not(#reload):not(#return-chat){display:none!important}</style>'
+          )
+          .replace(
+            'const workspaceCredential=',
+            () => entryScript(lang, channel.liffId) + '\nconst workspaceCredential='
+          )
+          .replace(
+            reloadStart,
+            reloadStart + "if(!profile&&$('line-entry'))$('line-entry').hidden=true;"
+          )
+          .replace(
+            reloadCatch,
+            `}catch(error){
+            if(!profile&&sequence===loadSequence&&(error.status===401||error.status===403&&!linePrimaryRedirect||!idToken&&!linePrimaryRedirect)){
+              await lineEntry(false,error.status===401||!idToken);
+              status('');
+            }else if(profile&&statusBefore===t.saved)status(t.savedRefresh,true);else showError(error);
+          }`
+          );
         const savePayload = 'requestId:draft.requestId,date:selectedDate,';
         const saveGuard = 'if(!draft.methods.length){status(t.choose,true);return;}';
         const saveReturn = 'return body;';
