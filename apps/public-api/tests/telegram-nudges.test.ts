@@ -67,7 +67,7 @@ describe('Telegram missed-day and welcome check-in nudges', () => {
 
   it('migration 0101 enforces 20:00-22:00 local window, opt-out default, and no-send after check-in', () => {
     const sql = readFileSync(
-      new URL('../../../migrations/0101_telegram_nudge_reminders.sql', import.meta.url),
+      new URL('../../../migrations/0102_telegram_nudge_reminders.sql', import.meta.url),
       'utf8'
     );
     expect(sql).toContain('ADD COLUMN nudge_enabled BOOLEAN NOT NULL DEFAULT TRUE');

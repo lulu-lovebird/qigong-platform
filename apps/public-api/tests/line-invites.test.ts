@@ -342,6 +342,7 @@ suite('LINE invitation HTTP onboarding and administrator boundaries', () => {
     const text = replies.mock.calls.at(-1)?.[1] ?? '';
     expect(text).toContain('原邀請頁');
     expect(text).not.toContain('/apply#');
+    expect(text).toContain('/start');
     expect((await db.pool.query('SELECT * FROM platform.line_links')).rowCount).toBe(0);
     expect((await webhook('message')).statusCode).toBe(200);
     expect(replies.mock.calls.at(-1)?.[1]).toContain('/apply#');
@@ -447,6 +448,15 @@ suite('LINE invitation HTTP onboarding and administrator boundaries', () => {
     expect(data.privacy.token).not.toBe(data.resumeToken);
     await webhook('follow');
     expect(replies.mock.calls.at(-1)?.[1]).toContain('/invite#' + data.resumeToken);
+    expect(
+      (
+        await post('/line/onboarding/entry', {
+          idToken: 'verified-id',
+          locale: 'zh_TW',
+          start: true
+        })
+      ).json()
+    ).toMatchObject({ uri: expect.stringContaining('/invite#' + data.resumeToken) });
     expect(replies.mock.calls.at(-1)?.[1]).not.toContain('/privacy#');
     expect(
       (

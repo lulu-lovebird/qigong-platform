@@ -141,7 +141,8 @@ export const guishouDailyMigrationVersion = '0095_guishou_daily_digest.sql';
 export const guishouAllMigrationVersion = '0096_guishou_all_learners.sql';
 export const reconsiderMigrationVersion = '0097_reconsider_learner_applications.sql';
 export const rosterRecheckMigrationVersion = '0098_roster_pending_recheck.sql';
-export const maximumMigrationVersion = '0101_telegram_nudge_reminders.sql';
+export const adminEditMigrationVersion = '0100_admin_edit_pending_application.sql';
+export const maximumMigrationVersion = '0102_telegram_nudge_reminders.sql';
 const isBadgeOrProfileSchema = (version: string | null) =>
   version === practiceBadgeReceiptsMigrationVersion ||
   version === lineProfileChangeOnlyMigrationVersion ||
@@ -176,6 +177,7 @@ const isBadgeOrProfileSchema = (version: string | null) =>
   version === guishouAllMigrationVersion ||
   version === reconsiderMigrationVersion ||
   version === rosterRecheckMigrationVersion ||
+  version === adminEditMigrationVersion ||
   version === maximumMigrationVersion;
 const telegramLearnerReviewMigrationVersion = '0059_telegram_learner_review.sql';
 const defaultOffMigrationVersions = new Set([
@@ -231,6 +233,7 @@ const defaultOffMigrationVersions = new Set([
   guishouAllMigrationVersion,
   reconsiderMigrationVersion,
   rosterRecheckMigrationVersion,
+  adminEditMigrationVersion,
   maximumMigrationVersion
 ]);
 // HTTP error classes can inherit status/message data (unlike log diagnostics,
