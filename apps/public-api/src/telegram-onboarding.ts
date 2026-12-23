@@ -23,7 +23,12 @@ import {
   handleTelegramLearnerReview,
   type TelegramReviewTransport
 } from './telegram-learner-review.js';
-import { handleTelegramReminder, parseTelegramReminder } from './telegram-reminders.js';
+import {
+  handleTelegramReminder,
+  handleTelegramReminderCallback,
+  parseTelegramReminder,
+  telegramReminderCallbackData
+} from './telegram-reminders.js';
 import { registerTelegramMiniapp } from './telegram-miniapp-auth.js';
 import {
   beginLearnerPrivacy,
@@ -270,6 +275,9 @@ export const registerTelegramOnboarding = (
       if (callback) {
         const callbackMessage = callback.message;
         const langMatch = callback.data ? telegramCallbackDataLocale.exec(callback.data) : null;
+        const reminderMatch = callback.data
+          ? telegramReminderCallbackData.exec(callback.data)
+          : null;
         if (
           !callbackMessage ||
           callbackMessage.chat.type !== 'private' ||
@@ -277,11 +285,51 @@ export const registerTelegramOnboarding = (
           callback.from.is_bot ||
           callbackMessage.from.is_bot !== true ||
           String(callbackMessage.from.id) !== expectedBotId ||
-          !langMatch
+          (!langMatch && !reminderMatch)
         ) {
           return { ok: true };
         }
-        const selected = langMatch[1] as 'en' | 'zh_TW' | 'zh_CN';
+        if (reminderMatch) {
+          const action = reminderMatch[1] as 'on' | 'nudge_off' | 'nudge_on';
+          let replyText: string | null;
+          try {
+            const saved = await withRequestContext(
+              pool,
+              'qigong_api_runtime',
+              { requestId: request.id },
+              (c) =>
+                c.query<{ locale: string }>(
+                  "SELECT platform.get_identity_locale('telegram',$1) locale",
+                  [String(callback.from.id)]
+                )
+            );
+            const locale = learnerLocale(saved.rows[0]?.locale);
+            replyText = await handleTelegramReminderCallback(
+              pool,
+              request.id,
+              parsed.data.update_id,
+              String(callback.from.id),
+              locale,
+              action
+            );
+          } catch {
+            return reply.code(503).send({ error: 'telegram_reminder_unavailable' });
+          }
+          try {
+            await answerCallbackQuery(callback.id);
+          } catch (err) {
+            request.log.warn({ err }, 'Telegram answerCallbackQuery failed');
+          }
+          if (replyText) {
+            try {
+              await sendMessage(callbackMessage.chat.id, replyText);
+            } catch (err) {
+              request.log.warn({ err }, 'Telegram reminder callback sendMessage failed');
+            }
+          }
+          return { ok: true };
+        }
+        const selected = langMatch![1] as 'en' | 'zh_TW' | 'zh_CN';
         const changed = await applyLocaleUpdate(
           request.id,
           parsed.data.update_id,

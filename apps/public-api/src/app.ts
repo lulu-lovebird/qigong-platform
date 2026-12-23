@@ -141,7 +141,7 @@ export const guishouDailyMigrationVersion = '0095_guishou_daily_digest.sql';
 export const guishouAllMigrationVersion = '0096_guishou_all_learners.sql';
 export const reconsiderMigrationVersion = '0097_reconsider_learner_applications.sql';
 export const rosterRecheckMigrationVersion = '0098_roster_pending_recheck.sql';
-export const maximumMigrationVersion = '0100_admin_edit_pending_application.sql';
+export const maximumMigrationVersion = '0101_telegram_nudge_reminders.sql';
 const isBadgeOrProfileSchema = (version: string | null) =>
   version === practiceBadgeReceiptsMigrationVersion ||
   version === lineProfileChangeOnlyMigrationVersion ||

@@ -309,7 +309,7 @@ suite('Signed Telegram reminders and restricted durable delivery', () => {
     const sender = vi.fn(async () => {});
     expect(await deliverTelegramReminders(runtime, sender, () => {})).toBe(1);
     expect(await deliverTelegramReminders(runtime, sender, () => {})).toBe(0);
-    expect(sender).toHaveBeenCalledWith(subject, 'zh_TW');
+    expect(sender).toHaveBeenCalledWith(subject, 'zh_TW', 'daily');
   });
   it('rate-limits本人preview, rechecks off after claim and cancels leased work', async () => {
     await webhook('/remindtest');

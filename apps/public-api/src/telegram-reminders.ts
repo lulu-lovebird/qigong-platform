@@ -5,7 +5,12 @@ import { z } from 'zod';
 import type { LearnerLocale } from './learner-locale.js';
 export const telegramReminderWorkerEnabled = (value: string | undefined) =>
   z.enum(['true', 'false']).default('false').parse(value) === 'true';
-export type ReminderAction = 'read' | 'on' | 'off' | 'hour' | 'timezone' | 'preview';
+export type ReminderAction =
+  'read' | 'on' | 'off' | 'nudge_on' | 'nudge_off' | 'hour' | 'timezone' | 'preview';
+export type TelegramReminderKind =
+  'daily' | 'preview' | 'missed_1d' | 'missed_2d' | 'welcome_checkin';
+export const telegramReminderCallbackData = /^reminder:(on|nudge_off|nudge_on)$/;
+const kindSchema = z.enum(['daily', 'preview', 'missed_1d', 'missed_2d', 'welcome_checkin']);
 export const parseTelegramReminder = (
   text: string
 ): { action: ReminderAction; value?: string } | null => {
@@ -15,6 +20,8 @@ export const parseTelegramReminder = (
   const value = match[1] ?? '';
   if (!value) return { action: 'read' };
   if (/^(on|off)$/i.test(value)) return { action: value.toLowerCase() as 'on' | 'off' };
+  const nudge = /^nudge\s+(on|off)$/i.exec(value);
+  if (nudge) return { action: nudge[1]!.toLowerCase() === 'on' ? 'nudge_on' : 'nudge_off' };
   if (/^\d{1,2}$/.test(value) && Number(value) <= 23) return { action: 'hour', value };
   const zone = /^tz\s+(\S+)$/i.exec(value);
   return zone ? { action: 'timezone', value: zone[1]! } : null;
@@ -28,6 +35,7 @@ export const telegramReminderHelp = (locale: LearnerLocale) =>
       );
 const settings = z.object({
   enabled: z.boolean(),
+  nudgeEnabled: z.boolean().optional(),
   hour: z.number().int().min(0).max(23),
   timezone: z.string(),
   revision: z.number().int(),
@@ -83,34 +91,123 @@ export const handleTelegramReminder = async (
     throw new Error('Telegram reminder settings unavailable');
   }
 };
-export type TelegramReminderSender = (recipient: string, locale: LearnerLocale) => Promise<void>;
-export const buildTelegramReminder = (locale: LearnerLocale) =>
-  locale === 'en'
+export const handleTelegramReminderCallback = async (
+  pool: Pool,
+  requestId: string,
+  update: number,
+  subject: string,
+  locale: LearnerLocale,
+  action: 'on' | 'nudge_off' | 'nudge_on'
+): Promise<string | null> => {
+  try {
+    const result = await withRequestContext(pool, 'qigong_api_runtime', { requestId }, (client) =>
+      client.query<{ data: unknown }>(
+        'SELECT platform.telegram_reminder_command($1,$2,$3,NULL) data',
+        [update, subject, action]
+      )
+    );
+    const data = settings.parse(result.rows[0]?.data);
+    if (data.replayed) return null;
+    if (action === 'nudge_off') {
+      return locale === 'en'
+        ? '🔕 Missed-day reminders paused. Use /reminder nudge on anytime to turn them back on.'
+        : locale === 'zh_CN'
+          ? '🔕 已暂停未打卡提醒。之后随时可输入 /reminder nudge on 重新开启。'
+          : '🔕 已暫停未打卡提醒。之後隨時可輸入 /reminder nudge on 重新開啟。';
+    }
+    if (action === 'nudge_on') {
+      return locale === 'en'
+        ? '🔔 Missed-day reminders turned on (20:00–22:00 local time if you have not checked in).'
+        : locale === 'zh_CN'
+          ? '🔔 已开启未打卡提醒（当地时间 20:00–22:00，当天未打卡才会提醒）。'
+          : '🔔 已開啟未打卡提醒（當地時間 20:00–22:00，當天未打卡才會提醒）。';
+    }
+    const hour = String(data.hour).padStart(2, '0') + ':00';
+    return locale === 'en'
+      ? `🔔 Daily check-in reminder turned on (${hour}, ${data.timezone}). Use /reminder off to pause.`
+      : locale === 'zh_CN'
+        ? `🔔 已开启每日打卡提醒（${hour}，${data.timezone}）。输入 /reminder off 可关闭。`
+        : `🔔 已開啟每日打卡提醒（${hour}，${data.timezone}）。輸入 /reminder off 可關閉。`;
+  } catch (error) {
+    if (error instanceof Error && error.message === 'reminder access unavailable')
+      return locale === 'en'
+        ? 'Reminders require an approved, active learner and current privacy acceptance.'
+        : uiText(locale, '提醒限已核准、有效且已完成必要隱私同意的學員。');
+    throw new Error('Telegram reminder settings unavailable');
+  }
+};
+export type TelegramReminderSender = (
+  recipient: string,
+  locale: LearnerLocale,
+  kind?: TelegramReminderKind
+) => Promise<void>;
+export const buildTelegramReminder = (
+  locale: LearnerLocale,
+  kind: TelegramReminderKind = 'daily'
+) => {
+  if (kind === 'missed_1d') {
+    return locale === 'en'
+      ? '🔔 You practised yesterday — keep your momentum going today! Even a few minutes counts as a check-in.'
+      : locale === 'zh_CN'
+        ? '🔔 昨天刚练完功，今天也来动一下吧！短短几分钟也算一次打卡喔。'
+        : '🔔 昨天剛練完功，今天也來動一下吧！短短幾分鐘也算一次打卡喔。';
+  }
+  if (kind === 'missed_2d') {
+    return locale === 'en'
+      ? '🔔 We have not seen a check-in for two days. Have a few minutes to practise together today?'
+      : locale === 'zh_CN'
+        ? '🔔 已经两天没看到你打卡啰～今天有空一起练一段吗？'
+        : '🔔 已經兩天沒看到你打卡囉～今天有空一起練一段嗎？';
+  }
+  if (kind === 'welcome_checkin') {
+    return locale === 'en'
+      ? '🔔 Welcome to Bai Yin Qigong Check-in Buddy! You have not logged your first check-in yet — tap below to get started.'
+      : locale === 'zh_CN'
+        ? '🔔 欢迎加入白雁气功打卡小帮手！你还没完成第一次打卡，点下方按钮就能马上开始啰。'
+        : '🔔 歡迎加入白雁氣功打卡小幫手！你還沒完成第一次打卡，點下方按鈕就能馬上開始囉。';
+  }
+  return locale === 'en'
     ? '🔔 Time for qigong practice! Complete your check-in and keep your rhythm going.'
     : uiText(locale, '🔔 氣功時間到了！記得完成打卡，守住你的練功節奏。');
+};
 export const createTelegramReminderSender =
   (token: string): TelegramReminderSender =>
-  async (recipient, locale) => {
+  async (recipient, locale, kind = 'daily') => {
+    const isNudge = kind === 'missed_1d' || kind === 'missed_2d' || kind === 'welcome_checkin';
+    const inlineKeyboard = [
+      [
+        {
+          text: locale === 'en' ? '✅ Start check-in' : uiText(locale, '✅ 開始打卡'),
+          web_app: {
+            url: 'https://checkin.baiyinqigong.org/telegram/checkin?lang=' + locale
+          }
+        }
+      ],
+      ...(isNudge
+        ? [
+            [
+              {
+                text:
+                  locale === 'en'
+                    ? '🔕 Pause these reminders'
+                    : locale === 'zh_CN'
+                      ? '🔕 暂停这类提醒'
+                      : '🔕 暫停這類提醒',
+                callback_data: 'reminder:nudge_off'
+              }
+            ]
+          ]
+        : [])
+    ];
     try {
       const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
           chat_id: recipient,
-          text: buildTelegramReminder(locale),
+          text: buildTelegramReminder(locale, kind),
           link_preview_options: { is_disabled: true },
-          reply_markup: {
-            inline_keyboard: [
-              [
-                {
-                  text: locale === 'en' ? '✅ Start check-in' : uiText(locale, '✅ 開始打卡'),
-                  web_app: {
-                    url: 'https://checkin.baiyinqigong.org/telegram/checkin?lang=' + locale
-                  }
-                }
-              ]
-            ]
-          }
+          reply_markup: { inline_keyboard: inlineKeyboard }
         }),
         signal: AbortSignal.timeout(5000)
       });
@@ -131,9 +228,14 @@ export const deliverTelegramReminders = async (
       c.query<Row>(sql, values)
     );
   await query('SELECT ops.queue_telegram_reminders(100)');
-  const jobs = await query<{ id: string; lease_id: string; recipient: string; locale: unknown }>(
-    'SELECT * FROM ops.claim_telegram_reminders(25)'
-  );
+  await query('SELECT ops.queue_telegram_nudges(100)');
+  const jobs = await query<{
+    id: string;
+    lease_id: string;
+    recipient: string;
+    locale: unknown;
+    kind: unknown;
+  }>('SELECT * FROM ops.claim_telegram_reminders(25)');
   const deliver = async (job: (typeof jobs.rows)[number]) => {
     let sent = false;
     try {
@@ -143,7 +245,11 @@ export const deliverTelegramReminders = async (
       );
       if (!allowed.rows[0]?.allowed) throw Error('Unavailable');
       if (!/^\d{1,20}$/.test(job.recipient)) throw Error('Invalid recipient');
-      await sender(job.recipient, localeSchema.parse(job.locale));
+      await sender(
+        job.recipient,
+        localeSchema.parse(job.locale),
+        kindSchema.parse(job.kind ?? 'daily')
+      );
       sent = true;
     } catch {
       onError(new Error('Telegram reminder delivery failed'), job.id);
