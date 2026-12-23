@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { withRequestContext, type Pool } from '@qigong/database';
 import { z } from 'zod';
 import { resolveBadgeIcon } from './badge-icons.js';
+import { nextMilestoneHint } from './badge-spotlight.js';
 import { legacyBadgeDisplayName } from './legacy-badge-names.js';
 import { resolveGuidanceImageUrl, resolveGuidancePublicOrigin } from './guidance-images.js';
 import { ownLogValue } from './log-privacy.js';
@@ -143,6 +144,10 @@ export const buildTelegramPracticeSummary = (input: unknown) => {
         ? '💡【Daily Guidance】'
         : uiText(data.locale, '💡【今日練功指引】');
     message += '\n' + ['--------------------------', heading, data.guidance.content].join('\n');
+  }
+  const milestone = nextMilestoneHint(data.currentStreak, data.totalDays, data.locale);
+  if (milestone && message.length + milestone.text.length + 1 <= 4000) {
+    message += '\n' + milestone.text;
   }
 
   // Shared by Telegram (4096) and LIFF text (5000): UTF-16-safe conservative limit.
