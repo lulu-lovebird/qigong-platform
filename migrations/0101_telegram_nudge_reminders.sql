@@ -182,39 +182,41 @@ BEGIN
   LEFT JOIN platform.telegram_reminder_settings s ON s.person_id = p.id
   WHERE p.status = 'active'
     AND s.person_id IS NULL
-    AND platform.telegram_reminder_identity(i.external_subject_id) = i.id
     AND EXISTS (SELECT 1 FROM pg_timezone_names tz WHERE tz.name = p.practice_timezone)
+    AND EXTRACT(HOUR FROM (clock_timestamp() AT TIME ZONE p.practice_timezone))::integer IN (20, 21)
+    AND platform.telegram_reminder_identity(i.external_subject_id) = i.id
   ON CONFLICT DO NOTHING;
 
-  UPDATE ops.telegram_reminders
-  SET status = 'cancelled', lease_id = NULL, leased_until = NULL
-  WHERE status IN ('pending', 'sending') AND NOT ops.telegram_reminder_eligible(id);
-
   FOR r IN
-    WITH candidate AS (
+    WITH in_window AS (
       SELECT
         s.person_id,
         s.revision,
         s.timezone,
         i.id AS identity_id,
         i.external_subject_id AS subject,
-        (clock_timestamp() AT TIME ZONE s.timezone)::date AS local_date,
-        EXTRACT(HOUR FROM (clock_timestamp() AT TIME ZONE s.timezone))::integer AS local_hour,
-        (SELECT max(c.practice_date) FROM core.checkins c WHERE c.person_id = s.person_id) AS last_date,
-        (
-          SELECT min(a.decided_at)
-          FROM identity.onboarding_applications a
-          WHERE a.person_id = s.person_id
-            AND a.platform = 'telegram'
-            AND a.external_subject_id = i.external_subject_id
-            AND a.status = 'approved'
-        ) AS approved_at
+        (clock_timestamp() AT TIME ZONE s.timezone)::date AS local_date
       FROM platform.telegram_reminder_settings s
       JOIN identity.platform_identities i
         ON i.person_id = s.person_id AND i.platform = 'telegram' AND i.revoked_at IS NULL
       WHERE s.nudge_enabled
         AND NOT s.enabled
-        AND platform.telegram_reminder_identity(i.external_subject_id) = i.id
+        AND EXTRACT(HOUR FROM (clock_timestamp() AT TIME ZONE s.timezone))::integer IN (20, 21)
+    ),
+    candidate AS (
+      SELECT
+        w.*,
+        (SELECT max(c.practice_date) FROM core.checkins c WHERE c.person_id = w.person_id) AS last_date,
+        (
+          SELECT min(a.decided_at)
+          FROM identity.onboarding_applications a
+          WHERE a.person_id = w.person_id
+            AND a.platform = 'telegram'
+            AND a.external_subject_id = w.subject
+            AND a.status = 'approved'
+        ) AS approved_at
+      FROM in_window w
+      WHERE platform.telegram_reminder_identity(w.subject) = w.identity_id
     ),
     classified AS (
       SELECT
@@ -229,9 +231,7 @@ BEGIN
           ELSE NULL
         END AS nudge_kind
       FROM candidate c
-      WHERE c.local_hour >= 20
-        AND c.local_hour < 22
-        AND (c.last_date IS NULL OR c.last_date < c.local_date)
+      WHERE c.last_date IS NULL OR c.last_date < c.local_date
     )
     SELECT
       cl.person_id,

@@ -74,15 +74,16 @@ describe('Telegram missed-day and welcome check-in nudges', () => {
     expect(sql).toContain(
       "CHECK (kind IN ('daily', 'preview', 'missed_1d', 'missed_2d', 'welcome_checkin'))"
     );
-    expect(sql).toContain('WHERE c.local_hour >= 20');
-    expect(sql).toContain('AND c.local_hour < 22');
-    expect(sql).toContain('AND (c.last_date IS NULL OR c.last_date < c.local_date)');
+    expect(sql).toContain(
+      'EXTRACT(HOUR FROM (clock_timestamp() AT TIME ZONE s.timezone))::integer IN (20, 21)'
+    );
+    expect(sql).toContain('WHERE c.last_date IS NULL OR c.last_date < c.local_date');
     expect(sql).toContain('AND NOT s.enabled');
     expect(sql).toContain("'welcome_checkin:once'");
     expect(sql).toContain(
       'EXISTS (SELECT 1 FROM pg_timezone_names tz WHERE tz.name = p.practice_timezone)'
     );
-    expect(sql).toContain('AND a.external_subject_id = i.external_subject_id');
+    expect(sql).toContain('AND a.external_subject_id = w.subject');
     expect(sql).toContain('SECURITY DEFINER SET search_path = pg_catalog');
     expect(sql).toContain(
       'GRANT EXECUTE ON FUNCTION ops.queue_telegram_nudges(INTEGER) TO qigong_worker_runtime;'
