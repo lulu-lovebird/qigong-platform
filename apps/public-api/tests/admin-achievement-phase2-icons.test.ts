@@ -119,7 +119,7 @@ pgSuite('Phase 2 achievement custom icon PG16 integration', () => {
     expect(migrated.applied).toContain('0097_reconsider_learner_applications.sql');
     expect(migrated.applied).toContain('0098_roster_pending_recheck.sql');
     expect(migrated.applied).toContain('0100_admin_edit_pending_application.sql');
-    expect(migrated.applied.at(-1)).toBe('0102_telegram_nudge_reminders.sql');
+    expect(migrated.applied.at(-1)).toBe('0103_telegram_badge_spotlight.sql');
 
     await pool.query('UPDATE ops.versioned_achievement_control SET enabled = TRUE');
     principalId = (

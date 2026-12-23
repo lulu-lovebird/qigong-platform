@@ -55,7 +55,7 @@ describeWithDatabase('repository migrations', () => {
     const status = await getMigrationStatus(
       pool,
       '0001_platform_baseline.sql',
-      '0102_telegram_nudge_reminders.sql'
+      '0103_telegram_badge_spotlight.sql'
     );
 
     expect(first.applied).toEqual([
@@ -160,13 +160,14 @@ describeWithDatabase('repository migrations', () => {
       '0099_roster_region_filter.sql',
       '0100_admin_edit_pending_application.sql',
       '0101_line_entry_status.sql',
-      '0102_telegram_nudge_reminders.sql'
+      '0102_telegram_nudge_reminders.sql',
+      '0103_telegram_badge_spotlight.sql'
     ]);
     expect(second.applied).toEqual([]);
     expect(status).toEqual({
-      currentVersion: '0102_telegram_nudge_reminders.sql',
+      currentVersion: '0103_telegram_badge_spotlight.sql',
       minimumVersion: '0001_platform_baseline.sql',
-      maximumVersion: '0102_telegram_nudge_reminders.sql',
+      maximumVersion: '0103_telegram_badge_spotlight.sql',
       ready: true
     });
     const optionalLocaleContract = await pool.query<{
@@ -288,7 +289,8 @@ describeWithDatabase('repository migrations', () => {
         '0099_roster_region_filter.sql',
         '0100_admin_edit_pending_application.sql',
         '0101_line_entry_status.sql',
-        '0102_telegram_nudge_reminders.sql'
+        '0102_telegram_nudge_reminders.sql',
+        '0103_telegram_badge_spotlight.sql'
       ]);
       expect((await runMigrations(pool, currentMigrationsDirectory)).applied).toEqual([]);
       expect((await pool.query('SELECT * FROM identity.people ORDER BY id')).rows).toEqual(
@@ -318,7 +320,7 @@ describeWithDatabase('repository migrations', () => {
         await getMigrationStatus(
           pool,
           '0001_platform_baseline.sql',
-          '0102_telegram_nudge_reminders.sql'
+          '0103_telegram_badge_spotlight.sql'
         )
       ).toMatchObject({ ready: true });
       expect(

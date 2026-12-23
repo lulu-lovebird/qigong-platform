@@ -2,15 +2,23 @@ import { uiText, uiTemplate, localeSchema } from './ui-localization.js';
 import { randomUUID } from 'node:crypto';
 import { withRequestContext, type Pool } from '@qigong/database';
 import { z } from 'zod';
+import { buildBadgeSpotlightMessage } from './badge-spotlight.js';
 import type { LearnerLocale } from './learner-locale.js';
 export const telegramReminderWorkerEnabled = (value: string | undefined) =>
   z.enum(['true', 'false']).default('false').parse(value) === 'true';
 export type ReminderAction =
   'read' | 'on' | 'off' | 'nudge_on' | 'nudge_off' | 'hour' | 'timezone' | 'preview';
 export type TelegramReminderKind =
-  'daily' | 'preview' | 'missed_1d' | 'missed_2d' | 'welcome_checkin';
+  'daily' | 'preview' | 'missed_1d' | 'missed_2d' | 'welcome_checkin' | 'badge_spotlight';
 export const telegramReminderCallbackData = /^reminder:(on|nudge_off|nudge_on)$/;
-const kindSchema = z.enum(['daily', 'preview', 'missed_1d', 'missed_2d', 'welcome_checkin']);
+const kindSchema = z.enum([
+  'daily',
+  'preview',
+  'missed_1d',
+  'missed_2d',
+  'welcome_checkin',
+  'badge_spotlight'
+]);
 export const parseTelegramReminder = (
   text: string
 ): { action: ReminderAction; value?: string } | null => {
@@ -110,10 +118,10 @@ export const handleTelegramReminderCallback = async (
     if (data.replayed) return null;
     if (action === 'nudge_off') {
       return locale === 'en'
-        ? '🔕 Missed-day reminders paused. Use /reminder nudge on anytime to turn them back on.'
+        ? '🔕 Missed-day and weekly badge reminders paused. Use /reminder nudge on anytime to turn them back on.'
         : locale === 'zh_CN'
-          ? '🔕 已暂停未打卡提醒。之后随时可输入 /reminder nudge on 重新开启。'
-          : '🔕 已暫停未打卡提醒。之後隨時可輸入 /reminder nudge on 重新開啟。';
+          ? '🔕 已暂停未打卡与每周徽章提醒。之后随时可输入 /reminder nudge on 重新开启。'
+          : '🔕 已暫停未打卡與每週徽章提醒。之後隨時可輸入 /reminder nudge on 重新開啟。';
     }
     if (action === 'nudge_on') {
       return locale === 'en'
@@ -145,6 +153,9 @@ export const buildTelegramReminder = (
   locale: LearnerLocale,
   kind: TelegramReminderKind = 'daily'
 ) => {
+  if (kind === 'badge_spotlight') {
+    return buildBadgeSpotlightMessage(locale);
+  }
   if (kind === 'missed_1d') {
     return locale === 'en'
       ? '🔔 You practised yesterday — keep your momentum going today! Even a few minutes counts as a check-in.'
@@ -173,16 +184,27 @@ export const buildTelegramReminder = (
 export const createTelegramReminderSender =
   (token: string): TelegramReminderSender =>
   async (recipient, locale, kind = 'daily') => {
-    const isNudge = kind === 'missed_1d' || kind === 'missed_2d' || kind === 'welcome_checkin';
-    const inlineKeyboard = [
-      [
-        {
-          text: locale === 'en' ? '✅ Start check-in' : uiText(locale, '✅ 開始打卡'),
-          web_app: {
-            url: 'https://checkin.baiyinqigong.org/telegram/checkin?lang=' + locale
+    const isNudge =
+      kind === 'missed_1d' ||
+      kind === 'missed_2d' ||
+      kind === 'welcome_checkin' ||
+      kind === 'badge_spotlight';
+    const primaryButton =
+      kind === 'badge_spotlight'
+        ? {
+            text: locale === 'en' ? '🏆 View my achievements' : '🏆 查看我的成就',
+            web_app: {
+              url: 'https://checkin.baiyinqigong.org/telegram/achievements?lang=' + locale
+            }
           }
-        }
-      ],
+        : {
+            text: locale === 'en' ? '✅ Start check-in' : uiText(locale, '✅ 開始打卡'),
+            web_app: {
+              url: 'https://checkin.baiyinqigong.org/telegram/checkin?lang=' + locale
+            }
+          };
+    const inlineKeyboard = [
+      [primaryButton],
       ...(isNudge
         ? [
             [
@@ -229,6 +251,7 @@ export const deliverTelegramReminders = async (
     );
   await query('SELECT ops.queue_telegram_reminders(100)');
   await query('SELECT ops.queue_telegram_nudges(100)');
+  await query('SELECT ops.queue_telegram_badge_spotlights(100)');
   const jobs = await query<{
     id: string;
     lease_id: string;
