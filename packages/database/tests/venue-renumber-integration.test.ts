@@ -13,7 +13,7 @@ const venueFiles = [
 describe('unpublished venue renumber integration (static, not deployment evidence)', () => {
   it('keeps one artifact per number, including the published invitation migration', () => {
     const files = readdirSync(directory).filter((file) => /^\d{4}_[a-z0-9_]+\.sql$/.test(file));
-    expect(files).toHaveLength(104);
+    expect(files).toHaveLength(105);
     expect(new Set(files.map((file) => file.slice(0, 4))).size).toBe(files.length);
     expect(files.sort().slice(46, 51)).toEqual(['0047_channel_invitations.sql', ...venueFiles]);
     expect(files.slice(51)).toEqual([
@@ -69,7 +69,8 @@ describe('unpublished venue renumber integration (static, not deployment evidenc
       '0101_line_entry_status.sql',
       '0102_telegram_nudge_reminders.sql',
       '0103_telegram_badge_spotlight.sql',
-      '0104_website_external_checkin_write.sql'
+      '0104_website_external_checkin_write.sql',
+      '0105_jinggong_leaves.sql'
     ]);
   });
 

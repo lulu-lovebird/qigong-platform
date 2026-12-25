@@ -471,7 +471,7 @@ describeWithDatabase('LINE onboarding and checkin', () => {
         headers,
         payload: { idToken: 'verified-token', ...payload }
       });
-    expect((await request('methods', {})).json().methods).toHaveLength(23);
+    expect((await request('methods', {})).json().methods).toHaveLength(26);
     expect((await request('history', {})).json().totalDays).toBe(0);
     const saved = await request('submit', { methods: ['dayan_chu'], makeup: false });
     expect(saved.statusCode, saved.body).toBe(200);

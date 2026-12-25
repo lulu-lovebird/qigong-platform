@@ -425,7 +425,7 @@ describeWithDatabase('separate Telegram onboarding webhook', () => {
       payload: { token }
     });
     expect(methods.statusCode).toBe(200);
-    expect(methods.json().methods).toHaveLength(23);
+    expect(methods.json().methods).toHaveLength(26);
     expect(
       methods.json().methods.find((method: { code: string }) => method.code === 'dayan_chu')
     ).toMatchObject({ name_en: 'EnerQi Beginner', parent_name_en: 'EnerQi' });
@@ -440,7 +440,14 @@ describeWithDatabase('separate Telegram onboarding webhook', () => {
       huichun: ['huichun_chu', 'huichun_zhong'],
       guishou: ['guishou_bagua', 'guishou_qiankun', 'guishou_fengxiang_guishuo'],
       zhengyang: ['zhengyang_morning', 'zhengyang_night'],
-      jinggong: ['jinggong_zhoutian', 'jinggong_qixing', 'jinggong_songjing']
+      jinggong: [
+        'jinggong_zhoutian',
+        'jinggong_qixing',
+        'jinggong_songjing',
+        'jinggong_guwo',
+        'jinggong_wuling',
+        'jinggong_longqiandi'
+      ]
     };
     for (const [parent, children] of Object.entries(families)) {
       expect(methodRows.filter((row) => row.parent_code === parent).map((row) => row.code)).toEqual(

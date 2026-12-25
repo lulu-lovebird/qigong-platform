@@ -55,7 +55,7 @@ describeWithDatabase('repository migrations', () => {
     const status = await getMigrationStatus(
       pool,
       '0001_platform_baseline.sql',
-      '0104_website_external_checkin_write.sql'
+      '0105_jinggong_leaves.sql'
     );
 
     expect(first.applied).toEqual([
@@ -162,13 +162,14 @@ describeWithDatabase('repository migrations', () => {
       '0101_line_entry_status.sql',
       '0102_telegram_nudge_reminders.sql',
       '0103_telegram_badge_spotlight.sql',
-      '0104_website_external_checkin_write.sql'
+      '0104_website_external_checkin_write.sql',
+      '0105_jinggong_leaves.sql'
     ]);
     expect(second.applied).toEqual([]);
     expect(status).toEqual({
-      currentVersion: '0104_website_external_checkin_write.sql',
+      currentVersion: '0105_jinggong_leaves.sql',
       minimumVersion: '0001_platform_baseline.sql',
-      maximumVersion: '0104_website_external_checkin_write.sql',
+      maximumVersion: '0105_jinggong_leaves.sql',
       ready: true
     });
     const optionalLocaleContract = await pool.query<{
@@ -292,7 +293,8 @@ describeWithDatabase('repository migrations', () => {
         '0101_line_entry_status.sql',
         '0102_telegram_nudge_reminders.sql',
         '0103_telegram_badge_spotlight.sql',
-        '0104_website_external_checkin_write.sql'
+        '0104_website_external_checkin_write.sql',
+        '0105_jinggong_leaves.sql'
       ]);
       expect((await runMigrations(pool, currentMigrationsDirectory)).applied).toEqual([]);
       expect((await pool.query('SELECT * FROM identity.people ORDER BY id')).rows).toEqual(
@@ -319,11 +321,7 @@ describeWithDatabase('repository migrations', () => {
         ).rows
       ).toEqual(before.line);
       expect(
-        await getMigrationStatus(
-          pool,
-          '0001_platform_baseline.sql',
-          '0104_website_external_checkin_write.sql'
-        )
+        await getMigrationStatus(pool, '0001_platform_baseline.sql', '0105_jinggong_leaves.sql')
       ).toMatchObject({ ready: true });
       expect(
         await getMigrationStatus(

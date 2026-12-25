@@ -620,6 +620,41 @@ suite('Telegram learner workspace, private summaries and reconciled achievements
     ).toBe(1);
     await expect(runtime.query('SELECT * FROM core.retired_practice_badges')).rejects.toThrow();
   });
+  it('counts all new Jinggong leaves once per day without broadening subsets or challenges', async () => {
+    const added = ['jinggong_guwo', 'jinggong_wuling', 'jinggong_longqiandi'];
+    const original = ['jinggong_zhoutian', 'jinggong_qixing', 'jinggong_songjing'];
+    const catalog = await pool.query(
+      "SELECT m.name_zh_tw,m.name_en,m.standard_minutes FROM core.practice_methods m JOIN core.practice_methods p ON p.id=m.parent_id WHERE m.code=ANY($1) AND p.code='jinggong' AND m.active AND m.method_type='leaf' ORDER BY m.sort_order",
+      [added]
+    );
+    expect(catalog.rows).toEqual([
+      { name_zh_tw: '固握功', name_en: 'Guwo Gong', standard_minutes: 9 },
+      { name_zh_tw: '五靈功', name_en: 'Wuling Gong', standard_minutes: 10 },
+      { name_zh_tw: '龍潛底', name_en: 'Long Qian Di', standard_minutes: 10 }
+    ]);
+    for (let i = 0; i < 6; i++) await seed(i - 6, [added[i % 3]!]);
+    await seed(0, [...added, 'wujing_shenghua']);
+    expect((await report<{ mix: unknown }>('methods')).mix).toEqual([
+      { code: 'jinggong', name: 'Tranquility Technique', days: 7 }
+    ]);
+    const qualifies = async (kind: string, codes: string[], days: number) =>
+      (
+        await pool.query<{ ok: boolean }>(
+          "SELECT core._achievement_period_qualifies($1,$2,$3,false,false,$4,null,null,'lifetime',clock_timestamp()) ok",
+          [person, kind, codes, days]
+        )
+      ).rows[0]!.ok;
+    expect(await qualifies('method', original, 7)).toBe(true);
+    expect(await qualifies('method', original, 8)).toBe(false);
+    expect(await qualifies('method', original.slice(1), 1)).toBe(false);
+    expect(await qualifies('method', [...original, added[0]!], 7)).toBe(false);
+    expect(await qualifies('challenge', original, 1)).toBe(false);
+    await query('SELECT ops.reconcile_practice_badges(20)', [], true);
+    const badges = await report<Profile & { badges: Badge[] }>('achievements');
+    expect(
+      badges.badges.find((b) => b.code === 'method_jinggong_7')?.awards.some((a) => !a.revoked)
+    ).toBe(true);
+  });
   it('rolls wujing_shenghua into jinggong method_jinggong_* badges and method-analysis mix while keeping check-in position standalone', async () => {
     for (const offset of [-6, -5, -4, -3]) await seed(offset, ['wujing_shenghua']);
     for (const offset of [-2, -1]) await seed(offset, ['jinggong_zhoutian']);

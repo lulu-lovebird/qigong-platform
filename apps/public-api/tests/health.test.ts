@@ -11,6 +11,7 @@ import {
   adminMcpMigrationVersion,
   whatsappVenueAuthorityMigrationVersion,
   practiceBadgeReceiptsMigrationVersion,
+  websiteExternalCheckinMigrationVersion,
   maximumMigrationVersion
 } from '../src/app.js';
 import { nfcMigrationVersion, nfcQuarantineMigrationVersion } from '../src/admin-auth.js';
@@ -75,6 +76,7 @@ const createPoolMock = (
           version === adminMcpMigrationVersion ||
           version === whatsappVenueAuthorityMigrationVersion ||
           version === practiceBadgeReceiptsMigrationVersion ||
+          version === websiteExternalCheckinMigrationVersion ||
           version === maximumMigrationVersion;
         const historical =
           version === '0058_venue_early_checkin_window.sql' ||
@@ -85,6 +87,7 @@ const createPoolMock = (
           ...(modern ? ['qigong_venue_entry_reader'] : []),
           ...(version === whatsappVenueAuthorityMigrationVersion ||
           version === practiceBadgeReceiptsMigrationVersion ||
+          version === websiteExternalCheckinMigrationVersion ||
           version === maximumMigrationVersion
             ? ['qigong_whatsapp_venue_writer']
             : [])
@@ -894,13 +897,15 @@ describe('health endpoints', () => {
     expect(adminMcpMigrationVersion).toBe('0064_admin_mcp_read_facade.sql');
     expect(whatsappVenueAuthorityMigrationVersion).toBe('0065_whatsapp_venue_authority.sql');
     expect(practiceBadgeReceiptsMigrationVersion).toBe('0066_practice_badge_receipts.sql');
-    expect(maximumMigrationVersion).toBe('0104_website_external_checkin_write.sql');
+    expect(websiteExternalCheckinMigrationVersion).toBe('0104_website_external_checkin_write.sql');
+    expect(maximumMigrationVersion).toBe('0105_jinggong_leaves.sql');
   });
 
   it.each([
     adminMcpMigrationVersion,
     whatsappVenueAuthorityMigrationVersion,
     practiceBadgeReceiptsMigrationVersion,
+    websiteExternalCheckinMigrationVersion,
     maximumMigrationVersion
   ])('preserves LINE guidance and startup capability checks on %s', async (version) => {
     const mock = createPoolMock(version);

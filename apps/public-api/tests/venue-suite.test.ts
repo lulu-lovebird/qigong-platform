@@ -21,6 +21,7 @@ import {
   schema102MigrationVersions,
   schema103MigrationVersions,
   schema104MigrationVersions,
+  schema105MigrationVersions,
   venueEntryGuidanceMigrationVersion,
   validateVenueSuiteConfig
 } from '../src/venue-suite.js';
@@ -191,13 +192,16 @@ describe('version-bound window catalog SQL (STATIC guards, not PG execution)', (
     expect(sql).toContain(expectedSchema103Predicate);
     const expectedSchema104Predicate = `(count(*)=104 AND count(DISTINCT version)=104 AND max(version)='0104_website_external_checkin_write.sql' AND bool_and(version=ANY(ARRAY[${schema104MigrationVersions.map((v) => `'${v}'`).join(',')}]::text[])))`;
     expect(sql).toContain(expectedSchema104Predicate);
+    const expectedSchema105Predicate = `(count(*)=105 AND count(DISTINCT version)=105 AND max(version)='0105_jinggong_leaves.sql' AND bool_and(version=ANY(ARRAY[${schema105MigrationVersions.map((v) => `'${v}'`).join(',')}]::text[])))`;
+    expect(sql).toContain(expectedSchema105Predicate);
     expect(sql).not.toContain(
       "count(*)=91 AND max(version)='0091_update_practice_method_english_names.sql' AND bool_or(version='0090_global_source_nicknames.sql')"
     );
     const migrationFiles = readdirSync(new URL('../../../migrations/', import.meta.url))
       .filter((file) => /^\d{4}_[a-z0-9_]+\.sql$/.test(file))
       .sort();
-    expect(schema104MigrationVersions).toEqual(migrationFiles);
+    expect(schema105MigrationVersions).toEqual(migrationFiles);
+    expect(new Set(schema105MigrationVersions).size).toBe(105);
     expect(new Set(schema104MigrationVersions).size).toBe(104);
     expect(new Set(schema103MigrationVersions).size).toBe(103);
     expect(new Set(schema102MigrationVersions).size).toBe(102);
@@ -385,6 +389,8 @@ describe('entry readiness catalog contract (mock results + STATIC guards only)',
     expect(sql).toContain(expectedSchema103Predicate);
     const expectedSchema104Predicate = `(count(*)=104 AND count(DISTINCT version)=104 AND max(version)='0104_website_external_checkin_write.sql' AND bool_and(version=ANY(ARRAY[${schema104MigrationVersions.map((v) => `'${v}'`).join(',')}]::text[])))`;
     expect(sql).toContain(expectedSchema104Predicate);
+    const expectedSchema105Predicate = `(count(*)=105 AND count(DISTINCT version)=105 AND max(version)='0105_jinggong_leaves.sql' AND bool_and(version=ANY(ARRAY[${schema105MigrationVersions.map((v) => `'${v}'`).join(',')}]::text[])))`;
+    expect(sql).toContain(expectedSchema105Predicate);
     expect(parameters.slice(5, 8)).toEqual([
       venueEntryGuidanceMigrationVersion,
       '0058_venue_early_checkin_window.sql',
@@ -618,6 +624,8 @@ describe('independent venue capability evidence', () => {
       expect(probe).toContain(expectedSchema103Predicate);
       const expectedSchema104Predicate = `(count(*)=104 AND count(DISTINCT version)=104 AND max(version)='0104_website_external_checkin_write.sql' AND bool_and(version=ANY(ARRAY[${schema104MigrationVersions.map((v) => `'${v}'`).join(',')}]::text[])))`;
       expect(probe).toContain(expectedSchema104Predicate);
+      const expectedSchema105Predicate = `(count(*)=105 AND count(DISTINCT version)=105 AND max(version)='0105_jinggong_leaves.sql' AND bool_and(version=ANY(ARRAY[${schema105MigrationVersions.map((v) => `'${v}'`).join(',')}]::text[])))`;
+      expect(probe).toContain(expectedSchema105Predicate);
       expect(probe).toContain('platform.venue_checkin_window(jsonb,text,timestamptz)');
       expect(probe).toContain('AND NOT h.prosecdef');
       expect(probe).toContain('a.is_grantable');
