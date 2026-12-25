@@ -74,7 +74,19 @@ export const websiteReportingInputs = {
         (value.from !== undefined &&
           value.until !== undefined &&
           inRange({ from: value.from, until: value.until }))
-    )
+    ),
+  externalCheckin: z
+    .object({
+      practiceDate: date.optional(),
+      methodCodes: z.array(code).min(1).max(20),
+      completedAt: timestamp.optional(),
+      durationSeconds: z.number().int().min(1).max(14400).optional(),
+      sourceApp: z
+        .string()
+        .regex(/^[a-z0-9][a-z0-9._-]{0,63}$/)
+        .optional()
+    })
+    .strict()
 } as const;
 export const websiteAchievementPath = z.object({ code }).strict();
 
@@ -283,7 +295,68 @@ const outputs = {
           .max(websiteReportingPageLimit)
       })
       .strict()
-  ])
+  ]),
+  externalCheckin: z.discriminatedUnion('recorded', [
+    z
+      .object({
+        recorded: z.literal(true),
+        matchStatus: z.literal('matched'),
+        replayed: z.boolean(),
+        checkin: z
+          .object({
+            id: z.uuid(),
+            practiceDate: date,
+            entryKind: z.enum(['regular', 'makeup']),
+            timezone: z.string().min(1).max(64),
+            methodsAdded: z.array(code).max(20),
+            methods: z.array(method).max(64)
+          })
+          .strict(),
+        streaks: z
+          .object({
+            currentDays: count,
+            totalDays: count
+          })
+          .strict(),
+        unlockedBadges: z
+          .array(
+            z
+              .object({
+                code: z
+                  .string()
+                  .min(1)
+                  .max(80)
+                  .regex(/^[a-z0-9][a-z0-9_-]*$/),
+                title: label
+              })
+              .strict()
+          )
+          .max(100)
+      })
+      .strict(),
+    z
+      .object({
+        recorded: z.literal(false),
+        matchStatus: z.enum(['unmatched', 'ambiguous', 'out_of_region'])
+      })
+      .strict()
+  ]),
+  catalogMethods: z
+    .object({
+      methods: z
+        .array(
+          z
+            .object({
+              code,
+              nameZhTw: label,
+              nameEn: label,
+              standardMinutes: count.nullable()
+            })
+            .strict()
+        )
+        .max(200)
+    })
+    .strict()
 } as const;
 
 const envelope = { schemaVersion: z.literal(1), requestId: z.uuid(), asOf: timestamp };
@@ -296,7 +369,9 @@ export const websiteReportingResponses = {
   leaderboard: response(outputs.leaderboard, cursor),
   achievements: response(outputs.achievements, cursor),
   achievementLeaderboard: response(outputs.achievementLeaderboard, cursor),
-  learnerRecords: response(outputs.learnerRecords, cursor)
+  learnerRecords: response(outputs.learnerRecords, cursor),
+  externalCheckin: response(outputs.externalCheckin, z.null()),
+  catalogMethods: response(outputs.catalogMethods, z.null())
 } as const;
 
 export const websiteReportingErrorStatus = {

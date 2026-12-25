@@ -17,7 +17,11 @@ export const websiteReportingDefaultAudience = 'https://checkin.baiyinqigong.org
 export const websiteReportingMemberAssertionHeader = 'x-baiyin-member-assertion';
 
 export type WebsiteReportingScope =
-  'reports:read' | 'leaderboard:read' | 'achievements:read' | 'learner:self:read';
+  | 'reports:read'
+  | 'leaderboard:read'
+  | 'achievements:read'
+  | 'learner:self:read'
+  | 'learner:self:write';
 
 export type WebsiteReportingErrorCode =
   | 'invalid_request'
@@ -745,12 +749,13 @@ export const createWebsiteReportingAuthVerifier = (options: WebsiteReportingAuth
       rawBodyBytes?: Uint8Array | undefined;
       authorizationHeader?: string | undefined;
       memberAssertionHeader?: string | undefined;
+      requiredScope?: 'learner:self:read' | 'learner:self:write' | undefined;
     }): Promise<{
       auth: VerifiedWebsiteLearnerSelfRequest;
       parsed: ParsedCanonicalRequest;
     }> {
       const result = await verifyRequestCore(
-        { ...input, requiredScope: 'learner:self:read' },
+        { ...input, requiredScope: input.requiredScope ?? 'learner:self:read' },
         'learnerSelf'
       );
       if (!result.memberEmail) {

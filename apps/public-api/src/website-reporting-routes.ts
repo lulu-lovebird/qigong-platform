@@ -74,7 +74,8 @@ const allowedScopeSchema = z.enum([
   'reports:read',
   'leaderboard:read',
   'achievements:read',
-  'learner:self:read'
+  'learner:self:read',
+  'learner:self:write'
 ]);
 const defaultWebsiteReportingScopes: readonly WebsiteReportingScope[] = [
   'reports:read',
@@ -92,7 +93,7 @@ const additionalClientSchema = z
     enabled: z.boolean().default(true),
     allowAllOperationalRegions: z.boolean().default(false),
     allowedRegionIds: z.array(z.uuid()).default([]),
-    allowedScopes: z.array(allowedScopeSchema).min(1).max(4).optional(),
+    allowedScopes: z.array(allowedScopeSchema).min(1).max(5).optional(),
     allowedMemberKeyIds: z.array(memberKeyIdSchema).min(1).max(16)
   })
   .strict();
@@ -800,6 +801,222 @@ export const registerWebsiteReportingRoutes = (
 
         applySecurityHeaders(reply);
         return reply.code(200).type('application/json; charset=utf-8').send(matchedEnvelope);
+      } catch (error) {
+        if (error instanceof WebsiteReportingError) {
+          return sendWebsiteError(
+            reply,
+            reqId,
+            error.statusCode,
+            error.code,
+            error.retryAfterSeconds
+          );
+        }
+        return sendWebsiteError(reply, reqId, 503, 'service_unavailable');
+      }
+    }
+  );
+
+  app.get(`${websiteReportingBasePath}/catalog/methods`, async (request, reply) => {
+    const reqId = requestUuid(request);
+    try {
+      const authHeader = singleHeaderValue(request.headers.authorization);
+      const assertionHeader = singleHeaderValue(
+        request.headers[websiteReportingMemberAssertionHeader]
+      );
+      const { auth, parsed } = await options.verifier.verifyPhaseARequest({
+        method: request.method,
+        rawUrl: request.raw.url ?? request.url,
+        requestId: reqId,
+        authorizationHeader: authHeader,
+        memberAssertionHeader: assertionHeader,
+        requiredScope: 'reports:read'
+      });
+      const rate = checkRateLimit(auth.clientId);
+      if (!rate.allowed) {
+        return sendWebsiteError(reply, reqId, 429, 'rate_limited', rate.retryAfterSeconds);
+      }
+      if (Object.keys(parsed.query).length > 0) {
+        return sendWebsiteError(reply, reqId, 400, 'invalid_request');
+      }
+      const result = await withRequestContext(
+        options.pool,
+        'qigong_api_runtime',
+        { requestId: reqId },
+        (client) =>
+          client.query<{ catalog: Record<string, unknown> }>(
+            'SELECT website_reporting.list_active_methods() AS catalog'
+          )
+      );
+      const catalog = result.rows[0]?.catalog ?? { methods: [] };
+      const envelope = websiteReportingResponses.catalogMethods.parse({
+        schemaVersion: 1,
+        requestId: reqId,
+        asOf: new Date(nowMs()).toISOString(),
+        data: catalog,
+        nextCursor: null
+      });
+      applySecurityHeaders(reply);
+      return reply.code(200).type('application/json; charset=utf-8').send(envelope);
+    } catch (error) {
+      if (error instanceof WebsiteReportingError) {
+        return sendWebsiteError(
+          reply,
+          reqId,
+          error.statusCode,
+          error.code,
+          error.retryAfterSeconds
+        );
+      }
+      return sendWebsiteError(reply, reqId, 503, 'service_unavailable');
+    }
+  });
+
+  app.post(
+    `${websiteReportingBasePath}/learners/me/checkins`,
+    {
+      bodyLimit: 16_384,
+      preParsing: async (request, _reply, payload) => {
+        const chunks: Buffer[] = [];
+        let total = 0;
+        for await (const chunk of payload) {
+          const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
+          total += buf.length;
+          if (total > 16_384) {
+            throw new WebsiteReportingError(400, 'invalid_request');
+          }
+          chunks.push(buf);
+        }
+        const rawBodyBytes = Buffer.concat(chunks);
+        (request as FastifyRequest & { rawBodyBytes?: Buffer }).rawBodyBytes = rawBodyBytes;
+        return Readable.from(rawBodyBytes.length > 0 ? [rawBodyBytes] : []);
+      }
+    },
+    async (request, reply) => {
+      const reqId = requestUuid(request);
+      try {
+        const rawBodyBytes =
+          (request as FastifyRequest & { rawBodyBytes?: Buffer }).rawBodyBytes ?? Buffer.alloc(0);
+        const authHeader = singleHeaderValue(request.headers.authorization);
+        const assertionHeader = singleHeaderValue(
+          request.headers[websiteReportingMemberAssertionHeader]
+        );
+
+        const { auth, parsed } = await options.verifier.verifyLearnerSelfRequest({
+          method: request.method,
+          rawUrl: request.raw.url ?? request.url,
+          requestId: reqId,
+          rawBodyBytes,
+          authorizationHeader: authHeader,
+          memberAssertionHeader: assertionHeader,
+          requiredScope: 'learner:self:write'
+        });
+
+        const rate = checkRateLimit(auth.clientId);
+        if (!rate.allowed) {
+          return sendWebsiteError(reply, reqId, 429, 'rate_limited', rate.retryAfterSeconds);
+        }
+
+        const rawIdempotencyKey = request.headers['idempotency-key'];
+        const idempotencyKey =
+          typeof rawIdempotencyKey === 'string' ? rawIdempotencyKey : undefined;
+        if (!idempotencyKey || !/^[A-Za-z0-9._:-]{8,128}$/.test(idempotencyKey)) {
+          return sendWebsiteError(reply, reqId, 400, 'invalid_request');
+        }
+
+        if (Object.keys(parsed.query).length > 0) {
+          return sendWebsiteError(reply, reqId, 400, 'invalid_request');
+        }
+
+        let rawJson: unknown;
+        try {
+          rawJson = JSON.parse(rawBodyBytes.toString('utf8'));
+        } catch {
+          return sendWebsiteError(reply, reqId, 400, 'invalid_request');
+        }
+        const bodyParsed = websiteReportingInputs.externalCheckin.safeParse(rawJson);
+        if (!bodyParsed.success) {
+          return sendWebsiteError(reply, reqId, 400, 'invalid_request');
+        }
+        const payload = bodyParsed.data;
+        const requestHash = createHash('sha256')
+          .update(request.method.toUpperCase())
+          .update('\n')
+          .update(parsed.path)
+          .update('\n')
+          .update(parsed.canonicalQuery)
+          .update('\n')
+          .update(auth.memberEmail.trim().toLowerCase())
+          .update('\n')
+          .update(rawBodyBytes)
+          .digest('hex');
+
+        let writeRow: Record<string, unknown> | undefined;
+        try {
+          const result = await withRequestContext(
+            options.pool,
+            'qigong_api_runtime',
+            { requestId: reqId },
+            (client) =>
+              client.query<{ result: Record<string, unknown> }>(
+                'SELECT website_reporting.record_learner_checkin($1,$2,$3,$4,$5::uuid[],$6,$7::date,$8::text[],$9,$10,$11::timestamptz) AS result',
+                [
+                  auth.clientId,
+                  idempotencyKey,
+                  requestHash,
+                  auth.allowAllOperationalRegions,
+                  auth.allowedRegionIds,
+                  auth.memberEmail,
+                  payload.practiceDate ?? null,
+                  payload.methodCodes,
+                  payload.durationSeconds ?? null,
+                  payload.sourceApp ?? null,
+                  payload.completedAt ?? null
+                ]
+              )
+          );
+          writeRow = result.rows[0]?.result;
+        } catch (dbErr) {
+          const code = pgErrorCode(dbErr);
+          if (code === '42501') return sendWebsiteError(reply, reqId, 403, 'forbidden');
+          if (code === '22023') return sendWebsiteError(reply, reqId, 400, 'invalid_request');
+          if (code === '23505') return sendWebsiteError(reply, reqId, 409, 'invalid_request');
+          return sendWebsiteError(reply, reqId, 503, 'service_unavailable');
+        }
+
+        if (!writeRow) {
+          return sendWebsiteError(reply, reqId, 503, 'service_unavailable');
+        }
+
+        const envelope = websiteReportingResponses.externalCheckin.parse({
+          schemaVersion: 1,
+          requestId: reqId,
+          asOf: new Date(nowMs()).toISOString(),
+          data: writeRow,
+          nextCursor: null
+        });
+
+        applySecurityHeaders(reply);
+        request.log.info(
+          {
+            event: 'website_external_checkin',
+            clientId: auth.clientId,
+            recorded: envelope.data.recorded,
+            matchStatus: envelope.data.matchStatus,
+            replayed: envelope.data.recorded ? envelope.data.replayed : false,
+            sourceApp: payload.sourceApp ?? null
+          },
+          'website_external_checkin'
+        );
+        if (!envelope.data.recorded) {
+          const status =
+            envelope.data.matchStatus === 'out_of_region'
+              ? 403
+              : envelope.data.matchStatus === 'ambiguous'
+                ? 409
+                : 404;
+          return reply.code(status).type('application/json; charset=utf-8').send(envelope);
+        }
+        return reply.code(200).type('application/json; charset=utf-8').send(envelope);
       } catch (error) {
         if (error instanceof WebsiteReportingError) {
           return sendWebsiteError(
